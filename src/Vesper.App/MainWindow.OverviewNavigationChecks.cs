@@ -40,7 +40,7 @@ public sealed partial class MainWindow
         void Check(bool passed, string message)
         { checkCount++; if (!passed) failures.Add("Overview navigation: " + message); }
 
-        async Task Settle(int turns = 24)
+        async Task Settle(int turns = 48)
         {
             for (int turn = 0; turn < turns; turn++)
             {

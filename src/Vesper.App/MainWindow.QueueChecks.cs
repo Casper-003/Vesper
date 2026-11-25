@@ -24,6 +24,12 @@ public sealed partial class MainWindow
         string probe = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outputPath))!, $"queue-probe-{Guid.NewGuid():N}.tmp");
         try
         {
+            ContentFrame.Navigate(typeof(ShellPage), new ShellNavigationRequest("曲库", this));
+            await Task.Delay(320);
+            for (int wait = 0; wait < 20 && queueSidebarAnimating; wait++) await Task.Delay(25);
+            Root.UpdateLayout();
+            if (!queueSidebarVisible || QueueSidebarSlot.Visibility != Visibility.Visible)
+                failures.Add("Queue sidebar must settle visible on Library before queue checks.");
             Directory.CreateDirectory(Path.GetDirectoryName(probe)!);
             await File.WriteAllTextAsync(probe, "isolated queue source");
             for (int i = 0; i < 9; i++)

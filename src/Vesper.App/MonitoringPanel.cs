@@ -11,7 +11,6 @@ internal sealed class MonitoringPanel : UserControl, IDisposable
     private readonly ComboBox mode = new() { Header = "音频模式", HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly Slider volume = new() { Header = "返听音量", Minimum = 0, Maximum = 100, Value = 20 };
     private readonly Slider bgmVolume = new() { Header = "伴奏音量", Minimum = 0, Maximum = 100, Value = 60 };
-    private readonly ComboBox meterStyle = new() { Header = "麦克风电平表样式", HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly Button toggle = new() { Content = "开启实时返听", IsEnabled = false };
     private readonly Button refresh = new() { Content = "刷新设备" };
     private readonly TextBlock status = new() { Text = "返听已关闭", TextWrapping = TextWrapping.Wrap };
@@ -44,20 +43,16 @@ internal sealed class MonitoringPanel : UserControl, IDisposable
         mode.Items.Add(new ComboBoxItem { Content = "共享低延迟" });
         mode.Items.Add(new ComboBoxItem { Content = "独占模式" });
         mode.SelectedIndex = 0;
-        meterStyle.Items.Add(new ComboBoxItem { Content = "分段式 LED 格栅" });
-        meterStyle.Items.Add(new ComboBoxItem { Content = "连续平滑光条" });
-        meterStyle.SelectedIndex = preferences.SegmentedLevelMeter ? 0 : 1;
         volume.Value = Math.Clamp(double.IsFinite(preferences.VocalVolume) ? preferences.VocalVolume : 20, 0, 100);
         bgmVolume.Value = Math.Clamp(double.IsFinite(preferences.BgmVolume) ? preferences.BgmVolume : 60, 0, 100);
 
-        foreach (UIElement element in new UIElement[] { input, output, mode, usage, volume, bgmVolume, meterStyle, toggle, refresh, status })
+        foreach (UIElement element in new UIElement[] { input, output, mode, usage, volume, bgmVolume, toggle, refresh, status })
             layout.Children.Add(element);
 
         AutomationProperties.SetName(input, "返听麦克风");
         AutomationProperties.SetName(output, "人声输出设备");
         AutomationProperties.SetName(volume, "返听音量");
         AutomationProperties.SetName(bgmVolume, "伴奏音量");
-        AutomationProperties.SetName(meterStyle, "麦克风电平表样式");
 
         toggle.Click += async (_, _) => await ToggleMonitoringAsync();
         refresh.Click += async (_, _) => await RefreshDevicesAsync();
@@ -70,7 +65,6 @@ internal sealed class MonitoringPanel : UserControl, IDisposable
             if (!suppressNotifications) NotifyStateChanged();
         };
         bgmVolume.ValueChanged += (_, _) => { if (!suppressNotifications) NotifyStateChanged(); };
-        meterStyle.SelectionChanged += (_, _) => { if (!suppressNotifications) NotifyStateChanged(); };
         Loaded += async (_, _) => await EnsureDevicesLoadedAsync();
         UpdateUsage();
         diagnostics.Tick += (_, _) =>
@@ -136,16 +130,6 @@ internal sealed class MonitoringPanel : UserControl, IDisposable
         }
     }
 
-    internal bool SegmentedLevelMeter
-    {
-        get => meterStyle.SelectedIndex == 0;
-        set
-        {
-            int index = value ? 0 : 1;
-            if (meterStyle.SelectedIndex != index) meterStyle.SelectedIndex = index;
-        }
-    }
-
     internal bool IsMonitoringActive => engine is not null;
     internal bool IsEnumerating => enumerating;
     internal bool IsStarting => starting;
@@ -181,6 +165,10 @@ internal sealed class MonitoringPanel : UserControl, IDisposable
     }
 
     internal Task ToggleMonitoringAsync() => engine is null ? StartAsync() : StopAndNotifyAsync();
+
+    internal Task SetMonitoringEnabledAsync(bool enable) => enable
+        ? (engine is null ? StartAsync() : Task.CompletedTask)
+        : (engine is not null ? StopAndNotifyAsync() : Task.CompletedTask);
 
     private Task StopAndNotifyAsync()
     {

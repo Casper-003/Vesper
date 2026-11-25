@@ -27,7 +27,7 @@ public sealed partial class MainWindow : Window
     private Windows.UI.Color appliedAccent;
     private int themeSignals, themeRepaints;
     private readonly DispatcherTimer audioPreferenceSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    private (bool Segmented, double Bgm, double Vocal) savedAudioPrefs;
+    private (double Bgm, double Vocal) savedAudioPrefs;
 
     public MainWindow()
     {
@@ -57,7 +57,7 @@ public sealed partial class MainWindow : Window
         monitoring = new MonitoringPanel(preferences, () => viewModel.Queue.Current is not null || preview.SongId is not null
             || singingEntryRequested || previewEntryRequested);
         AppearanceContent.Children.Add(monitoring);
-        savedAudioPrefs = (monitoring.SegmentedLevelMeter, monitoring.BgmVolume, monitoring.VocalVolume);
+        savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume);
         SyncPlaybackVolumes();
         audioPreferenceSaveTimer.Tick += (_, _) =>
         {
@@ -75,7 +75,7 @@ public sealed partial class MainWindow : Window
             monitoring.StateChanged -= OnMonitoringStateChanged;
             monitoring.Dispose();
         };
-        InitializeHome();
+        InitializeHome(preferences);
         AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent;
         AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
         AppWindow.Resize(new SizeInt32(1200, 800));
@@ -210,7 +210,7 @@ public sealed partial class MainWindow : Window
     {
         if (closed) return;
         SyncPlaybackVolumes();
-        var current = (monitoring.SegmentedLevelMeter, monitoring.BgmVolume, monitoring.VocalVolume);
+        var current = (monitoring.BgmVolume, monitoring.VocalVolume);
         if (ready && current != savedAudioPrefs)
         {
             savedAudioPrefs = current;
@@ -226,11 +226,11 @@ public sealed partial class MainWindow : Window
         {
             Directory.CreateDirectory(Path.GetDirectoryName(preferencesPath)!);
             string temporary = preferencesPath + ".tmp";
-            savedAudioPrefs = (monitoring.SegmentedLevelMeter, monitoring.BgmVolume, monitoring.VocalVolume);
+            savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume);
             File.WriteAllText(temporary, JsonSerializer.Serialize(new ShellPreferences(Navigation.IsPaneOpen,
                 SystemAccent.IsChecked == true, viewModel.HideUnavailable, SeekDuringSingingSwitch.IsOn,
                 LinkRightPanelsSwitch.IsOn, rightSplitRatio,
-                monitoring.SegmentedLevelMeter, monitoring.BgmVolume, monitoring.VocalVolume)));
+                monitoring.BgmVolume, monitoring.VocalVolume, HomeSections.CardOrder)));
             File.Move(temporary, preferencesPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -255,6 +255,8 @@ public sealed partial class MainWindow : Window
     {
         if (e.Parameter is not ShellNavigationRequest request) return;
         string page = request.Key;
+        bool isHome = request.SongId is null && request.EntityId is null && page == "首页";
+        BrowserCardChrome.Visibility = isHome ? Visibility.Collapsed : Visibility.Visible;
         bool showQueue = request.SongId is not null || (page != "创作" && page != "首页");
         SetQueueSidebarVisible(showQueue);
         if (showQueue) CloseRightPanels();

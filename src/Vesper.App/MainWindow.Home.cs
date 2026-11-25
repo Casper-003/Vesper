@@ -2,18 +2,27 @@ namespace Vesper.App;
 
 public sealed partial class MainWindow
 {
-    private void InitializeHome()
+    private void InitializeHome(ShellPreferences preferences)
     {
+        HomeSections.ApplyCardOrder(preferences.HomeBentoOrder);
         HomeSections.Bind(monitoring);
         HomeSections.StartSingingRequested += OnEnterSinging;
+        HomeSections.LayoutOrderChanged += OnHomeLayoutOrderChanged;
         HomePage.Loaded += (_, _) => UpdateHomeConsoleActiveState();
         HomePage.Unloaded += (_, _) => UpdateHomeConsoleActiveState();
         Closed += (_, _) =>
         {
+            HomeSections.StartSingingRequested -= OnEnterSinging;
+            HomeSections.LayoutOrderChanged -= OnHomeLayoutOrderChanged;
             HomeSections.SetActive(false);
             HomeSections.Unbind();
         };
         UpdateHomeConsoleActiveState();
+    }
+
+    private void OnHomeLayoutOrderChanged()
+    {
+        if (ready && !closed) SavePreferences();
     }
 
     private void UpdateHomeConsoleActiveState()
