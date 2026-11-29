@@ -63,6 +63,18 @@ public sealed partial class HomeContent
         double buttonSize = spacious ? Math.Round(Lerp(32, 36, t)) : 30;
         double buttonIconFont = spacious ? Math.Round(Lerp(14, 16, t)) : 13;
 
+        // Empty-library first-run guide banner
+        EmptyLibraryBannerCard.Padding = new Thickness(padX, spacious ? Math.Round(Lerp(14, 18, t)) : 12, padX, spacious ? Math.Round(Lerp(14, 18, t)) : 12);
+        EmptyLibraryBannerCard.ColumnSpacing = rowColGap;
+        double guideIconBox = spacious ? Math.Round(Lerp(40, 46, t)) : 36;
+        EmptyLibraryIconBadge.Width = guideIconBox;
+        EmptyLibraryIconBadge.Height = guideIconBox;
+        EmptyLibraryIcon.FontSize = spacious ? Math.Round(Lerp(18, 21, t)) : 16;
+        EmptyLibraryTitle.FontSize = headerFont;
+        EmptyLibrarySubtitle.FontSize = spacious ? Math.Round(Lerp(12.5, 14, t), 1) : 12;
+        EmptyLibraryAddButton.Height = spacious ? Math.Round(Lerp(34, 38, t)) : 32;
+        EmptyLibraryAddButton.FontSize = spacious ? Math.Round(Lerp(13.5, 14.5, t), 1) : 13;
+
         double usableDeck = Math.Max(260, currentDeckWidth);
         double sliderWidth = Math.Clamp(Math.Round(usableDeck * 0.34), 120, 400);
         double comboWidth = Math.Clamp(Math.Round(usableDeck * 0.44), 168, 420);

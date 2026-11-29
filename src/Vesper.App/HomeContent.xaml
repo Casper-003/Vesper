@@ -20,6 +20,54 @@
       <Setter Property="Opacity" Value="0"/>
       <Setter Property="IsHitTestVisible" Value="False"/>
     </Style>
+    <Style x:Key="AudioStatusButtonStyle" TargetType="Button">
+      <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorSecondaryBrush}"/>
+      <Setter Property="BorderBrush" Value="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="4"/>
+      <Setter Property="Padding" Value="10,0"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="UseSystemFocusVisuals" Value="True"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid
+                x:Name="StatusButtonRoot"
+                Background="{TemplateBinding Background}"
+                BorderBrush="{TemplateBinding BorderBrush}"
+                BorderThickness="{TemplateBinding BorderThickness}"
+                CornerRadius="{TemplateBinding CornerRadius}"
+                Padding="{TemplateBinding Padding}"
+                Control.IsTemplateFocusTarget="True">
+              <VisualStateManager.VisualStateGroups>
+                <VisualStateGroup x:Name="CommonStates">
+                  <VisualState x:Name="Normal"/>
+                  <VisualState x:Name="PointerOver">
+                    <VisualState.Setters>
+                      <Setter Target="StatusButtonRoot.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}"/>
+                    </VisualState.Setters>
+                  </VisualState>
+                  <VisualState x:Name="Pressed">
+                    <VisualState.Setters>
+                      <Setter Target="StatusButtonRoot.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}"/>
+                    </VisualState.Setters>
+                  </VisualState>
+                  <VisualState x:Name="Disabled">
+                    <VisualState.Setters>
+                      <Setter Target="StatusButtonRoot.Opacity" Value="0.6"/>
+                    </VisualState.Setters>
+                  </VisualState>
+                </VisualStateGroup>
+              </VisualStateManager.VisualStateGroups>
+              <ContentPresenter
+                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
   </UserControl.Resources>
 
   <Grid x:Name="HomeRoot" SizeChanged="OnHomeRootSizeChanged">
@@ -68,6 +116,69 @@
                 HorizontalAlignment="Left"
                 VerticalAlignment="Top"
                 Spacing="20">
+
+              <!-- 空库首次引导横幅（曲库无文件夹时显示，添加后自动隐藏） -->
+              <Border
+                  x:Name="EmptyLibraryBannerBorder"
+                  Style="{StaticResource BentoSlotCardStyle}"
+                  Visibility="Collapsed">
+                <Grid>
+                  <Border x:Name="EmptyLibraryHoverLayer" Style="{StaticResource ListRowHoverOverlayStyle}"/>
+                  <Grid
+                      x:Name="EmptyLibraryBannerCard"
+                      Background="Transparent"
+                      Padding="18,14"
+                      ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Border
+                        x:Name="EmptyLibraryIconBadge"
+                        Grid.Column="0"
+                        Width="40"
+                        Height="40"
+                        CornerRadius="8"
+                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        VerticalAlignment="Center">
+                      <FontIcon
+                          x:Name="EmptyLibraryIcon"
+                          Glyph="&#xE8F4;"
+                          FontSize="18"
+                          Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Center"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                      <TextBlock
+                          x:Name="EmptyLibraryTitle"
+                          Text="添加歌曲文件夹"
+                          Style="{StaticResource BodyStrongTextBlockStyle}"
+                          TextTrimming="CharacterEllipsis"
+                          MaxLines="1"/>
+                      <TextBlock
+                          x:Name="EmptyLibrarySubtitle"
+                          Text="导入本地歌曲或 MV，即刻开始点歌开唱"
+                          FontSize="12.5"
+                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                          TextTrimming="CharacterEllipsis"
+                          TextWrapping="Wrap"
+                          MaxLines="2"/>
+                    </StackPanel>
+                    <Button
+                        x:Name="EmptyLibraryAddButton"
+                        Grid.Column="2"
+                        Content="添加歌曲文件夹"
+                        Style="{StaticResource AccentButtonStyle}"
+                        VerticalAlignment="Center"
+                        Click="OnEmptyLibraryAddFolderClicked"
+                        AutomationProperties.Name="添加歌曲文件夹"/>
+                  </Grid>
+                </Grid>
+              </Border>
 
               <!-- 分组 1：调音 -->
               <StackPanel x:Name="MixingGroupPanel" Spacing="4">
@@ -407,39 +518,46 @@
                           <ComboBoxItem Content="共享低延迟"/>
                           <ComboBoxItem Content="独占模式"/>
                         </ComboBox>
-                        <Border
-                            x:Name="AudioStatusBar"
-                            Grid.Column="1"
-                            Width="104"
-                            Height="32"
-                            CornerRadius="4"
-                            Padding="10,0"
-                            VerticalAlignment="Center"
-                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
-                            BorderThickness="1">
-                          <Grid ColumnSpacing="6">
-                            <Grid.ColumnDefinitions>
-                              <ColumnDefinition Width="Auto"/>
-                              <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Grid x:Name="AudioStatusIconHost" Width="14" Height="14" VerticalAlignment="Center">
-                              <FontIcon x:Name="StatusIdleIcon" Glyph="&#xE946;" FontSize="12" Foreground="{ThemeResource SystemFillColorNeutralBrush}" VerticalAlignment="Center"/>
-                              <FontIcon x:Name="StatusActiveIcon" Glyph="&#xE73E;" FontSize="12" Foreground="{ThemeResource SystemFillColorSuccessBrush}" VerticalAlignment="Center" Visibility="Collapsed"/>
-                              <FontIcon x:Name="StatusCautionIcon" Glyph="&#xE7BA;" FontSize="12" Foreground="{ThemeResource SystemFillColorCautionBrush}" VerticalAlignment="Center" Visibility="Collapsed"/>
+                        <Grid Grid.Column="1" VerticalAlignment="Center">
+                          <Button
+                              x:Name="AudioStatusBar"
+                              Width="104"
+                              Height="32"
+                              Style="{StaticResource AudioStatusButtonStyle}"
+                              Click="OnAudioStatusClicked"
+                              ToolTipService.ToolTip="音频诊断"
+                              AutomationProperties.Name="前往设置查看音频诊断">
+                            <Grid ColumnSpacing="6">
+                              <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                              </Grid.ColumnDefinitions>
+                              <Grid x:Name="AudioStatusIconHost" Width="14" Height="14" VerticalAlignment="Center">
+                                <FontIcon x:Name="StatusIdleIcon" Glyph="&#xE946;" FontSize="12" Foreground="{ThemeResource SystemFillColorNeutralBrush}" VerticalAlignment="Center"/>
+                                <FontIcon x:Name="StatusActiveIcon" Glyph="&#xE73E;" FontSize="12" Foreground="{ThemeResource SystemFillColorSuccessBrush}" VerticalAlignment="Center" Visibility="Collapsed"/>
+                                <FontIcon x:Name="StatusCautionIcon" Glyph="&#xE7BA;" FontSize="12" Foreground="{ThemeResource SystemFillColorCautionBrush}" VerticalAlignment="Center" Visibility="Collapsed"/>
+                              </Grid>
+                              <TextBlock
+                                  x:Name="AudioStatusText"
+                                  Grid.Column="1"
+                                  Text="已关闭"
+                                  FontSize="12"
+                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                  VerticalAlignment="Center"
+                                  TextTrimming="CharacterEllipsis"
+                                  TextWrapping="NoWrap"
+                                  MaxLines="1"/>
                             </Grid>
-                            <TextBlock
-                                x:Name="AudioStatusText"
-                                Grid.Column="1"
-                                Text="已关闭"
-                                FontSize="12"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                VerticalAlignment="Center"
-                                TextTrimming="CharacterEllipsis"
-                                TextWrapping="NoWrap"
-                                MaxLines="1"/>
-                          </Grid>
-                        </Border>
+                          </Button>
+                          <Border
+                              x:Name="AudioStatusCautionBorder"
+                              CornerRadius="4"
+                              BorderThickness="1"
+                              BorderBrush="{ThemeResource SystemFillColorCautionBrush}"
+                              Opacity="0.65"
+                              Visibility="Collapsed"
+                              IsHitTestVisible="False"/>
+                        </Grid>
                       </Grid>
                     </Grid>
                   </Grid>

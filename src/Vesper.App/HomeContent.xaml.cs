@@ -59,12 +59,15 @@ public sealed partial class HomeContent : UserControl
     private double lastScrollOffset;
 
     internal event Action? StartSingingRequested;
+    internal event Action? AudioDiagnosticsRequested;
+    internal event Action? AddFolderRequested;
 
     internal ListView QueueList => HomeQueueSongs;
     internal ContentControl CurrentQueueHost => HomeQueueCurrentContent;
     internal ScrollViewer ScrollHost => HomeScrollViewer;
     internal FrameworkElement ControlsDeck => ControlsDeckGrid;
     internal FrameworkElement PendingQueueFrame => PendingQueueBorder;
+    internal bool EmptyLibraryGuideVisible => EmptyLibraryBannerBorder.Visibility == Visibility.Visible;
     internal double HeroCollapseDistance => heroCollapseDistance;
 
     public HomeContent()
@@ -74,6 +77,7 @@ public sealed partial class HomeContent : UserControl
         cards =
         [
             SingingPreviewBorder,
+            EmptyLibraryBannerBorder,
             VocalVolumeBorder,
             BgmVolumeBorder,
             EarMonitoringBorder,
@@ -85,6 +89,7 @@ public sealed partial class HomeContent : UserControl
         hoverLayers =
         [
             null,
+            EmptyLibraryHoverLayer,
             VocalHoverLayer,
             BgmHoverLayer,
             EarMonitoringHoverLayer,
@@ -162,6 +167,15 @@ public sealed partial class HomeContent : UserControl
         SyncMeterTimer();
         SyncFromController();
         stageFluid.SetPresentation(stageHasSong ? stageSwatchColor : null, homeActive && stageHasSong && !stageHasVideoFrame);
+    }
+
+    internal void SetEmptyLibraryGuide(bool visible, bool canAddFolder)
+    {
+        EmptyLibraryBannerBorder.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        EmptyLibraryAddButton.IsEnabled = canAddFolder;
+        if (!visible && hoveredCardIndex is int idx && idx < cards.Length && ReferenceEquals(cards[idx], EmptyLibraryBannerBorder))
+            ClearCardHoverState();
+        SyncHomeScrollBar();
     }
 
     internal void ConfigureQueue(object itemsSource, DataTemplate itemTemplate, Style itemContainerStyle)
@@ -847,10 +861,18 @@ public sealed partial class HomeContent : UserControl
             : "已关闭";
         AudioStatusText.Text = shortLabel;
 
-        string? tip = (isActive || isCaution) && !string.IsNullOrWhiteSpace(controller.StatusText)
-            ? controller.StatusText
-            : null;
+        bool showCautionBorder = isCaution && !controller.IsEnumerating && !controller.IsStarting;
+        AudioStatusCautionBorder.Visibility = showCautionBorder ? Visibility.Visible : Visibility.Collapsed;
+
+        string tip = showCautionBorder && !string.IsNullOrWhiteSpace(controller.StatusText)
+            ? $"{controller.StatusText}\n点击前往设置查看音频诊断"
+            : (isActive || isCaution) && !string.IsNullOrWhiteSpace(controller.StatusText)
+                ? controller.StatusText
+                : "音频诊断";
         ToolTipService.SetToolTip(AudioStatusBar, tip);
+        AutomationProperties.SetName(AudioStatusBar, showCautionBorder
+            ? "音频异常，前往设置查看诊断"
+            : isActive ? "音频运行中，前往设置查看诊断" : "前往设置查看音频诊断");
     }
 
     private void UpdateMeterStateLabel()
@@ -971,5 +993,17 @@ public sealed partial class HomeContent : UserControl
     {
         if (!initialized || controller is null) return;
         await controller.RefreshDevicesAsync();
+    }
+
+    private void OnAudioStatusClicked(object sender, RoutedEventArgs e)
+    {
+        if (!initialized) return;
+        AudioDiagnosticsRequested?.Invoke();
+    }
+
+    private void OnEmptyLibraryAddFolderClicked(object sender, RoutedEventArgs e)
+    {
+        if (!initialized) return;
+        AddFolderRequested?.Invoke();
     }
 }

@@ -65,19 +65,9 @@ public sealed partial class MainWindow
         if (ready) SavePreferences();
     }
 
-    private void OnRightPanelModeChanged(object sender, RoutedEventArgs args)
-    {
-        if (!ready) return;
-        if (LinkRightPanelsSwitch.IsOn && singingPanelOpen != queuePanelOpen)
-            SetRightPanelsOpen(true, true);
-        else RefreshRightPanelChrome();
-        SavePreferences();
-    }
-
     private void CloseRightPanels() => SetRightPanelsOpen(false, false);
 
-    private void SetQueueOpen(bool open) =>
-        SetRightPanelsOpen(LinkRightPanelsSwitch.IsOn ? open : singingPanelOpen, open);
+    private void SetQueueOpen(bool open) => SetRightPanelsOpen(open, open);
 
     private void SetRightPanelsOpen(bool openSinging, bool openQueue)
     {

@@ -315,12 +315,20 @@ public sealed partial class MainWindow
                 }
                 else Check(false, "Home stage bounds disappeared after Hero scroll collapse.");
 
-                // Zero horizontal shift regression guard when status/monitoring state updates.
+                // Zero horizontal shift regression guard when status/monitoring state or empty-library banner updates.
+                Check(viewModel.HasNoDirectories && HomeSections.EmptyLibraryGuideVisible,
+                    "Home empty-library first-run guide banner must be visible when library has no directories.");
                 double deckLeftBefore = HomeSections.ControlsDeck.TransformToVisual(Root).TransformPoint(default).X;
                 monitoring.SelectedMode = MonitoringMode.Exclusive;
                 await Settle(2);
                 double deckLeftAfter = HomeSections.ControlsDeck.TransformToVisual(Root).TransformPoint(default).X;
                 monitoring.SelectedMode = MonitoringMode.LowLatency;
+                HomeSections.SetEmptyLibraryGuide(false, true);
+                await Settle(2);
+                double deckLeftWithoutGuide = HomeSections.ControlsDeck.TransformToVisual(Root).TransformPoint(default).X;
+                Check(!HomeSections.EmptyLibraryGuideVisible && Math.Abs(deckLeftWithoutGuide - deckLeftBefore) <= 0.5,
+                    $"Hiding Home empty-library guide shifted controls deck horizontally ({deckLeftBefore:F2} -> {deckLeftWithoutGuide:F2}).");
+                UpdateHomeEmptyLibraryGuide();
                 Check(Math.Abs(deckLeftAfter - deckLeftBefore) <= 0.5,
                     $"Home controls deck shifted horizontally ({deckLeftBefore:F2} -> {deckLeftAfter:F2}) on status update.");
 
@@ -369,6 +377,11 @@ public sealed partial class MainWindow
             await Probe("__slide-c", "back-create-to-detail", NavigationMode.Back, horizontal: false, -1, GoShellBack);
             await Probe("创作", "forward-create", NavigationMode.Forward, horizontal: false, 1, GoShellForward);
             await Probe("__slide-d", "forward-detail-across-create", NavigationMode.Forward, horizontal: true, 0, GoShellForward);
+
+            // Verify Home audio status click navigates directly to Settings audio diagnostics card.
+            OnHomeAudioDiagnosticsRequested(); await Settle();
+            Check(Current() == "设置" && AudioDiagnosticsCard.IsLoaded && AudioDiagnosticsCard.ActualHeight > 60,
+                "Home audio diagnostics shortcut did not navigate to Settings audio diagnostics.");
         }
         finally
         {

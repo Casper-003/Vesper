@@ -336,7 +336,41 @@
           <TextBlock Text="隐藏后仍保留歌曲记录与收藏；重新连接歌曲目录并刷新后即可恢复。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
           <TextBlock Text="演唱" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
           <ToggleSwitch x:Name="SeekDuringSingingSwitch" Header="允许拖动演唱进度" OnContent="可拖动定位" OffContent="仅显示进度" IsOn="True" Toggled="OnSingingSeekPreferenceChanged"/>
-          <ToggleSwitch x:Name="LinkRightPanelsSwitch" Header="右侧演唱入口与待播队列联动" OnContent="同时展开" OffContent="单独展开" IsOn="True" Toggled="OnRightPanelModeChanged"/>
+          <TextBlock x:Name="AudioDiagnosticsHeading" Text="音频诊断与进阶" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
+          <Grid HorizontalAlignment="Stretch">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="560"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Border x:Name="AudioDiagnosticsCard" Style="{StaticResource ShellCardStyle}" Padding="16,14" HorizontalAlignment="Stretch">
+              <StackPanel Spacing="10">
+                <Grid ColumnSpacing="8">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                  <Grid Width="16" Height="16" VerticalAlignment="Top" Margin="0,2,0,0">
+                    <FontIcon x:Name="SettingsAudioIdleIcon" Glyph="&#xE946;" FontSize="14" Foreground="{ThemeResource SystemFillColorNeutralBrush}"/>
+                    <FontIcon x:Name="SettingsAudioActiveIcon" Glyph="&#xE73E;" FontSize="14" Foreground="{ThemeResource SystemFillColorSuccessBrush}" Visibility="Collapsed"/>
+                    <FontIcon x:Name="SettingsAudioCautionIcon" Glyph="&#xE7BA;" FontSize="14" Foreground="{ThemeResource SystemFillColorCautionBrush}" Visibility="Collapsed"/>
+                  </Grid>
+                  <TextBlock x:Name="SettingsAudioStatusText" Grid.Column="1" Text="返听已关闭" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                </Grid>
+                <Grid RowSpacing="6" ColumnSpacing="16">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="72"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                  <TextBlock Grid.Row="0" Grid.Column="0" Text="麦克风" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13"/>
+                  <TextBlock x:Name="SettingsAudioInputText" Grid.Row="0" Grid.Column="1" Text="正在检测…" FontSize="13" TextWrapping="Wrap"/>
+                  <TextBlock Grid.Row="1" Grid.Column="0" Text="输出设备" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13"/>
+                  <TextBlock x:Name="SettingsAudioOutputText" Grid.Row="1" Grid.Column="1" Text="正在检测…" FontSize="13" TextWrapping="Wrap"/>
+                  <TextBlock Grid.Row="2" Grid.Column="0" Text="音频模式" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13"/>
+                  <TextBlock x:Name="SettingsAudioModeText" Grid.Row="2" Grid.Column="1" Text="WASAPI 共享低延迟" FontSize="13" TextWrapping="Wrap"/>
+                  <TextBlock Grid.Row="3" Grid.Column="0" Text="引擎周期" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13"/>
+                  <TextBlock x:Name="SettingsAudioEngineText" Grid.Row="3" Grid.Column="1" Text="未运行（开启耳返后显示实际采样率与硬件周期）" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                </Grid>
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                  <Button x:Name="SettingsAudioRefreshButton" Content="刷新设备" Click="OnSettingsAudioRefresh"/>
+                  <Button x:Name="SettingsAudioToggleButton" Content="开启耳返" IsEnabled="False" Click="OnSettingsAudioToggle"/>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </Grid>
+          <TextBlock x:Name="SettingsAudioModeNote" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12.5" TextWrapping="Wrap" MaxWidth="560" HorizontalAlignment="Left"/>
+          <TextBlock Text="日常人声/伴奏音量、设备切换与试麦电平位于首页「调音 / 音频」区；WASAPI 独占混音与 ASIO 进阶配置将在后续阶段开放。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" TextWrapping="Wrap" MaxWidth="560" HorizontalAlignment="Left"/>
           <TextBlock Text="开源与许可" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
           <TextBlock Text="Vesper 依据 GNU AGPL-3.0 开源许可证发布，按“现状”提供且不附带任何担保。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="560" HorizontalAlignment="Left"/>
           <TextBlock Text="全屏歌词视觉舞台基于 chthollyphile/folia-major（GNU AGPL-3.0）；多源歌词解析使用 Lyricify.Lyrics.Helper（Apache-2.0）；检索拼音转换使用 ToolGood.Words（Apache-2.0）；雾笺笔顺数据源自 AnimCJK（Arphic Public License）。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" TextWrapping="Wrap" MaxWidth="560" HorizontalAlignment="Left"/>
@@ -402,7 +436,10 @@
       </Canvas>
       <Grid x:Name="SingingRailHost" Width="34" HorizontalAlignment="Right">
       <Button x:Name="SingingOpenButton" VerticalAlignment="Stretch" HorizontalAlignment="Left" Width="38" Margin="-4,0,0,0" Padding="0" BorderThickness="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Click="OnSingingRailToggle" PointerEntered="OnSingingRailEntered" PointerExited="OnSingingRailExited" PointerPressed="OnSingingRailPressed" PointerReleased="OnSingingRailReleased" PointerCanceled="OnSingingRailReleased" PointerCaptureLost="OnSingingRailReleased" GotFocus="OnRightRailFocusChanged" LostFocus="OnRightRailFocusChanged" Style="{StaticResource QueueRailStyle}" ToolTipService.ToolTip="展开" AutomationProperties.Name="展开演唱入口">
-        <Grid x:Name="SingingToggleContent" Width="34" Height="72"><FontIcon x:Name="SingingToggleChevron" Glyph="&#xE76B;" FontSize="16" VerticalAlignment="Center" Opacity="0"/></Grid>
+        <Grid x:Name="SingingToggleContent" Width="34" Height="72">
+          <FontIcon x:Name="SingingIdleHint" Glyph="&#xE720;" FontSize="15" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.45" IsHitTestVisible="False"/>
+          <FontIcon x:Name="SingingToggleChevron" Glyph="&#xE76B;" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0"/>
+        </Grid>
       </Button>
       </Grid>
       </Grid>
@@ -442,7 +479,15 @@
       </Canvas>
       <Grid x:Name="QueueRailHost" Width="34" HorizontalAlignment="Right">
       <Button x:Name="QueueOpenButton" VerticalAlignment="Stretch" HorizontalAlignment="Left" Width="38" Margin="-4,0,0,0" Padding="0" BorderThickness="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Click="OnQueueToggle" PointerEntered="OnQueueRailEntered" PointerExited="OnQueueRailExited" PointerPressed="OnQueueRailPressed" PointerReleased="OnQueueRailReleased" PointerCanceled="OnQueueRailReleased" PointerCaptureLost="OnQueueRailReleased" GotFocus="OnRightRailFocusChanged" LostFocus="OnRightRailFocusChanged" Style="{StaticResource QueueRailStyle}" ToolTipService.ToolTip="待播曲目" AutomationProperties.Name="展开待播曲目">
-        <Grid x:Name="QueueToggleContent" Width="34" Height="72"><FontIcon x:Name="QueueToggleChevron" Glyph="&#xE76B;" FontSize="16" VerticalAlignment="Center" Opacity="0"/></Grid>
+        <Grid x:Name="QueueToggleContent" Width="34" Height="72">
+          <StackPanel x:Name="QueueIdleHint" Spacing="5" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.45" IsHitTestVisible="False">
+            <FontIcon x:Name="QueueIdleIcon" Glyph="&#xE90B;" FontSize="15" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
+            <Border x:Name="QueueIdleBadge" MinWidth="18" Height="16" Padding="4,0" CornerRadius="8" HorizontalAlignment="Center" Visibility="Collapsed" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+              <TextBlock x:Name="QueueIdleCount" Text="0" FontSize="10.5" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Typography.NumeralAlignment="Tabular"/>
+            </Border>
+          </StackPanel>
+          <FontIcon x:Name="QueueToggleChevron" Glyph="&#xE76B;" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0"/>
+        </Grid>
       </Button>
       </Grid>
       </Grid>

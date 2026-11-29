@@ -31,7 +31,6 @@ public sealed partial class MainWindow
 
     private void InitializeQueuePresentation(ShellPreferences preferences)
     {
-        LinkRightPanelsSwitch.IsOn = preferences.LinkRightPanels;
         SetRightSplitRatio(preferences.RightSplitRatio, save: false);
         InitializeQueueRailPeek();
         InitializeRightPanelFades();
@@ -180,12 +179,12 @@ public sealed partial class MainWindow
     private void OnSingingRailToggle(object sender, RoutedEventArgs args)
     {
         bool open = !singingPanelOpen;
-        SetRightPanelsOpen(open, LinkRightPanelsSwitch.IsOn ? open : queuePanelOpen);
+        SetRightPanelsOpen(open, open);
     }
     private void OnQueueToggle(object sender, RoutedEventArgs args)
     {
         bool open = !queuePanelOpen;
-        SetRightPanelsOpen(LinkRightPanelsSwitch.IsOn ? open : singingPanelOpen, open);
+        SetRightPanelsOpen(open, open);
     }
     private void OnQueueRootKeyDown(object sender, KeyRoutedEventArgs args)
     {
@@ -204,7 +203,7 @@ public sealed partial class MainWindow
         QueueRailHost.Visibility = queuePanelOpen ? Visibility.Collapsed : Visibility.Visible;
         if (singingPanelOpen) singingRailPreview = false;
         if (queuePanelOpen) queueRailPreview = false;
-        RefreshRightRailChevrons();
+        UpdateQueueRailIdleHints();
         RefreshRightPanelCollapseButtons();
         UpdateSingingPreviewFluidActive();
         ToolTipService.SetToolTip(QueueOpenButton, $"待播 · {viewModel.Queue.Pending.Count}");

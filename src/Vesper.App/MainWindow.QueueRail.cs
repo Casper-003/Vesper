@@ -10,9 +10,13 @@ namespace Vesper.App;
 public sealed partial class MainWindow
 {
     private const double RailPreviewOpacity = .5;
+    private const double SingingIdleHintOpacity = .45;
+    private const double QueueIdleHintEmptyOpacity = .45;
+    private const double QueueIdleHintActiveOpacity = .68;
     private static readonly TimeSpan RightPanelFade = TimeSpan.FromMilliseconds(160);
     private static readonly TimeSpan RailPreviewFadeIn = TimeSpan.FromMilliseconds(220);
     private static readonly TimeSpan RailPreviewFadeOut = TimeSpan.FromMilliseconds(180);
+    private static readonly TimeSpan IdleHintFadeOut = TimeSpan.FromMilliseconds(120);
     private bool singingRailPointerOver, queueRailPointerOver, singingShellPointerInside, queueShellPointerInside;
     private bool singingRailPreview, queueRailPreview;
     private int singingRailPreviewRevision, queueRailPreviewRevision;
@@ -79,15 +83,31 @@ public sealed partial class MainWindow
         }
     }
 
+    private double GetIdleRailHintOpacity(bool singing) => singing
+        ? SingingIdleHintOpacity
+        : viewModel.Queue.Pending.Count > 0 ? QueueIdleHintActiveOpacity : QueueIdleHintEmptyOpacity;
+
+    private void UpdateQueueRailIdleHints()
+    {
+        int pendingCount = viewModel.Queue.Pending.Count;
+        QueueIdleBadge.Visibility = pendingCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        QueueIdleCount.Text = pendingCount > 99 ? "99+" : pendingCount.ToString();
+        RefreshRightRailChevrons();
+    }
+
     private void RefreshRightRailChevrons()
     {
         if (singingPreviewStoryboard is null && !singingRailPreview)
         {
             if (SingingToggleChevron.Opacity != 0) SingingToggleChevron.Opacity = 0;
+            double idle = GetIdleRailHintOpacity(true);
+            if (SingingIdleHint.Opacity != idle) SingingIdleHint.Opacity = idle;
         }
         if (queuePreviewStoryboard is null && !queueRailPreview)
         {
             if (QueueToggleChevron.Opacity != 0) QueueToggleChevron.Opacity = 0;
+            double idle = GetIdleRailHintOpacity(false);
+            if (QueueIdleHint.Opacity != idle) QueueIdleHint.Opacity = idle;
         }
     }
 
@@ -95,14 +115,18 @@ public sealed partial class MainWindow
     {
         Canvas host = singing ? SingingCardHost : QueueCardHost;
         UIElement chevron = singing ? SingingToggleChevron : QueueToggleChevron;
+        UIElement idleHint = singing ? SingingIdleHint : QueueIdleHint;
+        double idleOpacity = GetIdleRailHintOpacity(singing);
         bool open = singing ? singingPanelOpen : queuePanelOpen;
         show = show && !closed && queueSidebarVisible && !queueSidebarAnimating && !open && !queueLayoutAnimating;
 
         double currentHostOpacity = host.Visibility == Visibility.Visible ? host.Opacity : 0;
         double currentChevronOpacity = chevron.Opacity;
+        double currentIdleOpacity = idleHint.Opacity;
         StopRailPreviewStoryboard(singing);
         host.Opacity = currentHostOpacity;
         chevron.Opacity = currentChevronOpacity;
+        idleHint.Opacity = currentIdleOpacity;
 
         if (open || queueLayoutAnimating || queueSidebarAnimating)
         {
@@ -132,12 +156,14 @@ public sealed partial class MainWindow
             {
                 host.Opacity = RailPreviewOpacity;
                 chevron.Opacity = 1;
+                idleHint.Opacity = 0;
                 return;
             }
 
             var storyboard = new Storyboard();
             AddOpacityFade(storyboard, host, currentHostOpacity, RailPreviewOpacity, RailPreviewFadeIn);
             AddOpacityFade(storyboard, chevron, currentChevronOpacity, 1, RailPreviewFadeIn);
+            AddOpacityFade(storyboard, idleHint, currentIdleOpacity, 0, IdleHintFadeOut);
             if (singing) singingPreviewStoryboard = storyboard; else queuePreviewStoryboard = storyboard;
             storyboard.Completed += (_, _) =>
             {
@@ -145,6 +171,7 @@ public sealed partial class MainWindow
                 if (singing) singingPreviewStoryboard = null; else queuePreviewStoryboard = null;
                 host.Opacity = RailPreviewOpacity;
                 chevron.Opacity = 1;
+                idleHint.Opacity = 0;
             };
             storyboard.Begin();
         }
@@ -154,6 +181,7 @@ public sealed partial class MainWindow
             {
                 host.Opacity = 0;
                 chevron.Opacity = 0;
+                idleHint.Opacity = idleOpacity;
                 host.Width = 0;
                 return;
             }
@@ -162,6 +190,7 @@ public sealed partial class MainWindow
             {
                 host.Opacity = 0;
                 chevron.Opacity = 0;
+                idleHint.Opacity = idleOpacity;
                 host.Visibility = Visibility.Collapsed;
                 host.Width = 0;
                 return;
@@ -170,6 +199,7 @@ public sealed partial class MainWindow
             var storyboard = new Storyboard();
             AddOpacityFade(storyboard, host, currentHostOpacity, 0, RailPreviewFadeOut);
             AddOpacityFade(storyboard, chevron, currentChevronOpacity, 0, RailPreviewFadeOut);
+            AddOpacityFade(storyboard, idleHint, currentIdleOpacity, idleOpacity, RailPreviewFadeOut);
             if (singing) singingPreviewStoryboard = storyboard; else queuePreviewStoryboard = storyboard;
             storyboard.Completed += (_, _) =>
             {
@@ -178,6 +208,7 @@ public sealed partial class MainWindow
                 if ((singing ? singingPanelOpen : queuePanelOpen) || queueLayoutAnimating || queueSidebarAnimating) return;
                 host.Opacity = 0;
                 chevron.Opacity = 0;
+                idleHint.Opacity = GetIdleRailHintOpacity(singing);
                 host.Visibility = Visibility.Collapsed;
                 host.Width = 0;
             };
@@ -222,6 +253,8 @@ public sealed partial class MainWindow
         singingRailPreview = queueRailPreview = false;
         SingingToggleChevron.Opacity = 0;
         QueueToggleChevron.Opacity = 0;
+        SingingIdleHint.Opacity = GetIdleRailHintOpacity(true);
+        QueueIdleHint.Opacity = GetIdleRailHintOpacity(false);
     }
 
     private void AnimateQueueRailHint(bool peek)

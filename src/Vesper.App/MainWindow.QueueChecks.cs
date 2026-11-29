@@ -46,18 +46,22 @@ public sealed partial class MainWindow
                 if (cycle == 0)
                 {
                     if (SingingToggleChevron.Opacity != 0 || QueueToggleChevron.Opacity != 0
-                        || SingingCardHost.Visibility != Visibility.Collapsed || QueueCardHost.Visibility != Visibility.Collapsed)
-                        failures.Add("Collapsed strips must stay blank when the pointer is not hovering over them.");
+                        || SingingCardHost.Visibility != Visibility.Collapsed || QueueCardHost.Visibility != Visibility.Collapsed
+                        || SingingIdleHint.Opacity < 0.35 || SingingIdleHint.Opacity > 0.75
+                        || QueueIdleHint.Opacity < 0.35 || QueueIdleHint.Opacity > 0.85
+                        || QueueIdleBadge.Visibility != Visibility.Visible || QueueIdleCount.Text != "9")
+                        failures.Add($"Collapsed strips must show calm weak idle hints (singing={SingingIdleHint.Opacity:F2}, queue={QueueIdleHint.Opacity:F2}, badge={QueueIdleBadge.Visibility}/{QueueIdleCount.Text}) and keep chevrons hidden when idle.");
                     OnQueueRailEntered(QueueOpenButton, null!);
                     AnimateQueueRailContent(.92f);
                     await Task.Delay(240);
+                    for (int wait = 0; wait < 15 && queuePreviewStoryboard is not null; wait++) await Task.Delay(20);
                     Root.UpdateLayout();
                     Point collapsedArrow = QueueToggleChevron.TransformToVisual(QueueShell).TransformPoint(new Point(QueueToggleChevron.ActualWidth / 2, QueueToggleChevron.ActualHeight / 2));
-                    if (!QueueRailPreviewShown || QueueToggleChevron.Opacity != 1
+                    if (!QueueRailPreviewShown || QueueToggleChevron.Opacity != 1 || QueueIdleHint.Opacity != 0
                         || QueueCardHost.Visibility != Visibility.Visible || Math.Abs(QueueCardHost.ActualWidth - QueueRailHost.Width) > .5
                         || Math.Abs(QueueCardHost.Opacity - .5) > .05
                         || Math.Abs(collapsedArrow.Y - QueueShell.ActualHeight / 2) > .5)
-                        failures.Add("Hovering a collapsed strip must fade in the behind content and vertically centered '<' chevron.");
+                        failures.Add($"Hovering a collapsed strip must fade out idle hints, fade in the behind content and vertically centered '<' chevron (preview={QueueRailPreviewShown}, chevron={QueueToggleChevron.Opacity:F2}, idle={QueueIdleHint.Opacity:F2}, hostVis={QueueCardHost.Visibility}, hostW={QueueCardHost.ActualWidth:F2}/{QueueRailHost.Width:F2}, hostOp={QueueCardHost.Opacity:F2}, arrowY={collapsedArrow.Y:F2}/{QueueShell.ActualHeight / 2:F2}).");
                     OnQueueRailExited(QueueOpenButton, null!);
                 }
                 browserLayouts = 0;
@@ -143,8 +147,9 @@ public sealed partial class MainWindow
                 if (singingPanelOpen || queuePanelOpen || SingingCardHost.Visibility != Visibility.Collapsed || QueueCardHost.Visibility != Visibility.Collapsed
                     || SingingRailHost.Visibility != Visibility.Visible || QueueRailHost.Visibility != Visibility.Visible
                     || SingingToggleChevron.Opacity != 0 || QueueToggleChevron.Opacity != 0
+                    || SingingIdleHint.Opacity < 0.35 || QueueIdleHint.Opacity < 0.35
                     || Math.Abs(SingingShell.ActualWidth - QueueSidebarWidth) > .5 || Math.Abs(QueueShell.ActualWidth - QueueSidebarWidth) > .5)
-                    failures.Add($"cycle {cycle}: queue close state open={queuePanelOpen}, host={QueueCardHost.Visibility}/{QueueCardHost.ActualWidth:F2}, chevronOpacity={QueueToggleChevron.Opacity:F2}, shell={QueueShell.ActualWidth:F2}/{QueueSidebarWidth:F2}, animating={queueLayoutAnimating}.");
+                    failures.Add($"cycle {cycle}: queue close state open={queuePanelOpen}, host={QueueCardHost.Visibility}/{QueueCardHost.ActualWidth:F2}, chevronOpacity={QueueToggleChevron.Opacity:F2}, idle={SingingIdleHint.Opacity:F2}/{QueueIdleHint.Opacity:F2}, shell={QueueShell.ActualWidth:F2}/{QueueSidebarWidth:F2}, animating={queueLayoutAnimating}.");
                 if (cycle == 3)
                 {
                     viewModel.Queue.StartNext([new("queue-check-0", "当前歌曲", [probe])], out _);
@@ -172,21 +177,17 @@ public sealed partial class MainWindow
                 || SingingShell.ActualHeight <= singingBeforeSplit)
                 failures.Add("Dragging the vertical split ratio must resize the upper and lower right panels.");
             SetRightSplitRatio(0.382, save: false); Root.UpdateLayout();
-            LinkRightPanelsSwitch.IsOn = false;
             OnSingingRailToggle(SingingOpenButton, new RoutedEventArgs()); await Task.Delay(280); Root.UpdateLayout();
-            if (!singingPanelOpen || queuePanelOpen || Math.Abs(BrowserCard.ActualWidth - browserClosedWidth) > .5
+            if (!singingPanelOpen || !queuePanelOpen || BrowserCard.ActualWidth >= browserClosedWidth - 100
                 || SingingCollapseButton.CornerRadius.TopLeft > 6)
-                failures.Add("In unlinked mode, opening only the singing panel must overlay without squeezing the browser card and use a square collapse button.");
-            OnSingingRailToggle(SingingCollapseButton, new RoutedEventArgs()); await Task.Delay(80); Root.UpdateLayout();
-            if (SingingShellChrome.Background is not AcrylicBrush || Math.Abs(SingingCardHost.Opacity - 1) > .01)
-                failures.Add("Collapsing a single overlay panel must retain its frosted material and full content opacity during the close transition.");
-            await Task.Delay(220); Root.UpdateLayout();
-            OnSingingRailToggle(SingingOpenButton, new RoutedEventArgs()); await Task.Delay(280); Root.UpdateLayout();
+                failures.Add("Right panels must always open linked together, squeeze the browser card, and use a square collapse button.");
+            OnSingingRailToggle(SingingCollapseButton, new RoutedEventArgs()); await Task.Delay(280); Root.UpdateLayout();
+            if (singingPanelOpen || queuePanelOpen || Math.Abs(BrowserCard.ActualWidth - browserClosedWidth) > .5)
+                failures.Add("Collapsing via the upper singing panel must close both linked panels together.");
             OnQueueToggle(QueueOpenButton, new RoutedEventArgs()); await Task.Delay(280); Root.UpdateLayout();
             if (!singingPanelOpen || !queuePanelOpen || BrowserCard.ActualWidth >= browserClosedWidth - 100)
-                failures.Add("In unlinked mode, opening both panels must squeeze the browser card.");
+                failures.Add("Opening via the lower queue panel must open both linked panels together.");
             CloseRightPanels(); await Task.Delay(280); Root.UpdateLayout();
-            LinkRightPanelsSwitch.IsOn = true;
             if (idleTitleResets == 0 || marqueeResets == 0) failures.Add("No realized titles exercised the crash path.");
             if (viewModel.Queue.State != PlaybackState.Paused || viewModel.Queue.Current is null) failures.Add("Queue toggling changed the current song or paused state.");
         }

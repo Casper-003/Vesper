@@ -59,9 +59,9 @@ public sealed partial class MainWindow : Window
         InitializeSinging(preferences);
         monitoring = new MonitoringPanel(preferences, () => viewModel.Queue.Current is not null || preview.SongId is not null
             || singingEntryRequested || previewEntryRequested);
-        AppearanceContent.Children.Add(monitoring);
         savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume);
         SyncPlaybackVolumes(force: true);
+        UpdateSettingsAudioDiagnostics();
         audioPreferenceSaveTimer.Tick += (_, _) =>
         {
             audioPreferenceSaveTimer.Stop();
@@ -219,6 +219,7 @@ public sealed partial class MainWindow : Window
     {
         if (closed) return;
         SyncPlaybackVolumes();
+        UpdateSettingsAudioDiagnostics();
         var current = (monitoring.BgmVolume, monitoring.VocalVolume);
         if (ready && current != savedAudioPrefs)
         {
@@ -227,6 +228,54 @@ public sealed partial class MainWindow : Window
             audioPreferenceSaveTimer.Start();
         }
     }
+
+    private void UpdateSettingsAudioDiagnostics()
+    {
+        if (closed || monitoring is null) return;
+        bool isActive = monitoring.IsMonitoringActive;
+        bool isCaution = !isActive && (monitoring.IsEnumerating
+            || monitoring.IsStarting
+            || monitoring.SelectedInput is null
+            || monitoring.SelectedOutput is null
+            || monitoring.StatusText.Contains("无法", StringComparison.Ordinal)
+            || monitoring.StatusText.Contains("占用", StringComparison.Ordinal)
+            || monitoring.StatusText.Contains("请先", StringComparison.Ordinal)
+            || monitoring.StatusText.Contains("失败", StringComparison.Ordinal)
+            || monitoring.StatusText.Contains("已停止（", StringComparison.Ordinal)
+            || monitoring.StatusText.Contains("独占返听已关闭", StringComparison.Ordinal));
+
+        SettingsAudioActiveIcon.Visibility = isActive ? Visibility.Visible : Visibility.Collapsed;
+        SettingsAudioCautionIcon.Visibility = isCaution ? Visibility.Visible : Visibility.Collapsed;
+        SettingsAudioIdleIcon.Visibility = !isActive && !isCaution ? Visibility.Visible : Visibility.Collapsed;
+        SettingsAudioStatusText.Text = string.IsNullOrWhiteSpace(monitoring.StatusText) ? "返听已关闭" : monitoring.StatusText;
+
+        SettingsAudioInputText.Text = monitoring.IsEnumerating ? "正在扫描…"
+            : monitoring.SelectedInput is { } input ? $"{input.Name}（共 {monitoring.InputDevices.Count} 台）" : "未检测到麦克风";
+        SettingsAudioOutputText.Text = monitoring.IsEnumerating ? "正在扫描…"
+            : monitoring.SelectedOutput is { } output ? $"{output.Name}（共 {monitoring.OutputDevices.Count} 台）" : "未检测到输出设备";
+        SettingsAudioModeText.Text = monitoring.SelectedMode == MonitoringMode.Exclusive
+            ? "WASAPI 独占模式" : "WASAPI 共享低延迟";
+        if (monitoring.RunningInfo is { } info)
+        {
+            double inMs = info.InputPeriod * 1000d / Math.Max(1, info.InputRate);
+            double outMs = info.OutputPeriod * 1000d / Math.Max(1, info.OutputRate);
+            string rawTag = info.Raw ? " · RAW" : "";
+            SettingsAudioEngineText.Text = $"输入 {info.InputRate} Hz / {info.InputPeriod} 帧（{inMs:F1} ms） · 输出 {info.OutputRate} Hz / {info.OutputPeriod} 帧（{outMs:F1} ms）{rawTag} · 采集中断 {monitoring.CaptureDiscontinuities} / 输出缺帧 {monitoring.OutputShortages}";
+        }
+        else
+        {
+            SettingsAudioEngineText.Text = "未运行（开启耳返后显示实际采样率与硬件周期）";
+        }
+
+        SettingsAudioModeNote.Text = monitoring.UsageText;
+        SettingsAudioRefreshButton.IsEnabled = monitoring.CanRefreshDevices;
+        SettingsAudioToggleButton.IsEnabled = monitoring.CanToggleMonitoring;
+        SettingsAudioToggleButton.Content = monitoring.IsMonitoringActive ? "关闭耳返" : "开启耳返";
+    }
+
+    private async void OnSettingsAudioRefresh(object sender, RoutedEventArgs e) => await monitoring.RefreshDevicesAsync();
+
+    private async void OnSettingsAudioToggle(object sender, RoutedEventArgs e) => await monitoring.ToggleMonitoringAsync();
 
     private void SavePreferences()
     {
@@ -238,7 +287,7 @@ public sealed partial class MainWindow : Window
             savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume);
             File.WriteAllText(temporary, JsonSerializer.Serialize(new ShellPreferences(Navigation.IsPaneOpen,
                 SystemAccent.IsChecked == true, viewModel.HideUnavailable, SeekDuringSingingSwitch.IsOn,
-                LinkRightPanelsSwitch.IsOn, rightSplitRatio,
+                LinkRightPanels: true, rightSplitRatio,
                 monitoring.BgmVolume, monitoring.VocalVolume, HomeBentoOrder: null)));
             File.Move(temporary, preferencesPath, overwrite: true);
         }
@@ -285,6 +334,11 @@ public sealed partial class MainWindow : Window
         ForwardButton.IsEnabled = ContentFrame.CanGoForward;
         OnSearchPageNavigated(page);
         UpdateHomeConsoleActiveState();
+        if (page == "设置")
+        {
+            _ = monitoring.EnsureDevicesLoadedAsync();
+            UpdateSettingsAudioDiagnostics();
+        }
         ApplyPendingBrowserCardTransition();
         DispatcherQueue.TryEnqueue(UpdateTitleLayout);
     }
