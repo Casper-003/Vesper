@@ -14,6 +14,12 @@
       <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
       <Setter Property="BorderThickness" Value="1"/>
     </Style>
+    <Style x:Key="ListRowHoverOverlayStyle" TargetType="Border">
+      <Setter Property="CornerRadius" Value="7"/>
+      <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}"/>
+      <Setter Property="Opacity" Value="0"/>
+      <Setter Property="IsHitTestVisible" Value="False"/>
+    </Style>
   </UserControl.Resources>
 
   <Grid x:Name="HomeRoot" SizeChanged="OnHomeRootSizeChanged">
@@ -54,413 +60,229 @@
               <RowDefinition x:Name="HomeBodyRow1" Height="0"/>
             </Grid.RowDefinitions>
 
-            <!-- 左侧：原有 5 张控制卡片 -->
-            <Grid
+            <!-- 左侧：Win11 设置风格原生纵向列表（2 组 6 条） -->
+            <StackPanel
                 x:Name="ControlsDeckGrid"
                 Grid.Row="0"
                 Grid.Column="0"
                 HorizontalAlignment="Left"
                 VerticalAlignment="Top"
-                RowSpacing="12">
-              <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-              </Grid.RowDefinitions>
+                Spacing="20">
 
-              <!-- 第 0 行：人声/伴奏叠排 + 耳返试麦 -->
-              <Grid x:Name="AudioTopRow" Grid.Row="0" ColumnSpacing="12" RowSpacing="0">
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition x:Name="AudioTopCol0" Width="1.1*"/>
-                  <ColumnDefinition x:Name="AudioTopCol1" Width="1*"/>
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                  <RowDefinition x:Name="AudioTopSubRow0" Height="Auto"/>
-                  <RowDefinition x:Name="AudioTopSubRow1" Height="0"/>
-                </Grid.RowDefinitions>
+              <!-- 分组 1：调音 -->
+              <StackPanel x:Name="MixingGroupPanel" Spacing="4">
+                <Grid x:Name="MixingGroupHeader" Margin="4,0,4,4" MinHeight="28">
+                  <TextBlock
+                      x:Name="MixingGroupTitle"
+                      Text="调音"
+                      Style="{StaticResource BodyStrongTextBlockStyle}"
+                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                      VerticalAlignment="Center"/>
+                </Grid>
 
-                <!-- 人声 + 伴奏紧凑横条叠排 -->
-                <Grid x:Name="VolumeStackGrid" Grid.Row="0" Grid.Column="0" ColumnSpacing="0" RowSpacing="10">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition x:Name="VolumeCol0" Width="1*"/>
-                    <ColumnDefinition x:Name="VolumeCol1" Width="0"/>
-                  </Grid.ColumnDefinitions>
-                  <Grid.RowDefinitions>
-                    <RowDefinition x:Name="VolumeRow0" Height="1*"/>
-                    <RowDefinition x:Name="VolumeRow1" Height="1*"/>
-                  </Grid.RowDefinitions>
+                <!-- 1. 人声 -->
+                <Border x:Name="VocalVolumeBorder" Style="{StaticResource BentoSlotCardStyle}">
+                  <Grid>
+                    <Border x:Name="VocalHoverLayer" Style="{StaticResource ListRowHoverOverlayStyle}"/>
+                    <Grid x:Name="VocalVolumeCard" Background="Transparent" Padding="18,12" ColumnSpacing="16" MinHeight="58">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" MinWidth="96"/>
+                        <ColumnDefinition Width="Auto"/>
+                      </Grid.ColumnDefinitions>
 
-                  <!-- 人声 -->
-                  <Border x:Name="VocalVolumeBorder" Grid.Row="0" Grid.Column="0" Style="{StaticResource BentoSlotCardStyle}">
-                    <Grid x:Name="VocalVolumeCard" Padding="14,10" RowSpacing="4">
-                      <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                      </Grid.RowDefinitions>
+                      <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                        <FontIcon x:Name="VocalHeaderIcon" Glyph="&#xE720;" FontSize="15" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="VocalHeaderTitle" Text="人声" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                      </StackPanel>
 
-                      <Grid Grid.Row="0" ColumnSpacing="8">
+                      <Grid x:Name="VocalVolumeBody" Grid.Column="1" ColumnSpacing="12" VerticalAlignment="Center">
                         <Grid.ColumnDefinitions>
-                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="Auto"/>
+                          <ColumnDefinition Width="Auto"/>
                           <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                          <FontIcon x:Name="VocalHeaderIcon" Glyph="&#xE720;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
-                          <TextBlock x:Name="VocalHeaderTitle" Text="人声" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"/>
-                        </StackPanel>
+                        <TextBlock
+                            x:Name="VocalVolumeText"
+                            Grid.Column="0"
+                            Text="20%"
+                            MinWidth="46"
+                            FontSize="15"
+                            FontWeight="SemiBold"
+                            TextAlignment="Right"
+                            VerticalAlignment="Center"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Typography.NumeralAlignment="Tabular"/>
+                        <Slider
+                            x:Name="VocalVolumeSlider"
+                            Grid.Column="1"
+                            Width="280"
+                            Minimum="0"
+                            Maximum="100"
+                            StepFrequency="1"
+                            Value="20"
+                            VerticalAlignment="Center"
+                            ValueChanged="OnVocalVolumeChanged"
+                            AutomationProperties.Name="人声音量"/>
                         <Button
                             x:Name="VocalMuteButton"
-                            Grid.Column="1"
+                            Grid.Column="2"
                             Style="{StaticResource SubtleButtonStyle}"
-                            Width="26"
-                            Height="24"
+                            Width="32"
+                            Height="32"
                             Padding="0"
                             CornerRadius="4"
                             VerticalAlignment="Center"
                             Click="OnVocalMuteClicked"
                             ToolTipService.ToolTip="静音"
                             AutomationProperties.Name="静音人声">
-                          <FontIcon x:Name="VocalMuteIcon" Glyph="&#xE720;" FontSize="13"/>
+                          <FontIcon x:Name="VocalMuteIcon" Glyph="&#xE720;" FontSize="14"/>
                         </Button>
                       </Grid>
+                    </Grid>
+                  </Grid>
+                </Border>
 
-                      <Grid x:Name="VocalVolumeBody" Grid.Row="1" ColumnSpacing="12" VerticalAlignment="Center">
+                <!-- 2. 伴奏 -->
+                <Border x:Name="BgmVolumeBorder" Style="{StaticResource BentoSlotCardStyle}">
+                  <Grid>
+                    <Border x:Name="BgmHoverLayer" Style="{StaticResource ListRowHoverOverlayStyle}"/>
+                    <Grid x:Name="BgmVolumeCard" Background="Transparent" Padding="18,12" ColumnSpacing="16" MinHeight="58">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" MinWidth="96"/>
+                        <ColumnDefinition Width="Auto"/>
+                      </Grid.ColumnDefinitions>
+
+                      <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                        <FontIcon x:Name="BgmHeaderIcon" Glyph="&#xE767;" FontSize="15" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="BgmHeaderTitle" Text="伴奏" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                      </StackPanel>
+
+                      <Grid x:Name="BgmVolumeBody" Grid.Column="1" ColumnSpacing="12" VerticalAlignment="Center">
                         <Grid.ColumnDefinitions>
                           <ColumnDefinition Width="Auto"/>
-                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="Auto"/>
+                          <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock
-                            x:Name="VocalVolumeText"
+                            x:Name="BgmVolumeText"
                             Grid.Column="0"
-                            Text="20%"
-                            MinWidth="58"
-                            FontSize="22"
+                            Text="60%"
+                            MinWidth="46"
+                            FontSize="15"
                             FontWeight="SemiBold"
+                            TextAlignment="Right"
                             VerticalAlignment="Center"
-                            Typography.NumeralAlignment="Tabular"
-                            LineStackingStrategy="BlockLineHeight"
-                            LineHeight="26"/>
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Typography.NumeralAlignment="Tabular"/>
                         <Slider
-                            x:Name="VocalVolumeSlider"
+                            x:Name="BgmVolumeSlider"
                             Grid.Column="1"
+                            Width="280"
                             Minimum="0"
                             Maximum="100"
                             StepFrequency="1"
-                            Value="20"
-                            HorizontalAlignment="Stretch"
+                            Value="60"
                             VerticalAlignment="Center"
-                            ValueChanged="OnVocalVolumeChanged"
-                            AutomationProperties.Name="人声音量"/>
-                      </Grid>
-                    </Grid>
-                  </Border>
-
-                  <!-- 伴奏 -->
-                  <Border x:Name="BgmVolumeBorder" Grid.Row="1" Grid.Column="0" Style="{StaticResource BentoSlotCardStyle}">
-                    <Grid x:Name="BgmVolumeCard" Padding="14,10" RowSpacing="4">
-                      <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                      </Grid.RowDefinitions>
-
-                      <Grid Grid.Row="0" ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                          <ColumnDefinition Width="*"/>
-                          <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                          <FontIcon x:Name="BgmHeaderIcon" Glyph="&#xE767;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
-                          <TextBlock x:Name="BgmHeaderTitle" Text="伴奏" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"/>
-                        </StackPanel>
+                            ValueChanged="OnBgmVolumeChanged"
+                            AutomationProperties.Name="伴奏音量"/>
                         <Button
                             x:Name="BgmMuteButton"
-                            Grid.Column="1"
+                            Grid.Column="2"
                             Style="{StaticResource SubtleButtonStyle}"
-                            Width="26"
-                            Height="24"
+                            Width="32"
+                            Height="32"
                             Padding="0"
                             CornerRadius="4"
                             VerticalAlignment="Center"
                             Click="OnBgmMuteClicked"
                             ToolTipService.ToolTip="静音"
                             AutomationProperties.Name="静音伴奏">
-                          <FontIcon x:Name="BgmMuteIcon" Glyph="&#xE767;" FontSize="13"/>
+                          <FontIcon x:Name="BgmMuteIcon" Glyph="&#xE767;" FontSize="14"/>
                         </Button>
                       </Grid>
+                    </Grid>
+                  </Grid>
+                </Border>
 
-                      <Grid x:Name="BgmVolumeBody" Grid.Row="1" ColumnSpacing="12" VerticalAlignment="Center">
+                <!-- 3. 耳返（复合设置条：主行开关 + 下方常驻电平副条） -->
+                <Border x:Name="EarMonitoringBorder" Style="{StaticResource BentoSlotCardStyle}">
+                  <Grid>
+                    <Border x:Name="EarMonitoringHoverLayer" Style="{StaticResource ListRowHoverOverlayStyle}"/>
+                    <Grid x:Name="EarMonitoringCard" Background="Transparent">
+                      <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="1"/>
+                        <RowDefinition Height="Auto"/>
+                      </Grid.RowDefinitions>
+
+                      <Grid x:Name="EarMonitoringMainRow" Grid.Row="0" Padding="18,12" ColumnSpacing="16" MinHeight="58">
                         <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*" MinWidth="96"/>
                           <ColumnDefinition Width="Auto"/>
-                          <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock
-                            x:Name="BgmVolumeText"
-                            Grid.Column="0"
-                            Text="60%"
-                            MinWidth="58"
-                            FontSize="22"
-                            FontWeight="SemiBold"
-                            VerticalAlignment="Center"
-                            Typography.NumeralAlignment="Tabular"
-                            LineStackingStrategy="BlockLineHeight"
-                            LineHeight="26"/>
-                        <Slider
-                            x:Name="BgmVolumeSlider"
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                          <FontIcon x:Name="EarMonitoringHeaderIcon" Glyph="&#xE7F6;" FontSize="15" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                          <TextBlock x:Name="EarMonitoringHeaderTitle" Text="耳返" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                        </StackPanel>
+                        <ToggleSwitch
+                            x:Name="MonitoringToggleSwitch"
                             Grid.Column="1"
-                            Minimum="0"
-                            Maximum="100"
-                            StepFrequency="1"
-                            Value="60"
-                            HorizontalAlignment="Stretch"
+                            MinWidth="0"
+                            Padding="0"
+                            OnContent=""
+                            OffContent=""
+                            IsEnabled="False"
                             VerticalAlignment="Center"
-                            ValueChanged="OnBgmVolumeChanged"
-                            AutomationProperties.Name="伴奏音量"/>
+                            Toggled="OnMonitoringToggled"
+                            AutomationProperties.Name="实时人声耳返"/>
                       </Grid>
-                    </Grid>
-                  </Border>
-                </Grid>
 
-                <!-- 耳返 -->
-                <Border x:Name="EarMonitoringBorder" Grid.Row="0" Grid.Column="1" Style="{StaticResource BentoSlotCardStyle}">
-                  <Grid x:Name="EarMonitoringCard" Padding="14,10" RowSpacing="10">
-                    <Grid.RowDefinitions>
-                      <RowDefinition Height="Auto"/>
-                      <RowDefinition Height="*"/>
-                    </Grid.RowDefinitions>
+                      <Border Grid.Row="1" Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" Opacity="0.7"/>
 
-                    <Grid Grid.Row="0" ColumnSpacing="8">
-                      <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                      </Grid.ColumnDefinitions>
-                      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <FontIcon x:Name="EarMonitoringHeaderIcon" Glyph="&#xE7F6;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="EarMonitoringHeaderTitle" Text="耳返" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"/>
-                      </StackPanel>
-                      <ToggleSwitch
-                          x:Name="MonitoringToggleSwitch"
-                          Grid.Column="1"
-                          MinWidth="0"
-                          Padding="0"
-                          OnContent=""
-                          OffContent=""
-                          IsEnabled="False"
-                          VerticalAlignment="Center"
-                          Toggled="OnMonitoringToggled"
-                          AutomationProperties.Name="实时人声耳返"/>
-                    </Grid>
-
-                    <Border
-                        x:Name="MicLevelPanel"
-                        Grid.Row="1"
-                        CornerRadius="6"
-                        Padding="10,8"
-                        VerticalAlignment="Center"
-                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1">
-                      <Grid x:Name="MicLevelGrid" RowSpacing="8">
-                        <Grid.RowDefinitions>
-                          <RowDefinition Height="Auto"/>
-                          <RowDefinition Height="Auto"/>
-                        </Grid.RowDefinitions>
-                        <Grid Grid.Row="0" ColumnSpacing="6">
+                      <Border
+                          x:Name="MicLevelPanel"
+                          Grid.Row="2"
+                          Padding="18,10"
+                          CornerRadius="0,0,7,7"
+                          Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
+                        <Grid x:Name="MicLevelGrid" ColumnSpacing="12" VerticalAlignment="Center">
                           <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
-                            <ColumnDefinition x:Name="MicLevelPercentCol" Width="42"/>
-                            <ColumnDefinition x:Name="MicLevelStateCol" Width="44"/>
+                            <ColumnDefinition x:Name="MicLevelPercentCol" Width="44"/>
+                            <ColumnDefinition x:Name="MicLevelStateCol" Width="46"/>
                           </Grid.ColumnDefinitions>
                           <TextBlock
                               x:Name="MicLevelLabelText"
+                              Grid.Column="0"
                               Text="电平"
-                              FontSize="12"
+                              FontSize="12.5"
                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                               VerticalAlignment="Center"/>
+                          <ProgressBar
+                              x:Name="MicLevelBar"
+                              Grid.Column="1"
+                              Minimum="0"
+                              Maximum="100"
+                              Value="0"
+                              Height="6"
+                              VerticalAlignment="Center"
+                              AutomationProperties.Name="实时麦克风试麦电平"/>
                           <TextBlock
                               x:Name="MicLevelPercentText"
-                              Grid.Column="1"
+                              Grid.Column="2"
                               Text="0%"
-                              FontSize="12"
+                              FontSize="12.5"
                               FontWeight="SemiBold"
                               TextAlignment="Right"
                               VerticalAlignment="Center"
                               Typography.NumeralAlignment="Tabular"/>
                           <TextBlock
                               x:Name="MicLevelStateText"
-                              Grid.Column="2"
+                              Grid.Column="3"
                               Text="待机"
-                              FontSize="12"
+                              FontSize="12.5"
                               TextAlignment="Right"
-                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                              VerticalAlignment="Center"
-                              TextTrimming="CharacterEllipsis"
-                              TextWrapping="NoWrap"
-                              MaxLines="1"/>
-                        </Grid>
-                        <ProgressBar
-                            x:Name="MicLevelBar"
-                            Grid.Row="1"
-                            Minimum="0"
-                            Maximum="100"
-                            Value="0"
-                            Height="6"
-                            VerticalAlignment="Center"
-                            AutomationProperties.Name="实时麦克风试麦电平"/>
-                      </Grid>
-                    </Border>
-                  </Grid>
-                </Border>
-              </Grid>
-
-              <!-- 第 1 行：设备 ＋ 模式 -->
-              <Grid x:Name="HardwareRowGrid" Grid.Row="1" ColumnSpacing="12" RowSpacing="0">
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition x:Name="HardwareCol0" Width="1.35*"/>
-                  <ColumnDefinition x:Name="HardwareCol1" Width="1*"/>
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                  <RowDefinition x:Name="HardwareRow0" Height="Auto"/>
-                  <RowDefinition x:Name="HardwareRow1" Height="0"/>
-                </Grid.RowDefinitions>
-
-                <!-- 设备 -->
-                <Border x:Name="AudioDevicesBorder" Grid.Row="0" Grid.Column="0" Style="{StaticResource BentoSlotCardStyle}">
-                  <Grid x:Name="AudioDevicesCard" Padding="14,10,14,12" RowSpacing="8">
-                    <Grid.RowDefinitions>
-                      <RowDefinition Height="Auto"/>
-                      <RowDefinition Height="*"/>
-                    </Grid.RowDefinitions>
-
-                    <Grid Grid.Row="0" ColumnSpacing="8">
-                      <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                      </Grid.ColumnDefinitions>
-                      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <FontIcon x:Name="AudioDevicesHeaderIcon" Glyph="&#xE720;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="AudioDevicesHeaderTitle" Text="设备" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"/>
-                      </StackPanel>
-                      <Button
-                          x:Name="RefreshDevicesButton"
-                          Grid.Column="1"
-                          Style="{StaticResource SubtleButtonStyle}"
-                          Width="26"
-                          Height="26"
-                          Padding="0"
-                          CornerRadius="4"
-                          Click="OnRefreshDevicesClicked"
-                          ToolTipService.ToolTip="刷新"
-                          AutomationProperties.Name="刷新音频设备">
-                        <FontIcon x:Name="RefreshDevicesIcon" Glyph="&#xE72C;" FontSize="13"/>
-                      </Button>
-                    </Grid>
-
-                    <Grid x:Name="AudioDevicesBody" Grid.Row="1" VerticalAlignment="Center" RowSpacing="0" ColumnSpacing="12">
-                      <Grid.ColumnDefinitions>
-                        <ColumnDefinition x:Name="DevicesCol0" Width="1*"/>
-                        <ColumnDefinition x:Name="DevicesCol1" Width="1*"/>
-                      </Grid.ColumnDefinitions>
-                      <Grid.RowDefinitions>
-                        <RowDefinition x:Name="DevicesRow0" Height="Auto"/>
-                        <RowDefinition x:Name="DevicesRow1" Height="0"/>
-                      </Grid.RowDefinitions>
-
-                      <Grid x:Name="InputDeviceGroup" Grid.Row="0" Grid.Column="0" ColumnSpacing="6">
-                        <Grid.ColumnDefinitions>
-                          <ColumnDefinition Width="Auto"/>
-                          <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <FontIcon x:Name="InputDeviceIcon" Glyph="&#xE720;" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
-                        <ComboBox
-                            x:Name="InputDeviceBox"
-                            Grid.Column="1"
-                            HorizontalAlignment="Stretch"
-                            VerticalContentAlignment="Center"
-                            PlaceholderText="麦克风"
-                            SelectionChanged="OnInputDeviceChanged"
-                            AutomationProperties.Name="麦克风输入设备"/>
-                      </Grid>
-
-                      <Grid x:Name="OutputDeviceGroup" Grid.Row="0" Grid.Column="1" ColumnSpacing="6">
-                        <Grid.ColumnDefinitions>
-                          <ColumnDefinition Width="Auto"/>
-                          <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <FontIcon x:Name="OutputDeviceIcon" Glyph="&#xE767;" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
-                        <ComboBox
-                            x:Name="OutputDeviceBox"
-                            Grid.Column="1"
-                            HorizontalAlignment="Stretch"
-                            VerticalContentAlignment="Center"
-                            PlaceholderText="输出"
-                            SelectionChanged="OnOutputDeviceChanged"
-                            AutomationProperties.Name="人声输出设备"/>
-                      </Grid>
-                    </Grid>
-                  </Grid>
-                </Border>
-
-                <!-- 模式 -->
-                <Border x:Name="WasapiModeBorder" Grid.Row="0" Grid.Column="1" Style="{StaticResource BentoSlotCardStyle}">
-                  <Grid x:Name="WasapiModeCard" Padding="14,10,14,12" RowSpacing="8">
-                    <Grid.RowDefinitions>
-                      <RowDefinition Height="Auto"/>
-                      <RowDefinition Height="*"/>
-                    </Grid.RowDefinitions>
-
-                    <StackPanel x:Name="WasapiHeaderRow" Grid.Row="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Height="26">
-                      <FontIcon x:Name="WasapiHeaderIcon" Glyph="&#xE9E9;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
-                      <TextBlock x:Name="WasapiHeaderTitle" Text="模式" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"/>
-                    </StackPanel>
-
-                    <Grid x:Name="WasapiBodyGrid" Grid.Row="1" VerticalAlignment="Center" RowSpacing="0" ColumnSpacing="10">
-                      <Grid.ColumnDefinitions>
-                        <ColumnDefinition x:Name="WasapiCol0" Width="1*"/>
-                        <ColumnDefinition x:Name="WasapiCol1" Width="1*"/>
-                      </Grid.ColumnDefinitions>
-                      <Grid.RowDefinitions>
-                        <RowDefinition x:Name="WasapiRow0" Height="Auto"/>
-                        <RowDefinition x:Name="WasapiRow1" Height="0"/>
-                      </Grid.RowDefinitions>
-
-                      <ComboBox
-                          x:Name="AudioModeBox"
-                          Grid.Row="0"
-                          Grid.Column="0"
-                          HorizontalAlignment="Stretch"
-                          VerticalAlignment="Center"
-                          VerticalContentAlignment="Center"
-                          SelectedIndex="0"
-                          SelectionChanged="OnAudioModeChanged"
-                          AutomationProperties.Name="WASAPI 音频模式">
-                        <ComboBoxItem Content="共享低延迟"/>
-                        <ComboBoxItem Content="独占模式"/>
-                      </ComboBox>
-
-                      <Border
-                          x:Name="AudioStatusBar"
-                          Grid.Row="0"
-                          Grid.Column="1"
-                          Height="32"
-                          CornerRadius="4"
-                          Padding="10,0"
-                          VerticalAlignment="Center"
-                          Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                          BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
-                          BorderThickness="1">
-                        <Grid ColumnSpacing="6">
-                          <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                          </Grid.ColumnDefinitions>
-                          <Grid x:Name="AudioStatusIconHost" Width="14" Height="14" VerticalAlignment="Center">
-                            <FontIcon x:Name="StatusIdleIcon" Glyph="&#xE946;" FontSize="12" Foreground="{ThemeResource SystemFillColorNeutralBrush}" VerticalAlignment="Center"/>
-                            <FontIcon x:Name="StatusActiveIcon" Glyph="&#xE73E;" FontSize="12" Foreground="{ThemeResource SystemFillColorSuccessBrush}" VerticalAlignment="Center" Visibility="Collapsed"/>
-                            <FontIcon x:Name="StatusCautionIcon" Glyph="&#xE7BA;" FontSize="12" Foreground="{ThemeResource SystemFillColorCautionBrush}" VerticalAlignment="Center" Visibility="Collapsed"/>
-                          </Grid>
-                          <TextBlock
-                              x:Name="AudioStatusText"
-                              Grid.Column="1"
-                              Text="已关闭"
-                              FontSize="12"
                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                               VerticalAlignment="Center"
                               TextTrimming="CharacterEllipsis"
@@ -471,8 +293,159 @@
                     </Grid>
                   </Grid>
                 </Border>
-              </Grid>
-            </Grid>
+              </StackPanel>
+
+              <!-- 分组 2：音频 -->
+              <StackPanel x:Name="AudioGroupPanel" Spacing="4">
+                <Grid x:Name="AudioGroupHeader" Margin="4,0,4,4" MinHeight="28" ColumnSpacing="8">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock
+                      x:Name="AudioGroupTitle"
+                      Grid.Column="0"
+                      Text="音频"
+                      Style="{StaticResource BodyStrongTextBlockStyle}"
+                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                      VerticalAlignment="Center"/>
+                  <Button
+                      x:Name="RefreshDevicesButton"
+                      Grid.Column="1"
+                      Style="{StaticResource SubtleButtonStyle}"
+                      Width="30"
+                      Height="30"
+                      Padding="0"
+                      CornerRadius="4"
+                      VerticalAlignment="Center"
+                      Click="OnRefreshDevicesClicked"
+                      ToolTipService.ToolTip="刷新"
+                      AutomationProperties.Name="刷新音频设备">
+                    <FontIcon x:Name="RefreshDevicesIcon" Glyph="&#xE72C;" FontSize="14"/>
+                  </Button>
+                </Grid>
+
+                <!-- 4. 麦克风 -->
+                <Border x:Name="InputDeviceBorder" Style="{StaticResource BentoSlotCardStyle}">
+                  <Grid>
+                    <Border x:Name="InputDeviceHoverLayer" Style="{StaticResource ListRowHoverOverlayStyle}"/>
+                    <Grid x:Name="InputDeviceCard" Background="Transparent" Padding="18,12" ColumnSpacing="16" MinHeight="58">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" MinWidth="96"/>
+                        <ColumnDefinition Width="Auto"/>
+                      </Grid.ColumnDefinitions>
+                      <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                        <FontIcon x:Name="InputDeviceIcon" Glyph="&#xE720;" FontSize="15" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="InputDeviceTitle" Text="麦克风" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                      </StackPanel>
+                      <ComboBox
+                          x:Name="InputDeviceBox"
+                          Grid.Column="1"
+                          Width="320"
+                          VerticalAlignment="Center"
+                          VerticalContentAlignment="Center"
+                          PlaceholderText="麦克风"
+                          SelectionChanged="OnInputDeviceChanged"
+                          AutomationProperties.Name="麦克风输入设备"/>
+                    </Grid>
+                  </Grid>
+                </Border>
+
+                <!-- 5. 输出 -->
+                <Border x:Name="OutputDeviceBorder" Style="{StaticResource BentoSlotCardStyle}">
+                  <Grid>
+                    <Border x:Name="OutputDeviceHoverLayer" Style="{StaticResource ListRowHoverOverlayStyle}"/>
+                    <Grid x:Name="OutputDeviceCard" Background="Transparent" Padding="18,12" ColumnSpacing="16" MinHeight="58">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" MinWidth="96"/>
+                        <ColumnDefinition Width="Auto"/>
+                      </Grid.ColumnDefinitions>
+                      <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                        <FontIcon x:Name="OutputDeviceIcon" Glyph="&#xE767;" FontSize="15" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="OutputDeviceTitle" Text="输出" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                      </StackPanel>
+                      <ComboBox
+                          x:Name="OutputDeviceBox"
+                          Grid.Column="1"
+                          Width="320"
+                          VerticalAlignment="Center"
+                          VerticalContentAlignment="Center"
+                          PlaceholderText="输出"
+                          SelectionChanged="OnOutputDeviceChanged"
+                          AutomationProperties.Name="人声输出设备"/>
+                    </Grid>
+                  </Grid>
+                </Border>
+
+                <!-- 6. 模式 -->
+                <Border x:Name="WasapiModeBorder" Style="{StaticResource BentoSlotCardStyle}">
+                  <Grid>
+                    <Border x:Name="WasapiModeHoverLayer" Style="{StaticResource ListRowHoverOverlayStyle}"/>
+                    <Grid x:Name="WasapiModeCard" Background="Transparent" Padding="18,12" ColumnSpacing="16" MinHeight="58">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" MinWidth="96"/>
+                        <ColumnDefinition Width="Auto"/>
+                      </Grid.ColumnDefinitions>
+                      <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                        <FontIcon x:Name="WasapiHeaderIcon" Glyph="&#xE9E9;" FontSize="15" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="WasapiHeaderTitle" Text="模式" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                      </StackPanel>
+                      <Grid x:Name="WasapiBodyGrid" Grid.Column="1" Width="320" ColumnSpacing="10" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <ComboBox
+                            x:Name="AudioModeBox"
+                            Grid.Column="0"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Center"
+                            VerticalContentAlignment="Center"
+                            SelectedIndex="0"
+                            SelectionChanged="OnAudioModeChanged"
+                            AutomationProperties.Name="WASAPI 音频模式">
+                          <ComboBoxItem Content="共享低延迟"/>
+                          <ComboBoxItem Content="独占模式"/>
+                        </ComboBox>
+                        <Border
+                            x:Name="AudioStatusBar"
+                            Grid.Column="1"
+                            Width="104"
+                            Height="32"
+                            CornerRadius="4"
+                            Padding="10,0"
+                            VerticalAlignment="Center"
+                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                            BorderThickness="1">
+                          <Grid ColumnSpacing="6">
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="Auto"/>
+                              <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid x:Name="AudioStatusIconHost" Width="14" Height="14" VerticalAlignment="Center">
+                              <FontIcon x:Name="StatusIdleIcon" Glyph="&#xE946;" FontSize="12" Foreground="{ThemeResource SystemFillColorNeutralBrush}" VerticalAlignment="Center"/>
+                              <FontIcon x:Name="StatusActiveIcon" Glyph="&#xE73E;" FontSize="12" Foreground="{ThemeResource SystemFillColorSuccessBrush}" VerticalAlignment="Center" Visibility="Collapsed"/>
+                              <FontIcon x:Name="StatusCautionIcon" Glyph="&#xE7BA;" FontSize="12" Foreground="{ThemeResource SystemFillColorCautionBrush}" VerticalAlignment="Center" Visibility="Collapsed"/>
+                            </Grid>
+                            <TextBlock
+                                x:Name="AudioStatusText"
+                                Grid.Column="1"
+                                Text="已关闭"
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                VerticalAlignment="Center"
+                                TextTrimming="CharacterEllipsis"
+                                TextWrapping="NoWrap"
+                                MaxLines="1"/>
+                          </Grid>
+                        </Border>
+                      </Grid>
+                    </Grid>
+                  </Grid>
+                </Border>
+              </StackPanel>
+            </StackPanel>
 
             <!-- 右侧：竖长条独立卡片形态待播曲目 -->
             <Border
@@ -481,7 +454,9 @@
                 Grid.Column="1"
                 Style="{StaticResource BentoSlotCardStyle}"
                 VerticalAlignment="Top">
-              <Grid x:Name="PendingQueueCard">
+              <Grid>
+                <Border x:Name="PendingQueueHoverLayer" Style="{StaticResource ListRowHoverOverlayStyle}"/>
+                <Grid x:Name="PendingQueueCard" Background="Transparent">
                 <Grid.RowDefinitions>
                   <RowDefinition Height="Auto"/>
                   <RowDefinition Height="Auto"/>
@@ -561,6 +536,7 @@
                         TextTrimming="CharacterEllipsis"/>
                   </StackPanel>
                 </Grid>
+              </Grid>
               </Grid>
             </Border>
           </Grid>
