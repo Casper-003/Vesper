@@ -33,10 +33,21 @@ public sealed partial class MainWindow
         static uint[] Stops(Brush brush) => brush is LinearGradientBrush gradient
             ? gradient.GradientStops.Select(stop => Argb(stop.Color)).ToArray() : [];
         static uint Foreground(TextBlock text) => text.Foreground is SolidColorBrush brush ? Argb(brush.Color) : 0;
-        static bool Matches(Brush brush, HeroPaletteColors colors) => brush is LinearGradientBrush gradient
+        static bool Matches(Brush brush, HeroPaletteColors colors, bool dark) => brush is LinearGradientBrush gradient
             && gradient.GradientStops.Count == 3
-            && Stops(brush).SequenceEqual([colors.Top, colors.Middle, colors.Bottom])
+            && Stops(brush).SequenceEqual([
+                Argb(HeroStopColor(colors.Top, HeroTopAlpha(dark))),
+                Argb(HeroStopColor(colors.Middle, HeroMiddleAlpha(dark))),
+                Argb(HeroStopColor(colors.Bottom, 0x00))
+            ])
             && gradient.GradientStops[0].Offset == 0 && gradient.GradientStops[^1].Offset == 1;
+        static int[] CompositeOverRoot(uint stopArgb, byte alpha, bool dark)
+        {
+            double a = alpha / 255d;
+            int bg = dark ? 32 : 250;
+            int Blend(int fg) => (int)Math.Round(fg * a + bg * (1 - a));
+            return [Blend((byte)(stopArgb >> 16)), Blend((byte)(stopArgb >> 8)), Blend((byte)stopArgb)];
+        }
         async Task Settle(int turns = 16)
         {
             for (int turn = 0; turn < turns; turn++) { await Task.Delay(16); Root.UpdateLayout(); }
@@ -71,7 +82,6 @@ public sealed partial class MainWindow
             return sum.Select(value => (int)Math.Round(value / 9d)).ToArray();
         }
         static int Difference(int[] left, int[] right) => Enumerable.Range(0, 3).Max(index => Math.Abs(left[index] - right[index]));
-        static int[] Rgb(uint color) => [(byte)(color >> 16), (byte)(color >> 8), (byte)color];
         async Task SavePreview(string name, (int Width, int Height, byte[] Pixels) capture)
         {
             string path = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(reportPath))!, name + ".png");
@@ -104,19 +114,20 @@ public sealed partial class MainWindow
                 var neutral = HeroPalette.Create(dark);
                 await Navigate("曲库");
                 var neutralBrush = GetOverviewHeroBrush(LibrarySongs);
-                Check(Matches(neutralBrush, neutral)
+                Check(Matches(neutralBrush, neutral, dark)
                     && new[] { FavoriteSongs, CreationOverview }.All(list => ReferenceEquals(GetOverviewHeroBrush(list), neutralBrush)),
                     theme + ": library, favorites and Create use one neutral gradient rather than the system accent.");
                 Check(ReferenceEquals(OverviewBackdrop.Background, neutralBrush)
-                    && PageArea.Background is SolidColorBrush body && Argb(body.Color) == neutral.Bottom,
-                    theme + ": the page body and header gradient meet at the same opaque neutral surface.");
+                    && BrowserCardChrome.Visibility == Visibility.Collapsed
+                    && PageArea.Background is SolidColorBrush body && body.Color.A == 0,
+                    theme + ": the page body stays transparent for Mica while sharing the translucent neutral header gradient.");
                 Check(Foreground(LibraryTitleBold) == neutral.Foreground
                     && Foreground(FavoriteTitleBold) == neutral.Foreground && Foreground(CreationTitleBold) == neutral.Foreground,
                     theme + ": every overview-page title follows the light/dark readable foreground.");
                 var neutralCapture = await Capture();
                 int[] neutralTop = Pixel(neutralCapture, LibraryPage, new Point(8, 20));
-                Check(Difference(neutralTop, Rgb(neutral.Top)) <= 5,
-                    theme + ": the actual library header paints the neutral palette without a retained black/accent overlay.");
+                Check(Difference(neutralTop, CompositeOverRoot(neutral.Top, HeroTopAlpha(dark), dark)) <= 5,
+                    theme + ": the actual library header paints the translucent neutral palette over Mica without a retained black/accent overlay.");
                 diagnostics.Add(new { Theme = theme, Label = "NeutralHeader", Rgb = neutralTop });
                 if (dark) await SavePreview("colors-dark-library", neutralCapture);
 
@@ -128,7 +139,7 @@ public sealed partial class MainWindow
                 overviewMotions[album.SongList].Viewer.ChangeView(null, 0, null, true);
                 await Settle(12);
                 var coolPalette = HeroPalette.Create(dark, cool);
-                Check(Matches(album.HeroBackground, coolPalette) && album.ArtworkColor == cool
+                Check(Matches(album.HeroBackground, coolPalette, dark) && album.ArtworkColor == cool
                     && Foreground(album.HeroTitle) == coolPalette.Foreground
                     && Foreground((TextBlock)album.HeroSubtitle) == coolPalette.SecondaryForeground,
                     theme + ": an album's controlled artwork hue tints its gradient and uses readable title/subtitle colors.");
@@ -139,7 +150,7 @@ public sealed partial class MainWindow
                     theme + ": artwork tinting preserves the user's control-accent choice.");
                 var coloredCapture = await Capture();
                 int[] coloredTop = Pixel(coloredCapture, album.PageGrid, new Point(8, 20));
-                Check(Difference(coloredTop, Rgb(coolPalette.Top)) <= 5 && Difference(coloredTop, neutralTop) >= 3,
+                Check(Difference(coloredTop, CompositeOverRoot(coolPalette.Top, HeroTopAlpha(dark), dark)) <= 5 && Difference(coloredTop, neutralTop) >= 3,
                     theme + ": rendered album pixels contain the subtle artwork tint while remaining near the neutral surface.");
                 diagnostics.Add(new { Theme = theme, Label = "AlbumHeader", Rgb = coloredTop });
                 await SavePreview(dark ? "colors-dark-album" : "colors-light-album", coloredCapture);
@@ -174,11 +185,11 @@ public sealed partial class MainWindow
                     && ReferenceEquals(ElementCompositionPreview.GetElementVisual(album.HeroLayer).Clip, originalClip),
                     theme + ": returning preserves the gradient, its clip and the scrolled viewport.");
                 await Navigate(artistKey, artist);
-                Check(Matches(artist.HeroBackground, HeroPalette.Create(dark, warm))
+                Check(Matches(artist.HeroBackground, HeroPalette.Create(dark, warm), dark)
                     && ReferenceEquals(OverviewBackdrop.Background, artist.HeroBackground),
                     theme + ": artist pages use their own image hue and a matching backdrop.");
                 artist.ApplyHeroPalette(dark, null); SyncOverviewBackground(artist.SongList);
-                Check(Matches(artist.HeroBackground, neutral), theme + ": missing artist artwork falls back to the same neutral palette.");
+                Check(Matches(artist.HeroBackground, neutral, dark), theme + ": missing artist artwork falls back to the same neutral palette.");
             }
             Check(automaticLookup is null && libraryEnrichment is null && videoLookups.Count == 0,
                 "Color checks start no metadata, lyrics, video or whole-library image production.");

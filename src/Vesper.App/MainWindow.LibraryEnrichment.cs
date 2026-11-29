@@ -11,9 +11,10 @@ public sealed partial class MainWindow
         if (closed || libraryEnrichment is not null || viewModel.ReadOnly) return;
         _ = AutomaticLookup;
         artistProfileClient = new(lookupHttp, SongLookup);
+        // M09 O0.4: 默认暂停后台整库 B 站 MV 爬虫（仅产外链且当前无法在应用内播放），保留代码待后续启用。
         libraryEnrichment = new(viewModel, ReadBackgroundLocalMetadataAsync, LookupBackgroundMetadataAsync, DispatchEnrichmentAsync,
             synchronizeAssets: SynchronizeLibraryAssetsAsync, onlineConcurrency: 4,
-            synchronizeVideo: SynchronizeBackgroundVideoAsync);
+            synchronizeVideo: null);
         libraryEnrichment.StateChanged += OnLibraryEnrichmentStateChanged;
         libraryEnrichment.Start();
     }

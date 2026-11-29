@@ -16,6 +16,12 @@
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
       </Style>
+      <Style x:Key="RightDockShellStyle" TargetType="Border">
+        <Setter Property="CornerRadius" Value="8,0,0,8"/>
+        <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
+        <Setter Property="BorderThickness" Value="1,1,0,1"/>
+        <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+      </Style>
       <Style x:Key="ToolbarIconStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
         <Setter Property="Width" Value="36"/><Setter Property="Height" Value="36"/><Setter Property="Padding" Value="0"/>
       </Style>
@@ -40,7 +46,7 @@
         </ControlTemplate></Setter.Value></Setter>
       </Style>
       <Style x:Key="HistoryButtonStyle" TargetType="Button">
-        <Setter Property="Width" Value="48"/><Setter Property="Height" Value="36"/><Setter Property="Margin" Value="4,6"/>
+        <Setter Property="Width" Value="40"/><Setter Property="Height" Value="28"/><Setter Property="Margin" Value="4,2"/>
         <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{ThemeResource NavigationViewItemForeground}"/>
         <Setter Property="UseSystemFocusVisuals" Value="True"/>
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
@@ -51,9 +57,9 @@
               <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="ButtonRoot.Background" Value="{ThemeResource NavigationViewButtonBackgroundPressed}"/><Setter Target="Arrow.(controls:AnimatedIcon.State)" Value="Pressed"/></VisualState.Setters></VisualState>
               <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="Arrow.Foreground" Value="{ThemeResource NavigationViewButtonForegroundDisabled}"/></VisualState.Setters></VisualState>
             </VisualStateGroup></VisualStateManager.VisualStateGroups>
-            <AnimatedIcon x:Name="Arrow" Width="16" Height="16" Foreground="{TemplateBinding Foreground}" MirroredWhenRightToLeft="True" controls:AnimatedIcon.State="Normal">
+            <AnimatedIcon x:Name="Arrow" Width="14" Height="14" Foreground="{TemplateBinding Foreground}" MirroredWhenRightToLeft="True" controls:AnimatedIcon.State="Normal">
               <animated:AnimatedBackVisualSource/>
-              <AnimatedIcon.FallbackIconSource><FontIconSource Glyph="&#xE72B;" FontSize="16" MirroredWhenRightToLeft="True"/></AnimatedIcon.FallbackIconSource>
+              <AnimatedIcon.FallbackIconSource><FontIconSource Glyph="&#xE72B;" FontSize="14" MirroredWhenRightToLeft="True"/></AnimatedIcon.FallbackIconSource>
             </AnimatedIcon>
           </Grid>
         </ControlTemplate></Setter.Value></Setter>
@@ -117,7 +123,7 @@
           </StackPanel>
           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
             <Button Width="32" Height="32" Padding="0" Click="OnFavoriteSong" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="{x:Bind FavoriteHint, Mode=OneWay}" AutomationProperties.Name="{x:Bind FavoriteHint, Mode=OneWay}"><FontIcon Glyph="{x:Bind FavoriteGlyph, Mode=OneWay}" FontSize="16"/></Button>
-            <Button Width="32" Height="32" Padding="0" Click="OnQueueSong" IsEnabled="{x:Bind IsAvailable, Mode=OneWay}" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="加入待播" AutomationProperties.Name="加入待播"><FontIcon Glyph="&#xE710;" FontSize="16"/></Button>
+            <Button Width="32" Height="32" Padding="0" Click="OnQueueSong" IsEnabled="{x:Bind IsAvailable, Mode=OneWay}" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="点歌" AutomationProperties.Name="加入待播"><FontIcon Glyph="&#xE710;" FontSize="16"/></Button>
           </StackPanel>
         </local:SongRowSurface>
       </DataTemplate>
@@ -129,7 +135,7 @@
         <Grid Margin="-2,0" ColumnSpacing="8" Background="Transparent">
           <Grid.ColumnDefinitions><ColumnDefinition Width="20"/><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <TextBlock Text="{x:Bind Number, Mode=OneWay}" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-          <Button Grid.Column="1" Width="48" Height="48" Padding="0" Click="OnQueueOpenDetails" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="查看歌曲详情" AutomationProperties.Name="查看歌曲详情">
+          <Button Grid.Column="1" Width="48" Height="48" Padding="0" Click="OnQueueOpenDetails" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="详情" AutomationProperties.Name="查看歌曲详情">
             <Border Width="48" Height="48" CornerRadius="4" Background="{ThemeResource ControlFillColorSecondaryBrush}"><Grid>
               <FontIcon Glyph="&#xE93C;" FontSize="22" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Visibility="{x:Bind HasNoCover, Mode=OneWay}"/>
               <Image Source="{Binding Cover}" Stretch="UniformToFill" Visibility="{x:Bind HasCover, Mode=OneWay}"/>
@@ -143,14 +149,14 @@
             <TextBlock Text="文件不可用" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="{x:Bind IsUnavailable, Mode=OneWay}"/>
           </StackPanel>
           <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Visibility="{x:Bind IsPending, Mode=OneWay}">
-            <Button Width="28" Height="32" Padding="0" Click="OnQueueRemove" Style="{StaticResource SubtleButtonStyle}" Opacity="{x:Bind ActionsOpacity, Mode=OneWay}" IsHitTestVisible="{x:Bind ActionsVisible, Mode=OneWay}" ToolTipService.ToolTip="移除待播" AutomationProperties.Name="移除待播"><FontIcon Glyph="&#xE738;" FontSize="14"/></Button>
-            <ContentControl x:Name="QueueDragHandle" Width="24" Height="32" PointerPressed="OnQueueHandlePointerPressed" KeyDown="OnQueueHandleKeyDown" Style="{StaticResource QueueDragHandleStyle}" ToolTipService.ToolTip="拖动调整顺序；聚焦后可用上下方向键" AutomationProperties.Name="调整待播顺序"/>
+            <Button Width="28" Height="32" Padding="0" Click="OnQueueRemove" Style="{StaticResource SubtleButtonStyle}" Opacity="{x:Bind ActionsOpacity, Mode=OneWay}" IsHitTestVisible="{x:Bind ActionsVisible, Mode=OneWay}" ToolTipService.ToolTip="移除" AutomationProperties.Name="移除待播"><FontIcon Glyph="&#xE738;" FontSize="14"/></Button>
+            <ContentControl x:Name="QueueDragHandle" Width="24" Height="32" PointerPressed="OnQueueHandlePointerPressed" KeyDown="OnQueueHandleKeyDown" Style="{StaticResource QueueDragHandleStyle}" ToolTipService.ToolTip="拖动排序" AutomationProperties.Name="调整待播顺序"/>
           </StackPanel>
         </Grid>
         </local:SongRowSurface>
       </DataTemplate>
     </Grid.Resources>
-    <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="32"/><RowDefinition Height="*"/></Grid.RowDefinitions>
     <Grid x:Name="AppTitleBar" Background="Transparent">
       <StackPanel x:Name="HistoryArea" Orientation="Horizontal" HorizontalAlignment="Left">
         <Button x:Name="BackButton" IsEnabled="False" Click="OnBack" Style="{StaticResource HistoryButtonStyle}" ToolTipService.ToolTip="后退" AutomationProperties.Name="后退"/>
@@ -168,7 +174,7 @@
         <Thickness x:Key="NavigationViewMinimalContentGridBorderThickness">0</Thickness>
         <Thickness x:Key="TopNavigationViewContentGridBorderThickness">0</Thickness>
         <CornerRadius x:Key="NavigationViewContentGridCornerRadius">8</CornerRadius>
-        <Thickness x:Key="NavigationViewContentMargin">0,0,4,4</Thickness>
+        <Thickness x:Key="NavigationViewContentMargin">0,0,0,4</Thickness>
       </NavigationView.Resources>
       <NavigationView.AutoSuggestBox>
         <AutoSuggestBox x:Name="GlobalSearchBox" PlaceholderText="搜索曲库"
@@ -180,17 +186,18 @@
         <NavigationViewItem x:Name="HomeItem" Content="首页" Tag="首页" Icon="Home"/>
         <NavigationViewItem Content="收藏" Tag="收藏" Icon="Favorite"/>
         <NavigationViewItem Content="曲库" Tag="曲库" Icon="Library"/>
-        <NavigationViewItem Content="创作" Tag="创作" Icon="Edit"/>
+        <NavigationViewItem Content="创作" Tag="创作" Icon="Edit" Visibility="Collapsed"/>
       </NavigationView.MenuItems>
       <NavigationView.FooterMenuItems>
         <NavigationViewItem x:Name="ActivityNavigationItem" Content="{Binding Label}" Style="{StaticResource ActivityItemStyle}" SelectsOnInvoked="False" ToolTipService.ToolTip="{Binding Tooltip}" AutomationProperties.Name="{Binding Label}"/>
       </NavigationView.FooterMenuItems>
       <Grid x:Name="BrowserCards" SizeChanged="OnQueueLayoutChanged">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <Grid x:Name="BrowserCardHost" Loaded="OnBrowserCardHostLoaded" SizeChanged="OnBrowserCardHostSizeChanged">
       <Grid x:Name="BrowserCard">
-      <Border x:Name="BrowserCardChrome" Style="{StaticResource ShellCardStyle}" IsHitTestVisible="False"/>
+      <Border x:Name="BrowserCardChrome" Style="{StaticResource ShellCardStyle}" Visibility="Collapsed" IsHitTestVisible="False"/>
       <Canvas x:Name="BrowserPeekChromeLayer" IsHitTestVisible="False"/>
-      <Grid x:Name="BrowserContentClip" Margin="1" Loaded="OnBrowserContentClipLoaded" SizeChanged="OnBrowserContentClipSizeChanged">
+      <Grid x:Name="BrowserContentClip" Margin="0" Loaded="OnBrowserContentClipLoaded" SizeChanged="OnBrowserContentClipSizeChanged">
       <Grid x:Name="PageArea" Margin="0" Padding="28,24" Background="Transparent">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
         <Grid x:Name="PageHeading" ColumnSpacing="20" MinHeight="36">
@@ -244,10 +251,10 @@
               <Canvas x:Name="LibraryTitleMotion" Margin="32,0,0,0"><TextBlock x:Name="LibraryTitleBold" Canvas.Left="0" Text="Library" FontSize="96" LineHeight="116" FontWeight="Bold" Foreground="White"/></Canvas>
             </Grid>
           <StackPanel x:Name="LibraryActions" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16,6,16,0" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
-            <Button x:Name="AddFolderButton" Click="OnAddFolder" IsEnabled="{Binding CanManage}" Style="{StaticResource ToolbarIconStyle}" ToolTipService.ToolTip="添加歌曲文件夹" AutomationProperties.Name="添加歌曲文件夹">
+            <Button x:Name="AddFolderButton" Click="OnAddFolder" IsEnabled="{Binding CanManage}" Style="{StaticResource ToolbarIconStyle}" ToolTipService.ToolTip="添加目录" AutomationProperties.Name="添加歌曲文件夹">
               <FontIcon Glyph="&#xE8F4;" FontSize="16"/>
             </Button>
-            <Button x:Name="ManageFoldersButton" IsEnabled="{Binding CanManage}" Style="{StaticResource ToolbarIconStyle}" ToolTipService.ToolTip="管理歌曲文件夹" AutomationProperties.Name="管理歌曲文件夹">
+            <Button x:Name="ManageFoldersButton" IsEnabled="{Binding CanManage}" Style="{StaticResource ToolbarIconStyle}" ToolTipService.ToolTip="管理目录" AutomationProperties.Name="管理歌曲文件夹">
               <FontIcon Glyph="&#xE8B7;" FontSize="16"/>
               <Button.Flyout>
                 <Flyout x:Name="DirectoryFlyout" Placement="BottomEdgeAlignedRight" ShouldConstrainToRootBounds="True" Opening="OnDirectoryFlyoutOpening">
@@ -273,7 +280,7 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <StackPanel Spacing="6" VerticalAlignment="Center"><TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Name}"/><TextBlock Text="{Binding Path}" FontSize="12" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" ToolTipService.ToolTip="{Binding Path}"/></StackPanel>
                             <FontIcon Grid.Column="1" Glyph="{Binding AvailabilityGlyph}" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" ToolTipService.ToolTip="{Binding Availability}" AutomationProperties.Name="{Binding Availability}"/>
-                            <Button Grid.Column="2" Width="44" Height="44" Padding="0" Click="OnRemoveDirectory" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="移除目录，保留硬盘原文件" AutomationProperties.Name="移除目录"><FontIcon Glyph="&#xE738;" FontSize="14"/></Button>
+                            <Button Grid.Column="2" Width="44" Height="44" Padding="0" Click="OnRemoveDirectory" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="移除目录" AutomationProperties.Name="移除目录"><FontIcon Glyph="&#xE738;" FontSize="14"/></Button>
                           </Grid>
                         </DataTemplate></ListView.ItemTemplate>
                       </ListView>
@@ -282,7 +289,7 @@
                 </Flyout>
               </Button.Flyout>
             </Button>
-            <Button x:Name="RefreshLibraryButton" Click="OnRefreshLibrary" IsEnabled="{Binding CanManage}" Style="{StaticResource ToolbarIconStyle}" ToolTipService.ToolTip="刷新曲库" AutomationProperties.Name="刷新曲库">
+            <Button x:Name="RefreshLibraryButton" Click="OnRefreshLibrary" IsEnabled="{Binding CanManage}" Style="{StaticResource ToolbarIconStyle}" ToolTipService.ToolTip="刷新" AutomationProperties.Name="刷新曲库">
               <FontIcon Glyph="&#xE72C;" FontSize="16"/>
             </Button>
           </StackPanel>
@@ -347,6 +354,7 @@
       </Grid>
       </Grid>
       </Grid>
+      </Grid>
       <Grid x:Name="QueueSidebarSlot" Grid.Column="1" SizeChanged="OnQueueSidebarSizeChanged">
       <Grid.RowDefinitions>
         <RowDefinition x:Name="SingingShellRow" Height="0.382*"/>
@@ -355,10 +363,10 @@
       </Grid.RowDefinitions>
       <Grid x:Name="SingingShell" Grid.Row="0" Margin="4,0,0,0" HorizontalAlignment="Right" PointerEntered="OnSingingShellEntered" PointerExited="OnSingingShellExited">
       <Grid x:Name="SingingShellHover" IsHitTestVisible="False">
-        <Border x:Name="SingingShellChrome" Style="{StaticResource ShellCardStyle}"/>
+        <Border x:Name="SingingShellChrome" Style="{StaticResource RightDockShellStyle}"/>
       </Grid>
       <Canvas x:Name="SingingPeekChromeLayer" IsHitTestVisible="False"/>
-      <Grid Margin="1">
+      <Grid Margin="1,1,0,1">
       <Canvas x:Name="SingingCardHost" HorizontalAlignment="Right" Width="0" Opacity="0" Visibility="Collapsed" SizeChanged="OnSingingHostSizeChanged">
         <Border x:Name="SingingCard" Width="400">
           <Grid Padding="12">
@@ -378,13 +386,13 @@
                   </Border.Background>
                   <TextBlock x:Name="SingingPreviewCaption" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="White"/>
                 </Border>
-                <Button x:Name="SingingStagePlayButton" Width="56" Height="56" Padding="0" CornerRadius="28" BorderThickness="0" HorizontalAlignment="Center" VerticalAlignment="Center" Click="OnSingingStagePlayClick" ToolTipService.ToolTip="开始演唱" AutomationProperties.Name="开始演唱">
+                <Button x:Name="SingingStagePlayButton" Width="56" Height="56" Padding="0" CornerRadius="28" BorderThickness="0" HorizontalAlignment="Center" VerticalAlignment="Center" Click="OnSingingStagePlayClick" ToolTipService.ToolTip="演唱" AutomationProperties.Name="开始演唱">
                   <Grid>
                     <FontIcon x:Name="SingingStagePlayGlyph" Glyph="&#xE768;" FontSize="22" Foreground="White"/>
                     <ProgressRing x:Name="SingingStageLoadingRing" Width="24" Height="24" IsActive="False" Visibility="Collapsed" Foreground="White"/>
                   </Grid>
                 </Button>
-                <Button x:Name="SingingCollapseButton" Width="32" Height="32" Margin="6" Padding="0" CornerRadius="{ThemeResource ControlCornerRadius}" BorderThickness="0" HorizontalAlignment="Left" VerticalAlignment="Top" Opacity="0" Click="OnSingingRailToggle" GotFocus="OnRightPanelCollapseFocusChanged" LostFocus="OnRightPanelCollapseFocusChanged" ToolTipService.ToolTip="收起演唱入口" AutomationProperties.Name="收起演唱入口">
+                <Button x:Name="SingingCollapseButton" Width="32" Height="32" Margin="6" Padding="0" CornerRadius="{ThemeResource ControlCornerRadius}" BorderThickness="0" HorizontalAlignment="Left" VerticalAlignment="Top" Opacity="0" Click="OnSingingRailToggle" GotFocus="OnRightPanelCollapseFocusChanged" LostFocus="OnRightPanelCollapseFocusChanged" ToolTipService.ToolTip="收起" AutomationProperties.Name="收起演唱入口">
                   <FontIcon Glyph="&#xE76C;" FontSize="14" Foreground="White"/>
                 </Button>
               </Grid>
@@ -393,19 +401,19 @@
         </Border>
       </Canvas>
       <Grid x:Name="SingingRailHost" Width="34" HorizontalAlignment="Right">
-      <Button x:Name="SingingOpenButton" VerticalAlignment="Stretch" HorizontalAlignment="Left" Width="38" Margin="-4,0,0,0" Padding="0" BorderThickness="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Click="OnSingingRailToggle" PointerEntered="OnSingingRailEntered" PointerExited="OnSingingRailExited" PointerPressed="OnSingingRailPressed" PointerReleased="OnSingingRailReleased" PointerCanceled="OnSingingRailReleased" PointerCaptureLost="OnSingingRailReleased" GotFocus="OnRightRailFocusChanged" LostFocus="OnRightRailFocusChanged" Style="{StaticResource QueueRailStyle}" ToolTipService.ToolTip="展开演唱入口" AutomationProperties.Name="展开演唱入口">
+      <Button x:Name="SingingOpenButton" VerticalAlignment="Stretch" HorizontalAlignment="Left" Width="38" Margin="-4,0,0,0" Padding="0" BorderThickness="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Click="OnSingingRailToggle" PointerEntered="OnSingingRailEntered" PointerExited="OnSingingRailExited" PointerPressed="OnSingingRailPressed" PointerReleased="OnSingingRailReleased" PointerCanceled="OnSingingRailReleased" PointerCaptureLost="OnSingingRailReleased" GotFocus="OnRightRailFocusChanged" LostFocus="OnRightRailFocusChanged" Style="{StaticResource QueueRailStyle}" ToolTipService.ToolTip="展开" AutomationProperties.Name="展开演唱入口">
         <Grid x:Name="SingingToggleContent" Width="34" Height="72"><FontIcon x:Name="SingingToggleChevron" Glyph="&#xE76B;" FontSize="16" VerticalAlignment="Center" Opacity="0"/></Grid>
       </Button>
       </Grid>
       </Grid>
       </Grid>
-      <local:RightSidebarSplitterGrip x:Name="RightSidebarSplitter" Grid.Row="1" Margin="4,-1,0,-1" Height="6" HorizontalAlignment="Stretch" VerticalAlignment="Center" Canvas.ZIndex="5" Background="Transparent" PointerPressed="OnRightSplitterPressed" PointerMoved="OnRightSplitterMoved" PointerReleased="OnRightSplitterReleased" PointerCanceled="OnRightSplitterCanceled" PointerCaptureLost="OnRightSplitterCaptureLost" ToolTipService.ToolTip="上下拖动调整高度比例"/>
+      <local:RightSidebarSplitterGrip x:Name="RightSidebarSplitter" Grid.Row="1" Margin="4,-1,0,-1" Height="6" HorizontalAlignment="Stretch" VerticalAlignment="Center" Canvas.ZIndex="5" Background="Transparent" PointerPressed="OnRightSplitterPressed" PointerMoved="OnRightSplitterMoved" PointerReleased="OnRightSplitterReleased" PointerCanceled="OnRightSplitterCanceled" PointerCaptureLost="OnRightSplitterCaptureLost" ToolTipService.ToolTip="调整比例"/>
       <Grid x:Name="QueueShell" Grid.Row="2" Margin="4,0,0,0" HorizontalAlignment="Right" PointerEntered="OnQueueShellEntered" PointerExited="OnQueueShellExited">
       <Grid x:Name="QueueShellHover" IsHitTestVisible="False">
-        <Border x:Name="QueueShellChrome" Style="{StaticResource ShellCardStyle}"/>
+        <Border x:Name="QueueShellChrome" Style="{StaticResource RightDockShellStyle}"/>
       </Grid>
       <Canvas x:Name="QueuePeekChromeLayer" IsHitTestVisible="False"/>
-      <Grid Margin="1">
+      <Grid Margin="1,1,0,1">
       <Canvas x:Name="QueueCardHost" HorizontalAlignment="Right" Width="0" Opacity="0" Visibility="Collapsed" SizeChanged="OnQueueHostSizeChanged">
         <Border x:Name="QueueCard" Width="400">
           <Grid Padding="12,12,0,12" RowSpacing="12">
@@ -413,7 +421,7 @@
             <Grid x:Name="QueueHeading" Margin="0,0,12,0" MinHeight="32">
               <TextBlock Text="待播曲目" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <TextBlock x:Name="QueueHeadingCount" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-              <Button x:Name="QueueCollapseButton" Width="32" Height="32" Padding="0" HorizontalAlignment="Left" VerticalAlignment="Center" Opacity="0" Click="OnQueueToggle" GotFocus="OnRightPanelCollapseFocusChanged" LostFocus="OnRightPanelCollapseFocusChanged" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="收起待播曲目" AutomationProperties.Name="收起待播曲目"><FontIcon Glyph="&#xE76C;" FontSize="14"/></Button>
+              <Button x:Name="QueueCollapseButton" Width="32" Height="32" Padding="0" HorizontalAlignment="Left" VerticalAlignment="Center" Opacity="0" Click="OnQueueToggle" GotFocus="OnRightPanelCollapseFocusChanged" LostFocus="OnRightPanelCollapseFocusChanged" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="收起" AutomationProperties.Name="收起待播曲目"><FontIcon Glyph="&#xE76C;" FontSize="14"/></Button>
             </Grid>
             <StackPanel x:Name="QueueCurrentArea" Grid.Row="1" Margin="0,0,12,0" Visibility="Collapsed" Spacing="4">
               <Grid><TextBlock Text="正在演唱" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock x:Name="QueueCurrentState" HorizontalAlignment="Right" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></Grid>

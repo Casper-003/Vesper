@@ -4,25 +4,28 @@ public sealed partial class MainWindow
 {
     private void InitializeHome(ShellPreferences preferences)
     {
-        HomeSections.ApplyCardOrder(preferences.HomeBentoOrder);
         HomeSections.Bind(monitoring);
-        HomeSections.StartSingingRequested += OnEnterSinging;
-        HomeSections.LayoutOrderChanged += OnHomeLayoutOrderChanged;
+        HomeSections.StartSingingRequested += OnHomeStartSingingRequested;
         HomePage.Loaded += (_, _) => UpdateHomeConsoleActiveState();
         HomePage.Unloaded += (_, _) => UpdateHomeConsoleActiveState();
         Closed += (_, _) =>
         {
-            HomeSections.StartSingingRequested -= OnEnterSinging;
-            HomeSections.LayoutOrderChanged -= OnHomeLayoutOrderChanged;
+            HomeSections.StartSingingRequested -= OnHomeStartSingingRequested;
             HomeSections.SetActive(false);
             HomeSections.Unbind();
         };
         UpdateHomeConsoleActiveState();
     }
 
-    private void OnHomeLayoutOrderChanged()
+    private void OnHomeStartSingingRequested()
     {
-        if (ready && !closed) SavePreferences();
+        if (closed || singingExitPrompt || singingEntryRequested) return;
+        if (!singing.Ready && !singing.Loading && viewModel.Queue.Pending.Count == 0)
+        {
+            NavigateShell(new ShellNavigationRequest("曲库", this));
+            return;
+        }
+        OnEnterSinging();
     }
 
     private void UpdateHomeConsoleActiveState()

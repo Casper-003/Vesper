@@ -15,37 +15,38 @@ namespace Vesper.App;
 
 public sealed partial class HomeContent : UserControl
 {
-    private const double NarrowWidthBreakpoint = 860;
-    private const double StandardWidthBreakpoint = 1120;
-    private const double StandardHeightBreakpoint = 800;
-    private const double CompactRow0Height = 152;
-    private const double CompactRow1Height = 96;
-    private const double CompactRow2Height = 158;
-    private const double CompactQueueMinHeight = 180;
-    private const double StandardRow0Height = 176;
-    private const double StandardRow1Height = 108;
-    private const double StandardRow2Height = 176;
-    private const double StandardQueueMinHeight = 220;
-    private const double MaxElasticQueueHeight = 560;
-    private const float StageCornerRadius = 7f;
+    private const double NarrowWidthBreakpoint = 780;
+    private const double HardwareStackBreakpoint = 620;
+    private const double StandardWidthBreakpoint = 1100;
+    private const double StandardHeightBreakpoint = 760;
+    private const double CompactHeaderHeight = 48;
+    private const float StageCornerRadius = 6f;
 
     private readonly FoliaFluidBackground stageFluid = new();
     private readonly DispatcherTimer meterTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
-    private readonly HomeCardKind[] slotCards = [.. HomeBentoLayout.DefaultOrder];
-    private readonly Dictionary<HomeCardKind, FrameworkElement> cardElements;
-    private readonly Border[] slotBorders;
-    private readonly Grid[] slotRoots;
-    private readonly Grid[] slotHosts;
+    private readonly DispatcherTimer scrollHideTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly Border[] cards;
 
     private MonitoringPanel? controller;
     private CompositionRoundedRectangleGeometry? stageClipGeometry;
+    private InsetClip? heroClip;
+    private CompositionPropertySet? scrollProps;
+    private CompositionPropertySet? scrollMetrics;
+    private double titleWidthPerFontUnit;
+    private double titleHeightPerFontUnit;
+    private double titleLineHeightPerFontUnit;
+    private bool titleProportionsMeasured;
+    private bool scrollExpressionsBound;
+
     private bool initialized;
     private bool syncingFromController;
     private bool homeActive;
     private bool narrowLayout;
+    private bool stackedHardware;
     private bool standardDensity;
     private bool responsiveApplied;
-    private double lastWorkspaceWidth;
+    private double largeScale;
+    private double heroCollapseDistance = 160;
     private bool stagePointerInside;
     private bool stageButtonFocused;
     private bool stageLoading;
@@ -54,47 +55,36 @@ public sealed partial class HomeContent : UserControl
     private uint? stageSwatchColor;
     private double smoothedLevel;
 
+    private bool scrollCanScroll, scrollHovered, scrollPressed, scrollDragging, scrollMoving, scrollSyncing;
+    private double lastScrollOffset;
+
     internal event Action? StartSingingRequested;
-    internal event Action? LayoutOrderChanged;
 
     internal ListView QueueList => HomeQueueSongs;
     internal ContentControl CurrentQueueHost => HomeQueueCurrentContent;
-    internal string[] CardOrder => HomeBentoLayout.Serialize(slotCards);
+    internal ScrollViewer ScrollHost => HomeScrollViewer;
+    internal FrameworkElement ControlsDeck => ControlsDeckGrid;
+    internal FrameworkElement PendingQueueFrame => PendingQueueBorder;
+    internal double HeroCollapseDistance => heroCollapseDistance;
 
     public HomeContent()
     {
         InitializeComponent();
 
-        slotBorders =
+        cards =
         [
-            SlotBorder0, SlotBorder1, SlotBorder2, SlotBorder3,
-            SlotBorder4, SlotBorder5, SlotBorder6, SlotBorder7
+            SingingPreviewBorder,
+            VocalVolumeBorder,
+            BgmVolumeBorder,
+            EarMonitoringBorder,
+            AudioDevicesBorder,
+            WasapiModeBorder,
+            PendingQueueBorder
         ];
-        slotRoots =
-        [
-            SlotRoot0, SlotRoot1, SlotRoot2, SlotRoot3,
-            SlotRoot4, SlotRoot5, SlotRoot6, SlotRoot7
-        ];
-        slotHosts =
-        [
-            SlotHost0, SlotHost1, SlotHost2, SlotHost3,
-            SlotHost4, SlotHost5, SlotHost6, SlotHost7
-        ];
-        cardElements = new Dictionary<HomeCardKind, FrameworkElement>
-        {
-            [HomeCardKind.SingingPreview] = SingingPreviewCard,
-            [HomeCardKind.VocalVolume] = VocalVolumeCard,
-            [HomeCardKind.BgmVolume] = BgmVolumeCard,
-            [HomeCardKind.AudioDevices] = AudioDevicesCard,
-            [HomeCardKind.WasapiMode] = WasapiModeCard,
-            [HomeCardKind.SingingEffects] = SingingEffectsCard,
-            [HomeCardKind.EarMonitoring] = EarMonitoringCard,
-            [HomeCardKind.PendingQueue] = PendingQueueCard
-        };
 
-        InitializeEditOverlays();
         InitializeCardInteractions();
         ConfigureStageButtonVisuals();
+        ConfigureHomeScrollRail();
 
         stageFluid.StageCornerRadius = StageCornerRadius;
         StageColorWash.Children.Add(stageFluid);
@@ -103,9 +93,8 @@ public sealed partial class HomeContent : UserControl
         StageEmptyPlaceholder.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) };
         StageCaptionBar.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(180) };
 
-        InvalidateCardLayoutCache();
-        ApplyAllCardLayouts();
-        ApplySlotChromeTheme();
+        ApplyCardDensityVisuals();
+        ApplyCardChromeTheme();
 
         meterTimer.Tick += OnMeterTick;
         Loaded += OnHomeLoaded;
@@ -115,33 +104,10 @@ public sealed partial class HomeContent : UserControl
         initialized = true;
     }
 
-    internal void ApplyCardOrder(IReadOnlyList<string>? savedOrder)
+    internal void ApplyHeroTheme(Brush heroBrush, Brush titleForeground)
     {
-        HomeCardKind[] normalized = HomeBentoLayout.Normalize(savedOrder);
-        bool same = true;
-        for (int i = 0; i < HomeBentoLayout.SlotCount; i++)
-        {
-            if (slotCards[i] != normalized[i])
-            {
-                same = false;
-                break;
-            }
-        }
-
-        if (same && AreSlotHostsPopulated())
-        {
-            InvalidateCardLayoutCache();
-            ApplyAllCardLayouts();
-            ApplySlotChromeTheme();
-            if (isEditing) RefreshEditOverlays();
-            return;
-        }
-
-        for (int i = 0; i < HomeBentoLayout.SlotCount; i++)
-            slotCards[i] = normalized[i];
-
-        RebuildSlotAssignments();
-        if (isEditing) RefreshEditOverlays();
+        HomeHeroBackdrop.Background = heroBrush;
+        HomeTitleBold.Foreground = titleForeground;
     }
 
     internal void Bind(MonitoringPanel monitoringController)
@@ -162,6 +128,7 @@ public sealed partial class HomeContent : UserControl
     internal void Unbind()
     {
         meterTimer.Stop();
+        scrollHideTimer.Stop();
         if (controller is not null)
         {
             controller.StateChanged -= OnControllerStateChanged;
@@ -172,11 +139,7 @@ public sealed partial class HomeContent : UserControl
     internal void SetActive(bool active)
     {
         homeActive = active;
-        if (!active)
-        {
-            if (isEditing) ExitEditMode();
-            ClearCardHoverState();
-        }
+        if (!active) ClearCardHoverState();
         controller?.SetHomePageActive(active);
         if (active) _ = controller?.EnsureDevicesLoadedAsync();
         SyncMeterTimer();
@@ -199,7 +162,7 @@ public sealed partial class HomeContent : UserControl
         HomeQueueCurrentState.Text = currentStateText;
         HomeQueueCount.Text = pendingCount.ToString();
         HomeQueueEmpty.Visibility = pendingCount == 0 ? Visibility.Visible : Visibility.Collapsed;
-        HomeQueueEmptyTitle.Text = currentRow is null ? "暂无待播" : "暂无后续歌曲";
+        HomeQueueEmptyTitle.Text = currentRow is null ? "暂无待播" : "暂无后续";
     }
 
     internal void SetStagePresentation(
@@ -216,14 +179,16 @@ public sealed partial class HomeContent : UserControl
         stageHasVideoFrame = isVideoFrame && image is not null;
         stageSwatchColor = swatchColor;
 
+        StagePlayGlyph.Glyph = hasSong ? "\uE768" : "\uE8F1";
         StagePlayGlyph.Visibility = isLoading ? Visibility.Collapsed : Visibility.Visible;
         StageLoadingRing.IsActive = isLoading;
         StageLoadingRing.Visibility = isLoading ? Visibility.Visible : Visibility.Collapsed;
         StageEnterButton.IsEnabled = !isLoading;
 
-        string actionLabel = isPlayingSession ? "返回演唱" : "开始演唱";
-        ToolTipService.SetToolTip(StageEnterButton, actionLabel);
-        AutomationProperties.SetName(StageEnterButton, actionLabel);
+        string actionTip = !hasSong ? "去点歌" : isPlayingSession ? "返回" : "演唱";
+        string actionName = !hasSong ? "前往曲库点歌" : isPlayingSession ? "返回演唱" : "开始演唱";
+        ToolTipService.SetToolTip(StageEnterButton, actionTip);
+        AutomationProperties.SetName(StageEnterButton, actionName);
 
         if (hasSong && image is not null)
         {
@@ -244,7 +209,7 @@ public sealed partial class HomeContent : UserControl
         StageCaptionBar.Opacity = hasSong && !string.IsNullOrWhiteSpace(caption) ? 1 : 0;
 
         ApplyStageAlbumColor(hasSong ? swatchColor : null, hasSong, stageHasVideoFrame);
-        ApplySlotChromeTheme();
+        ApplyCardChromeTheme();
         RefreshStageEnterButtonVisibility();
     }
 
@@ -255,109 +220,42 @@ public sealed partial class HomeContent : UserControl
             .TransformBounds(new Rect(0, 0, StageScreenBorder.ActualWidth, StageScreenBorder.ActualHeight));
     }
 
-    private bool AreSlotHostsPopulated()
-    {
-        for (int i = 0; i < HomeBentoLayout.SlotCount; i++)
-        {
-            if (slotHosts[i].Children.Count != 1 || !ReferenceEquals(slotHosts[i].Children[0], cardElements[slotCards[i]]))
-                return false;
-        }
-        return true;
-    }
-
-    private void RebuildSlotAssignments()
-    {
-        for (int i = 0; i < HomeBentoLayout.SlotCount; i++)
-            slotHosts[i].Children.Clear();
-
-        for (int i = 0; i < HomeBentoLayout.SlotCount; i++)
-        {
-            HomeCardKind kind = slotCards[i];
-            slotHosts[i].Children.Add(cardElements[kind]);
-        }
-
-        InvalidateCardLayoutCache();
-        ApplyAllCardLayouts();
-        ApplySlotChromeTheme();
-        DispatcherQueue?.TryEnqueue(UpdateStageClipSize);
-    }
-
-    private void ApplySlotChromeTheme()
+    private void ApplyCardChromeTheme()
     {
         bool dark = ActualTheme != ElementTheme.Light;
 
-        for (int i = 0; i < HomeBentoLayout.SlotCount; i++)
+        for (int i = 0; i < cards.Length; i++)
         {
-            Border border = slotBorders[i];
-            HomeCardKind kind = slotCards[i];
-            bool isHovered = !isEditing && hoveredSlotIndex == i;
+            Border border = cards[i];
+            bool isHovered = hoveredCardIndex == i;
 
-            if (kind == HomeCardKind.SingingPreview)
+            if (ReferenceEquals(border, SingingPreviewBorder))
             {
-                border.Background = new SolidColorBrush(Color.FromArgb(255, 0x16, 0x19, 0x20));
+                border.Background = new SolidColorBrush(dark
+                    ? Color.FromArgb(255, 0x12, 0x14, 0x18)
+                    : Color.FromArgb(255, 0x1A, 0x1D, 0x23));
+
                 if (stageHasSong && stageSwatchColor is { } argb)
                 {
                     byte r = (byte)(argb >> 16);
                     byte g = (byte)(argb >> 8);
                     byte b = (byte)argb;
-                    border.BorderBrush = new SolidColorBrush(Color.FromArgb(isHovered ? (byte)210 : (byte)148, r, g, b));
+                    border.BorderBrush = new SolidColorBrush(Color.FromArgb(isHovered ? (byte)220 : (byte)165, r, g, b));
                 }
                 else if (isHovered)
                 {
-                    border.BorderBrush = new SolidColorBrush(Color.FromArgb(dark ? (byte)110 : (byte)120, 0x39, 0xC5, 0xBB));
+                    border.BorderBrush = new SolidColorBrush(Color.FromArgb(200, 0x39, 0xC5, 0xBB));
                 }
                 else
                 {
-                    border.ClearValue(Border.BorderBrushProperty);
+                    border.BorderBrush = new SolidColorBrush(dark
+                        ? Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF)
+                        : Color.FromArgb(0x46, 0x00, 0x00, 0x00));
                 }
+                continue;
             }
-            else if (i == 0)
-            {
-                var gradient = new LinearGradientBrush
-                {
-                    StartPoint = new Point(0, 0),
-                    EndPoint = new Point(1, 1)
-                };
-                if (dark)
-                {
-                    if (isHovered)
-                    {
-                        gradient.GradientStops.Add(new GradientStop { Color = Color.FromArgb(42, 0x39, 0xC5, 0xBB), Offset = 0.0 });
-                        gradient.GradientStops.Add(new GradientStop { Color = Color.FromArgb(24, 0x39, 0xC5, 0xBB), Offset = 0.65 });
-                        gradient.GradientStops.Add(new GradientStop { Color = Color.FromArgb(20, 0xFF, 0xFF, 0xFF), Offset = 1.0 });
-                    }
-                    else
-                    {
-                        gradient.GradientStops.Add(new GradientStop { Color = Color.FromArgb(32, 0x39, 0xC5, 0xBB), Offset = 0.0 });
-                        gradient.GradientStops.Add(new GradientStop { Color = Color.FromArgb(18, 0x39, 0xC5, 0xBB), Offset = 0.65 });
-                        gradient.GradientStops.Add(new GradientStop { Color = Color.FromArgb(13, 0xFF, 0xFF, 0xFF), Offset = 1.0 });
-                    }
-                }
-                else
-                {
-                    if (isHovered)
-                    {
-                        gradient.GradientStops.Add(new GradientStop { Color = Color.FromArgb(48, 0x39, 0xC5, 0xBB), Offset = 0.0 });
-                        gradient.GradientStops.Add(new GradientStop { Color = Color.FromArgb(24, 0x39, 0xC5, 0xBB), Offset = 0.65 });
-                        gradient.GradientStops.Add(new GradientStop { Color = Color.FromArgb(228, 0xFF, 0xFF, 0xFF), Offset = 1.0 });
-                    }
-                    else
-                    {
-                        gradient.GradientStops.Add(new GradientStop { Color = Color.FromArgb(38, 0x39, 0xC5, 0xBB), Offset = 0.0 });
-                        gradient.GradientStops.Add(new GradientStop { Color = Color.FromArgb(18, 0x39, 0xC5, 0xBB), Offset = 0.65 });
-                        gradient.GradientStops.Add(new GradientStop { Color = Color.FromArgb(204, 0xFF, 0xFF, 0xFF), Offset = 1.0 });
-                    }
-                }
 
-                border.Background = gradient;
-                byte borderAlpha = !isHovered
-                    ? (byte)118
-                    : IsWheelControllableCard(kind)
-                        ? (dark ? (byte)185 : (byte)175)
-                        : (byte)165;
-                border.BorderBrush = new SolidColorBrush(Color.FromArgb(borderAlpha, 0x39, 0xC5, 0xBB));
-            }
-            else if (isHovered && IsWheelControllableCard(kind))
+            if (isHovered && IsWheelControllableCard(border))
             {
                 border.Background = new SolidColorBrush(dark
                     ? Color.FromArgb(24, 0xFF, 0xFF, 0xFF)
@@ -380,19 +278,15 @@ public sealed partial class HomeContent : UserControl
             }
         }
 
-        bool vocalHovered = !isEditing && hoveredSlotIndex is int vh && slotCards[vh] == HomeCardKind.VocalVolume;
-        bool bgmHovered = !isEditing && hoveredSlotIndex is int bh && slotCards[bh] == HomeCardKind.BgmVolume;
+        bool vocalHovered = hoveredCardIndex is int vh && ReferenceEquals(cards[vh], VocalVolumeBorder);
+        bool bgmHovered = hoveredCardIndex is int bh && ReferenceEquals(cards[bh], BgmVolumeBorder);
         Color activeValueTint = dark ? Color.FromArgb(255, 0x5C, 0xDB, 0xD3) : Color.FromArgb(255, 0x16, 0x7A, 0x74);
 
-        if (vocalHovered)
-            VocalVolumeText.Foreground = new SolidColorBrush(activeValueTint);
-        else
-            VocalVolumeText.ClearValue(TextBlock.ForegroundProperty);
+        if (vocalHovered) VocalVolumeText.Foreground = new SolidColorBrush(activeValueTint);
+        else VocalVolumeText.ClearValue(TextBlock.ForegroundProperty);
 
-        if (bgmHovered)
-            BgmVolumeText.Foreground = new SolidColorBrush(activeValueTint);
-        else
-            BgmVolumeText.ClearValue(TextBlock.ForegroundProperty);
+        if (bgmHovered) BgmVolumeText.Foreground = new SolidColorBrush(activeValueTint);
+        else BgmVolumeText.ClearValue(TextBlock.ForegroundProperty);
     }
 
     private void ApplyStageAlbumColor(uint? swatchColor, bool hasSong, bool hasVideoFrame)
@@ -401,7 +295,7 @@ public sealed partial class HomeContent : UserControl
         if (!hasSong || swatchColor is not { } argb)
         {
             StageColorWash.Opacity = 0;
-            StageScreenBorder.Background = new SolidColorBrush(Color.FromArgb(255, 0x16, 0x19, 0x20));
+            StageScreenBorder.Background = new SolidColorBrush(Color.FromArgb(255, 0x0F, 0x11, 0x16));
             return;
         }
 
@@ -476,7 +370,7 @@ public sealed partial class HomeContent : UserControl
 
     private void OnStagePointerEntered(object sender, PointerRoutedEventArgs e)
     {
-        if (!initialized || isEditing) return;
+        if (!initialized) return;
         stagePointerInside = true;
         RefreshStageEnterButtonVisibility();
     }
@@ -500,13 +394,7 @@ public sealed partial class HomeContent : UserControl
 
     private void RefreshStageEnterButtonVisibility()
     {
-        if (isEditing && hoveredSlotIndex is not null)
-        {
-            hoveredSlotIndex = null;
-            ApplySlotChromeTheme();
-        }
-
-        bool show = !isEditing && (stagePointerInside || stageButtonFocused || stageLoading);
+        bool show = stagePointerInside || stageButtonFocused || stageLoading;
         StageEnterButton.Opacity = show ? 1 : 0;
         StageEnterButton.IsHitTestVisible = show;
         StageEmptyPlaceholder.Opacity = !stageHasSong && show ? 0 : 1;
@@ -514,17 +402,18 @@ public sealed partial class HomeContent : UserControl
 
     private void OnStageEnterClicked(object sender, RoutedEventArgs e)
     {
-        if (!initialized || isEditing) return;
+        if (!initialized) return;
         StartSingingRequested?.Invoke();
     }
 
     private void OnHomeLoaded(object sender, RoutedEventArgs e)
     {
-        UpdateResponsiveMetrics(HomeScrollViewer.ActualWidth, HomeScrollViewer.ActualHeight);
-        InvalidateCardLayoutCache();
-        ApplyAllCardLayouts();
-        ApplySlotChromeTheme();
+        EnsureScrollMotionBound();
+        UpdateHomeMetrics(HomeRoot.ActualWidth, HomeRoot.ActualHeight);
+        ApplyCardDensityVisuals();
+        ApplyCardChromeTheme();
         UpdateStageClipSize();
+        SyncHomeScrollBar();
         SyncFromController();
         SyncMeterTimer();
         stageFluid.SetPresentation(stageHasSong ? stageSwatchColor : null, homeActive && stageHasSong && !stageHasVideoFrame);
@@ -532,12 +421,12 @@ public sealed partial class HomeContent : UserControl
 
     private void OnHomeUnloaded(object sender, RoutedEventArgs e)
     {
-        if (isEditing) ExitEditMode();
         ClearCardHoverState();
         stagePointerInside = false;
         stageButtonFocused = false;
         RefreshStageEnterButtonVisibility();
         meterTimer.Stop();
+        scrollHideTimer.Stop();
         smoothedLevel = 0;
         MicLevelBar.Value = 0;
         MicLevelPercentText.Text = "0%";
@@ -546,156 +435,415 @@ public sealed partial class HomeContent : UserControl
     private void OnActualThemeChanged(FrameworkElement sender, object args)
     {
         if (!initialized) return;
-        ApplySlotChromeTheme();
-        if (isEditing) RefreshEditOverlays();
+        ApplyCardChromeTheme();
     }
 
-    private void OnWorkspaceSizeChanged(object sender, SizeChangedEventArgs e)
+    private void OnHomeRootSizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (!initialized) return;
-        UpdateResponsiveMetrics(e.NewSize.Width, e.NewSize.Height);
+        EnsureScrollMotionBound();
+        UpdateHomeMetrics(e.NewSize.Width, e.NewSize.Height);
+        SyncHomeScrollBar();
     }
 
-    private void UpdateResponsiveMetrics(double width, double height)
+    private void EnsureScrollMotionBound()
+    {
+        if (scrollExpressionsBound || !IsLoaded) return;
+        var currentProps = ElementCompositionPreview.GetScrollViewerManipulationPropertySet(HomeScrollViewer);
+        if (currentProps is null) return;
+
+        var heroVisual = ElementCompositionPreview.GetElementVisual(HomeHeroLayer);
+        var compositor = heroVisual.Compositor;
+        scrollProps = currentProps;
+        scrollMetrics ??= compositor.CreatePropertySet();
+        scrollMetrics.InsertScalar("HeroHeight", 248f);
+        scrollMetrics.InsertScalar("CollapseDist", 200f);
+        scrollMetrics.InsertScalar("ExpandedTitleY", 88f);
+        scrollMetrics.InsertScalar("CompactTitleScale", 0.25f);
+        scrollMetrics.InsertScalar("StageDeltaY", 36f);
+        scrollMetrics.InsertScalar("StageDockedScale", 1f);
+        scrollMetrics.InsertScalar("QueueDockShiftY", 0f);
+        scrollMetrics.InsertScalar("WorkspaceDockShiftY", 0f);
+
+        heroClip ??= compositor.CreateInsetClip();
+        heroVisual.Clip = heroClip;
+
+        const string progress = "Clamp(-scroll.Translation.Y / Max(1, metrics.CollapseDist), 0, 1)";
+        ExpressionAnimation Expr(string formula)
+        {
+            var anim = compositor.CreateExpressionAnimation(formula);
+            anim.SetReferenceParameter("scroll", scrollProps);
+            anim.SetReferenceParameter("metrics", scrollMetrics);
+            return anim;
+        }
+
+        heroClip.StartAnimation("BottomInset", Expr($"({progress}) * metrics.CollapseDist"));
+
+        var titleTranslation = Expr($"Vector3(0, metrics.ExpandedTitleY * (1 - ({progress})) + 9 * ({progress}), 0)");
+        titleTranslation.Target = "Translation";
+        HomeTitleMotion.StartAnimation(titleTranslation);
+
+        string titleScaleExpr = $"(1 - ({progress})) + metrics.CompactTitleScale * ({progress})";
+        var titleScale = Expr($"Vector3({titleScaleExpr}, {titleScaleExpr}, 1)");
+        titleScale.Target = "Scale";
+        HomeTitleMotion.StartAnimation(titleScale);
+
+        var stageTranslation = Expr($"Vector3(0, metrics.StageDeltaY * ({progress}), 0)");
+        stageTranslation.Target = "Translation";
+        SingingPreviewBorder.StartAnimation(stageTranslation);
+
+        string stageScaleExpr = $"1 + (metrics.StageDockedScale - 1) * ({progress})";
+        var stageScale = Expr($"Vector3({stageScaleExpr}, {stageScaleExpr}, 1)");
+        stageScale.Target = "Scale";
+        SingingPreviewBorder.StartAnimation(stageScale);
+
+        var queueTranslation = Expr($"Vector3(0, metrics.QueueDockShiftY * ({progress}), 0)");
+        queueTranslation.Target = "Translation";
+        PendingQueueBorder.StartAnimation(queueTranslation);
+
+        var workspaceTranslation = Expr($"Vector3(0, metrics.WorkspaceDockShiftY * ({progress}), 0)");
+        workspaceTranslation.Target = "Translation";
+        HomeWorkspaceGrid.StartAnimation(workspaceTranslation);
+
+        scrollExpressionsBound = true;
+    }
+
+    private static double Lerp(double a, double b, double t) => a + (b - a) * t;
+
+    private void UpdateHomeMetrics(double width, double height)
     {
         if (width <= 0 || height <= 0) return;
 
-        bool prevUltraNarrow = narrowLayout && lastWorkspaceWidth > 0 && lastWorkspaceWidth < 580;
-        lastWorkspaceWidth = width;
         bool narrow = width < NarrowWidthBreakpoint;
+        bool stackHw = narrow && width < HardwareStackBreakpoint;
         bool standard = !narrow && width >= StandardWidthBreakpoint && height >= StandardHeightBreakpoint;
-        bool modeChanged = !responsiveApplied || narrow != narrowLayout || standard != standardDensity;
-        bool nextUltraNarrow = narrow && width < 580;
+        bool compact = narrow || !standard;
+        bool modeChanged = !responsiveApplied || narrow != narrowLayout || stackHw != stackedHardware || standard != standardDensity;
+
+        double nextLargeScale = 0;
+        if (!compact)
+        {
+            double widthT = Math.Clamp((width - StandardWidthBreakpoint) / 1100.0, 0.0, 1.0);
+            double heightT = Math.Clamp((height - StandardHeightBreakpoint) / 560.0, 0.0, 1.0);
+            nextLargeScale = Math.Min(widthT, heightT) * 0.7 + ((widthT + heightT) * 0.5) * 0.3;
+        }
+        bool scaleChanged = Math.Abs(nextLargeScale - largeScale) > 0.015;
+
         responsiveApplied = true;
         narrowLayout = narrow;
+        stackedHardware = stackHw;
         standardDensity = standard;
+        if (modeChanged || scaleChanged) largeScale = nextLargeScale;
 
-        EditHintGroup.Visibility = width >= 480 ? Visibility.Visible : Visibility.Collapsed;
-        EditHintText.Text = width >= 620 ? "拖动或依次点击两张卡片互换位置" : "拖动或点击互换";
+        // 0.382 Hero height matching Library / Favorites
+        double heroHeight = Math.Max(160, Math.Round(height * 0.382));
+        double collapseDist = Math.Max(48, heroHeight - CompactHeaderHeight);
+        heroCollapseDistance = collapseDist;
+        HomeHeroLayer.Height = heroHeight;
+        HomeHeaderSpace.Height = heroHeight - CompactHeaderHeight;
+        HomeBodyHost.MinHeight = Math.Max(0, height - CompactHeaderHeight);
 
+        double rightPad = 24;
+        double leftPad = narrow ? 20 : 32;
+        double topPad = compact ? 16 : Math.Round(Lerp(16, 24, largeScale));
+        double deckGap = compact ? 20 : Math.Round(Lerp(20, 28, largeScale));
+        double dockGap = compact ? 12 : Math.Round(Lerp(12, 16, largeScale));
+
+        // Compute exact 16:9 expanded stage inside Hero right
+        double maxStageH = Math.Clamp(Math.Floor(heroHeight * 0.74), 138, 380);
+        double maxStageW = Math.Max(220, Math.Min(Math.Floor(width * 0.44), Math.Floor(width - leftPad - rightPad - 170)));
+        double innerH0 = Math.Floor(Math.Min(maxStageH - 12, (maxStageW - 12) * 9.0 / 16.0));
+        innerH0 = Math.Max(108, innerH0);
+        double innerW0 = Math.Round(innerH0 * 16.0 / 9.0);
+        double stageW0 = innerW0 + 12;
+        double stageH0 = innerH0 + 12;
+        double stageY0 = Math.Round((heroHeight - stageH0) / 2.0);
+
+        double rightColTarget = Math.Clamp(Math.Round(width * 0.25), 300, 480);
+        double maxRightColForShrink = Math.Max(260, stageW0 - 28);
+        double rightColWidth = narrow
+            ? Math.Max(240, width - leftPad - rightPad)
+            : Math.Min(rightColTarget, maxRightColForShrink);
+
+        SingingPreviewBorder.Width = stageW0;
+        SingingPreviewBorder.Height = stageH0;
+        SingingPreviewBorder.Margin = new Thickness(0, stageY0, rightPad, 0);
+        SingingPreviewBorder.CenterPoint = new Vector3((float)stageW0, 0f, 0f);
+
+        // Docked stage size at top of right column (progress == 1)
+        double dockedWidth = narrow ? Math.Min(320, Math.Max(220, width - leftPad - rightPad)) : rightColWidth;
+        double dockedScale = dockedWidth / stageW0;
+        double stageH1 = stageH0 * dockedScale;
+        double stageY1 = CompactHeaderHeight + topPad;
+
+        // Fit "Home" title in Hero left beside expanded stage
+        if (!titleProportionsMeasured)
+        {
+            HomeTitleBold.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            titleWidthPerFontUnit = HomeTitleBold.DesiredSize.Width / HomeTitleBold.FontSize;
+            titleHeightPerFontUnit = HomeTitleBold.DesiredSize.Height / HomeTitleBold.FontSize;
+            titleLineHeightPerFontUnit = HomeTitleBold.LineHeight / HomeTitleBold.FontSize;
+            titleProportionsMeasured = true;
+        }
+        double titleAvailW = Math.Max(80, width - 32 - stageW0 - rightPad - 24);
+        double fitFont = Math.Max(20, Math.Min(
+            heroHeight * 0.46 / Math.Max(0.01, titleHeightPerFontUnit),
+            Math.Max(1, titleAvailW - 2) / Math.Max(0.01, titleWidthPerFontUnit)));
+        if (Math.Abs(HomeTitleBold.FontSize - fitFont) > 0.01)
+        {
+            HomeTitleBold.FontSize = fitFont;
+            HomeTitleBold.LineHeight = fitFont * titleLineHeightPerFontUnit;
+        }
+        double titleHeight = HomeTitleBold.FontSize * titleHeightPerFontUnit;
+        double expandedTitleY = heroHeight - titleHeight - 16;
+        double compactTitleScale = Math.Min(1, 24.0 / HomeTitleBold.FontSize);
+
+        // Workspace columns & fixed ControlsDeck width (eliminates horizontal center shift bug)
+        HomeWorkspaceGrid.Padding = new Thickness(leftPad, topPad, rightPad, topPad);
         if (narrow)
         {
+            HomeLeftCol.Width = new GridLength(1, GridUnitType.Star);
+            HomeRightCol.Width = new GridLength(0);
+            HomeBodyRow0.Height = GridLength.Auto;
+            HomeBodyRow1.Height = GridLength.Auto;
+            HomeWorkspaceGrid.ColumnSpacing = 0;
+            HomeWorkspaceGrid.RowSpacing = 12;
+            Grid.SetRow(ControlsDeckGrid, 0);
+            Grid.SetColumn(ControlsDeckGrid, 0);
+            Grid.SetRow(PendingQueueBorder, 1);
+            Grid.SetColumn(PendingQueueBorder, 0);
+
+            double deckWidth = Math.Max(220, width - leftPad - rightPad);
+            ControlsDeckGrid.Width = deckWidth;
+            PendingQueueBorder.Width = double.NaN;
+            PendingQueueBorder.Height = 260;
+
+            if (modeChanged || scaleChanged)
+            {
+                ControlsDeckGrid.RowSpacing = 12;
+                VolumeStackGrid.RowSpacing = 10;
+            }
+
             if (modeChanged)
             {
-                WorkspaceContainer.Padding = new Thickness(14, 10, 14, 16);
-                BentoGrid.RowSpacing = 12;
+                AudioTopRow.ColumnSpacing = 0;
+                AudioTopRow.RowSpacing = 10;
+                AudioTopCol0.Width = new GridLength(1, GridUnitType.Star);
+                AudioTopCol1.Width = new GridLength(0);
+                AudioTopSubRow0.Height = GridLength.Auto;
+                AudioTopSubRow1.Height = GridLength.Auto;
+                Grid.SetRow(VolumeStackGrid, 0);
+                Grid.SetColumn(VolumeStackGrid, 0);
+                Grid.SetRow(EarMonitoringBorder, 1);
+                Grid.SetColumn(EarMonitoringBorder, 0);
 
-                TopRowGrid.ColumnSpacing = 12;
-                TopRowGrid.RowSpacing = 12;
-                TopCol0.Width = new GridLength(1, GridUnitType.Star);
-                TopCol1.Width = new GridLength(1, GridUnitType.Star);
-                TopCol2.Width = new GridLength(0);
-                TopSubRow0.Height = new GridLength(160);
-                TopSubRow1.Height = new GridLength(136);
-                Grid.SetRow(SlotBorder0, 0);
-                Grid.SetColumn(SlotBorder0, 0);
-                Grid.SetColumnSpan(SlotBorder0, 2);
-                Grid.SetRow(SlotBorder1, 1);
-                Grid.SetColumn(SlotBorder1, 0);
-                Grid.SetColumnSpan(SlotBorder1, 1);
-                Grid.SetRow(SlotBorder2, 1);
-                Grid.SetColumn(SlotBorder2, 1);
-                Grid.SetColumnSpan(SlotBorder2, 1);
-
-                MiddleRowGrid.ColumnSpacing = 12;
-                MiddleRowGrid.RowSpacing = 12;
-                MidCol0.Width = new GridLength(1, GridUnitType.Star);
-                MidCol1.Width = new GridLength(1, GridUnitType.Star);
-                MidCol2.Width = new GridLength(0);
-                MidSubRow0.Height = new GridLength(162);
-                MidSubRow1.Height = new GridLength(144);
-                Grid.SetRow(SlotBorder3, 0);
-                Grid.SetColumn(SlotBorder3, 0);
-                Grid.SetColumnSpan(SlotBorder3, 1);
-                Grid.SetRow(SlotBorder4, 0);
-                Grid.SetColumn(SlotBorder4, 1);
-                Grid.SetColumnSpan(SlotBorder4, 1);
-                Grid.SetRow(SlotBorder6, 1);
-                Grid.SetColumn(SlotBorder6, 0);
-                Grid.SetColumnSpan(SlotBorder6, 2);
-
-                BentoRow0.Height = GridLength.Auto;
-                BentoRow1.Height = GridLength.Auto;
-                SlotBorder5.MinHeight = 96;
-                BentoRow2.Height = GridLength.Auto;
-                BentoRow3.Height = new GridLength(260);
-
-                InvalidateCardLayoutCache();
-                ApplyAllCardLayouts();
-            }
-            else if (prevUltraNarrow != nextUltraNarrow)
-            {
-                int effectsSlot = FindSlotIndex(HomeCardKind.SingingEffects);
-                if (effectsSlot >= 0)
+                if (stackHw)
                 {
-                    appliedCardLayouts[effectsSlot] = null;
-                    ApplyCardForSlot(effectsSlot);
+                    HardwareRowGrid.ColumnSpacing = 0;
+                    HardwareRowGrid.RowSpacing = 10;
+                    HardwareCol0.Width = new GridLength(1, GridUnitType.Star);
+                    HardwareCol1.Width = new GridLength(0);
+                    HardwareRow0.Height = GridLength.Auto;
+                    HardwareRow1.Height = GridLength.Auto;
+                    Grid.SetRow(AudioDevicesBorder, 0);
+                    Grid.SetColumn(AudioDevicesBorder, 0);
+                    Grid.SetRow(WasapiModeBorder, 1);
+                    Grid.SetColumn(WasapiModeBorder, 0);
+                }
+                else
+                {
+                    HardwareRowGrid.ColumnSpacing = 12;
+                    HardwareRowGrid.RowSpacing = 0;
+                    HardwareCol0.Width = new GridLength(1.35, GridUnitType.Star);
+                    HardwareCol1.Width = new GridLength(1, GridUnitType.Star);
+                    HardwareRow0.Height = GridLength.Auto;
+                    HardwareRow1.Height = new GridLength(0);
+                    Grid.SetRow(AudioDevicesBorder, 0);
+                    Grid.SetColumn(AudioDevicesBorder, 0);
+                    Grid.SetRow(WasapiModeBorder, 0);
+                    Grid.SetColumn(WasapiModeBorder, 1);
                 }
             }
-            return;
         }
-
-        double row0H = standard ? StandardRow0Height : CompactRow0Height;
-        double row1H = standard ? StandardRow1Height : CompactRow1Height;
-        double row2H = standard ? StandardRow2Height : CompactRow2Height;
-        double minQueueH = standard ? StandardQueueMinHeight : CompactQueueMinHeight;
-
-        if (modeChanged)
+        else
         {
-            WorkspaceContainer.Padding = standard ? new Thickness(20, 10, 20, 18) : new Thickness(16, 8, 16, 16);
-            BentoGrid.RowSpacing = 12;
+            HomeLeftCol.Width = new GridLength(1, GridUnitType.Star);
+            HomeRightCol.Width = new GridLength(rightColWidth);
+            HomeBodyRow0.Height = GridLength.Auto;
+            HomeBodyRow1.Height = new GridLength(0);
+            HomeWorkspaceGrid.ColumnSpacing = deckGap;
+            HomeWorkspaceGrid.RowSpacing = 0;
+            Grid.SetRow(ControlsDeckGrid, 0);
+            Grid.SetColumn(ControlsDeckGrid, 0);
+            Grid.SetRow(PendingQueueBorder, 0);
+            Grid.SetColumn(PendingQueueBorder, 1);
 
-            TopRowGrid.ColumnSpacing = 12;
-            TopRowGrid.RowSpacing = 0;
-            TopCol0.Width = new GridLength(2, GridUnitType.Star);
-            TopCol1.Width = new GridLength(1, GridUnitType.Star);
-            TopCol2.Width = new GridLength(1, GridUnitType.Star);
-            TopSubRow0.Height = new GridLength(1, GridUnitType.Star);
-            TopSubRow1.Height = new GridLength(0);
-            Grid.SetRow(SlotBorder0, 0);
-            Grid.SetColumn(SlotBorder0, 0);
-            Grid.SetColumnSpan(SlotBorder0, 1);
-            Grid.SetRow(SlotBorder1, 0);
-            Grid.SetColumn(SlotBorder1, 1);
-            Grid.SetColumnSpan(SlotBorder1, 1);
-            Grid.SetRow(SlotBorder2, 0);
-            Grid.SetColumn(SlotBorder2, 2);
-            Grid.SetColumnSpan(SlotBorder2, 1);
+            double leftAvailable = Math.Max(300, width - leftPad - rightPad - deckGap - rightColWidth);
+            ControlsDeckGrid.Width = leftAvailable;
+            PendingQueueBorder.Width = rightColWidth;
+            double queueH = Math.Max(240, Math.Floor(height - (stageY1 + stageH1 + dockGap) - topPad));
+            PendingQueueBorder.Height = queueH;
 
-            MiddleRowGrid.ColumnSpacing = 12;
-            MiddleRowGrid.RowSpacing = 0;
-            MidCol0.Width = new GridLength(1, GridUnitType.Star);
-            MidCol1.Width = new GridLength(1, GridUnitType.Star);
-            MidCol2.Width = new GridLength(1, GridUnitType.Star);
-            MidSubRow0.Height = new GridLength(1, GridUnitType.Star);
-            MidSubRow1.Height = new GridLength(0);
-            Grid.SetRow(SlotBorder3, 0);
-            Grid.SetColumn(SlotBorder3, 0);
-            Grid.SetColumnSpan(SlotBorder3, 1);
-            Grid.SetRow(SlotBorder4, 0);
-            Grid.SetColumn(SlotBorder4, 1);
-            Grid.SetColumnSpan(SlotBorder4, 1);
-            Grid.SetRow(SlotBorder6, 0);
-            Grid.SetColumn(SlotBorder6, 2);
-            Grid.SetColumnSpan(SlotBorder6, 1);
+            if (modeChanged || scaleChanged)
+            {
+                double rowGap = compact ? 12 : Math.Round(Lerp(14, 22, largeScale));
+                double innerColGap = compact ? 12 : Math.Round(Lerp(14, 22, largeScale));
+                double volGap = compact ? 10 : Math.Round(Lerp(12, 18, largeScale));
+                ControlsDeckGrid.RowSpacing = rowGap;
+                AudioTopRow.ColumnSpacing = innerColGap;
+                HardwareRowGrid.ColumnSpacing = innerColGap;
+                VolumeStackGrid.RowSpacing = volGap;
+            }
 
-            SlotBorder5.MinHeight = 0;
-            BentoRow0.Height = new GridLength(row0H);
-            BentoRow1.Height = new GridLength(row1H);
-            BentoRow2.Height = new GridLength(row2H);
+            if (modeChanged)
+            {
+                AudioTopRow.RowSpacing = 0;
+                AudioTopCol0.Width = new GridLength(1.1, GridUnitType.Star);
+                AudioTopCol1.Width = new GridLength(1, GridUnitType.Star);
+                AudioTopSubRow0.Height = GridLength.Auto;
+                AudioTopSubRow1.Height = new GridLength(0);
+                Grid.SetRow(VolumeStackGrid, 0);
+                Grid.SetColumn(VolumeStackGrid, 0);
+                Grid.SetRow(EarMonitoringBorder, 0);
+                Grid.SetColumn(EarMonitoringBorder, 1);
 
-            InvalidateCardLayoutCache();
-            ApplyAllCardLayouts();
+                HardwareRowGrid.RowSpacing = 0;
+                HardwareCol0.Width = new GridLength(1.35, GridUnitType.Star);
+                HardwareCol1.Width = new GridLength(1, GridUnitType.Star);
+                HardwareRow0.Height = GridLength.Auto;
+                HardwareRow1.Height = new GridLength(0);
+                Grid.SetRow(AudioDevicesBorder, 0);
+                Grid.SetColumn(AudioDevicesBorder, 0);
+                Grid.SetRow(WasapiModeBorder, 0);
+                Grid.SetColumn(WasapiModeBorder, 1);
+            }
         }
 
-        double topRowH = TopUtilityRow.ActualHeight > 0 ? TopUtilityRow.ActualHeight : 32;
-        double chromeH = WorkspaceContainer.Padding.Top + WorkspaceContainer.Padding.Bottom
-            + topRowH + WorkspaceContainer.RowSpacing;
-        double topThreeH = row0H + row1H + row2H + BentoGrid.RowSpacing * 3;
-        double availableQueueH = Math.Floor(height - chromeH - topThreeH) - 1;
-        double targetQueueH = Math.Min(MaxElasticQueueHeight, Math.Max(minQueueH, availableQueueH));
-        if (!BentoRow3.Height.IsAbsolute || Math.Abs(BentoRow3.Height.Value - targetQueueH) >= 0.5)
-            BentoRow3.Height = new GridLength(targetQueueH);
+        if (scrollMetrics is not null)
+        {
+            scrollMetrics.InsertScalar("HeroHeight", (float)heroHeight);
+            scrollMetrics.InsertScalar("CollapseDist", (float)collapseDist);
+            scrollMetrics.InsertScalar("ExpandedTitleY", (float)expandedTitleY);
+            scrollMetrics.InsertScalar("CompactTitleScale", (float)compactTitleScale);
+            scrollMetrics.InsertScalar("StageDeltaY", (float)(stageY1 - stageY0));
+            scrollMetrics.InsertScalar("StageDockedScale", (float)dockedScale);
+            scrollMetrics.InsertScalar("QueueDockShiftY", narrow ? 0f : (float)(stageH1 + dockGap));
+            scrollMetrics.InsertScalar("WorkspaceDockShiftY", narrow ? (float)(stageH1 + dockGap) : 0f);
+        }
+
+        if (modeChanged || scaleChanged)
+        {
+            ApplyCardDensityVisuals();
+            DispatcherQueue?.TryEnqueue(UpdateStageClipSize);
+        }
+    }
+
+    private void ConfigureHomeScrollRail()
+    {
+        scrollHideTimer.Tick += (_, _) =>
+        {
+            scrollHideTimer.Stop();
+            if (!scrollHovered && !scrollPressed && !scrollDragging && !scrollMoving)
+                HomeScrollBar.IndicatorMode = ScrollingIndicatorMode.None;
+        };
+        foreach (var property in new[]
+        {
+            ScrollViewer.ExtentHeightProperty,
+            ScrollViewer.ViewportHeightProperty,
+            ScrollViewer.ScrollableHeightProperty
+        })
+        {
+            HomeScrollViewer.RegisterPropertyChangedCallback(property, (_, _) => SyncHomeScrollBar());
+        }
+        HomeScrollRail.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) =>
+        {
+            scrollPressed = true;
+            ShowHomeScrollBar();
+        }), true);
+        void ReleaseRail(object _, PointerRoutedEventArgs __)
+        {
+            scrollPressed = scrollDragging = false;
+            ScheduleHomeScrollBarHide();
+        }
+        HomeScrollRail.AddHandler(PointerReleasedEvent, new PointerEventHandler(ReleaseRail), true);
+        HomeScrollRail.AddHandler(PointerCanceledEvent, new PointerEventHandler(ReleaseRail), true);
+        HomeScrollRail.AddHandler(PointerCaptureLostEvent, new PointerEventHandler(ReleaseRail), true);
+    }
+
+    private void SyncHomeScrollBar()
+    {
+        if (scrollSyncing) return;
+        scrollSyncing = true;
+        double maximum = Math.Max(0, HomeScrollViewer.ScrollableHeight);
+        bool canScroll = HomeScrollViewer.ViewportHeight > 0.5 && maximum > 0.5
+            && HomeScrollViewer.ExtentHeight > HomeScrollViewer.ViewportHeight + 0.5;
+        try
+        {
+            scrollCanScroll = canScroll;
+            HomeScrollViewer.VerticalScrollMode = canScroll ? ScrollMode.Enabled : ScrollMode.Disabled;
+            HomeScrollBar.ViewportSize = Math.Max(0, HomeScrollViewer.ViewportHeight);
+            HomeScrollBar.LargeChange = Math.Max(1, HomeScrollViewer.ViewportHeight * 0.9);
+            HomeScrollBar.SmallChange = 48;
+            HomeScrollBar.Maximum = canScroll ? maximum : 0;
+            if (!scrollDragging) HomeScrollBar.Value = canScroll ? Math.Clamp(HomeScrollViewer.VerticalOffset, 0, maximum) : 0;
+            HomeScrollRail.Visibility = canScroll ? Visibility.Visible : Visibility.Collapsed;
+            if (!canScroll)
+            {
+                scrollHideTimer.Stop();
+                scrollHovered = scrollPressed = scrollDragging = scrollMoving = false;
+                HomeScrollBar.IndicatorMode = ScrollingIndicatorMode.None;
+            }
+        }
+        finally { scrollSyncing = false; }
+    }
+
+    private void OnHomeScrollViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    {
+        SyncHomeScrollBar();
+        bool moved = Math.Abs(lastScrollOffset - HomeScrollViewer.VerticalOffset) > 0.01;
+        lastScrollOffset = HomeScrollViewer.VerticalOffset;
+        scrollMoving = e.IsIntermediate;
+        if (moved || e.IsIntermediate) ShowHomeScrollBar();
+        if (!e.IsIntermediate) ScheduleHomeScrollBarHide();
+    }
+
+    private void OnHomeScrollBarScroll(object sender, ScrollEventArgs e)
+    {
+        if (!scrollCanScroll || scrollSyncing) return;
+        scrollDragging = e.ScrollEventType == ScrollEventType.ThumbTrack;
+        if (e.ScrollEventType == ScrollEventType.EndScroll) scrollPressed = false;
+        ShowHomeScrollBar();
+        HomeScrollViewer.ChangeView(null, Math.Clamp(e.NewValue, 0, HomeScrollViewer.ScrollableHeight), null, true);
+        ScheduleHomeScrollBarHide();
+    }
+
+    private void OnHomeScrollRailEntered(object sender, PointerRoutedEventArgs e)
+    {
+        scrollHovered = true;
+        ShowHomeScrollBar();
+    }
+
+    private void OnHomeScrollRailExited(object sender, PointerRoutedEventArgs e)
+    {
+        Point point = e.GetCurrentPoint(HomeScrollRail).Position;
+        if (point.X >= 0 && point.Y >= 0 && point.X <= HomeScrollRail.ActualWidth && point.Y <= HomeScrollRail.ActualHeight)
+            return;
+        scrollHovered = false;
+        ScheduleHomeScrollBarHide();
+    }
+
+    private void ShowHomeScrollBar()
+    {
+        if (!scrollCanScroll) return;
+        scrollHideTimer.Stop();
+        HomeScrollBar.IndicatorMode = ScrollingIndicatorMode.MouseIndicator;
+    }
+
+    private void ScheduleHomeScrollBarHide()
+    {
+        scrollHideTimer.Stop();
+        if (scrollCanScroll && !scrollHovered && !scrollPressed && !scrollDragging && !scrollMoving)
+            scrollHideTimer.Start();
     }
 
     private void OnControllerStateChanged()
@@ -717,8 +865,8 @@ public sealed partial class HomeContent : UserControl
 
             InputDeviceBox.SelectedItem = controller.SelectedInput;
             OutputDeviceBox.SelectedItem = controller.SelectedOutput;
-            ToolTipService.SetToolTip(InputDeviceBox, controller.SelectedInput?.Name ?? "麦克风输入设备");
-            ToolTipService.SetToolTip(OutputDeviceBox, controller.SelectedOutput?.Name ?? "人声输出设备");
+            ToolTipService.SetToolTip(InputDeviceBox, controller.SelectedInput?.Name);
+            ToolTipService.SetToolTip(OutputDeviceBox, controller.SelectedOutput?.Name);
 
             bool controlsUnlocked = !controller.IsEnumerating && !controller.IsStarting;
             InputDeviceBox.IsEnabled = controlsUnlocked;
@@ -728,9 +876,6 @@ public sealed partial class HomeContent : UserControl
 
             int modeIndex = controller.SelectedMode == MonitoringMode.Exclusive ? 1 : 0;
             if (AudioModeBox.SelectedIndex != modeIndex) AudioModeBox.SelectedIndex = modeIndex;
-            AudioModeHintText.Text = controller.SelectedMode == MonitoringMode.Exclusive
-                ? "独占模式占用所选设备，仅用于干声返听对照"
-                : "共享低延迟可同时播放伴奏，适合日常演唱";
 
             bool toggleOn = controller.IsMonitoringActive || controller.IsStarting;
             if (MonitoringToggleSwitch.IsOn != toggleOn) MonitoringToggleSwitch.IsOn = toggleOn;
@@ -776,13 +921,22 @@ public sealed partial class HomeContent : UserControl
         StatusCautionIcon.Visibility = isCaution ? Visibility.Visible : Visibility.Collapsed;
         StatusIdleIcon.Visibility = !isActive && !isCaution ? Visibility.Visible : Visibility.Collapsed;
 
-        string statusLine = controller.IsEnumerating ? "正在扫描音频设备…"
-            : controller.IsStarting ? "正在准备实时返听…"
-            : controller.StatusText;
-        AudioStatusText.Text = statusLine;
-        ToolTipService.SetToolTip(
-            AudioStatusText,
-            string.IsNullOrWhiteSpace(controller.StatusText) ? controller.UsageText : controller.StatusText);
+        string shortLabel = controller.IsEnumerating ? "扫描中"
+            : controller.IsStarting ? "准备中"
+            : isActive ? (controller.SelectedMode == MonitoringMode.Exclusive ? "独占" : "运行中")
+            : controller.SelectedInput is null ? "无麦"
+            : controller.SelectedOutput is null ? "无输出"
+            : controller.StatusText.Contains("占用", StringComparison.Ordinal) ? "被占用"
+            : controller.StatusText.Contains("无法访问", StringComparison.Ordinal) ? "无权限"
+            : controller.StatusText.Contains("请先停止", StringComparison.Ordinal) || controller.StatusText.Contains("独占返听已关闭", StringComparison.Ordinal) ? "需停播"
+            : isCaution ? "异常"
+            : "已关闭";
+        AudioStatusText.Text = shortLabel;
+
+        string? tip = (isActive || isCaution) && !string.IsNullOrWhiteSpace(controller.StatusText)
+            ? controller.StatusText
+            : null;
+        ToolTipService.SetToolTip(AudioStatusBar, tip);
     }
 
     private void UpdateMeterStateLabel()
@@ -793,11 +947,11 @@ public sealed partial class HomeContent : UserControl
             return;
         }
 
-        MicLevelStateText.Text = controller.IsMonitoringActive ? "耳返中"
-            : controller.IsStarting ? "准备中"
-            : controller.IsEnumerating ? "扫描中"
-            : controller.IsMeterCapturing ? "试麦中"
-            : controller.SelectedInput is null ? "无麦克风"
+        MicLevelStateText.Text = controller.IsMonitoringActive ? "耳返"
+            : controller.IsStarting ? "准备"
+            : controller.IsEnumerating ? "扫描"
+            : controller.IsMeterCapturing ? "试麦"
+            : controller.SelectedInput is null ? "无麦"
             : "待机";
     }
 

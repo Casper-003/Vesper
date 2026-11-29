@@ -50,15 +50,18 @@ public sealed partial class MainWindow : Window
         viewModel.HideUnavailable = preferences.HideUnavailable;
         SystemBackdrop = new MicaBackdrop();
         ExtendsContentIntoTitleBar = true;
-        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
         SetTitleBar(AppTitleBar);
+        InitializeBrowserCardTransition();
+        string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Vesper.ico");
+        if (File.Exists(iconPath)) AppWindow.SetIcon(iconPath);
         InitializePreview();
         InitializeSinging(preferences);
         monitoring = new MonitoringPanel(preferences, () => viewModel.Queue.Current is not null || preview.SongId is not null
             || singingEntryRequested || previewEntryRequested);
         AppearanceContent.Children.Add(monitoring);
         savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume);
-        SyncPlaybackVolumes();
+        SyncPlaybackVolumes(force: true);
         audioPreferenceSaveTimer.Tick += (_, _) =>
         {
             audioPreferenceSaveTimer.Stop();
@@ -96,7 +99,7 @@ public sealed partial class MainWindow : Window
             SavePreferences();
         });
         systemUi.ColorValuesChanged += OnSystemColorsChanged;
-        Closed += (_, _) => { closed = true; responsivenessTrace?.Dispose(); systemUi.ColorValuesChanged -= OnSystemColorsChanged; CloseSearchPresentation(); CloseQueuePresentation(); CloseOverviewScrollbars(); CloseLibraryPresentation(); };
+        Closed += (_, _) => { closed = true; ResetBrowserCardTransition(); responsivenessTrace?.Dispose(); systemUi.ColorValuesChanged -= OnSystemColorsChanged; CloseSearchPresentation(); CloseQueuePresentation(); CloseOverviewScrollbars(); CloseLibraryPresentation(); };
         Activated += (_, _) => ApplyTheme();
         NavigateShell(new ShellNavigationRequest("首页", this));
         PageLoading.Visibility = Visibility.Visible;
@@ -199,9 +202,15 @@ public sealed partial class MainWindow : Window
     private void OnAccentChanged(object sender, RoutedEventArgs e)
     { if (ready) { ApplyTheme(); SavePreferences(); } }
 
-    private void SyncPlaybackVolumes()
+    private double appliedBgmVolume = double.NaN;
+
+    private void SyncPlaybackVolumes(bool force = false)
     {
-        double bgm = Math.Clamp(monitoring.BgmVolume / 100.0, 0, 1);
+        double currentBgm = monitoring.BgmVolume;
+        if (!force && !double.IsNaN(appliedBgmVolume) && Math.Abs(currentBgm - appliedBgmVolume) <= 0.05)
+            return;
+        appliedBgmVolume = currentBgm;
+        double bgm = Math.Clamp(currentBgm / 100.0, 0, 1);
         singing.Playback.Volume = bgm;
         preview.Playback.Volume = bgm;
     }
@@ -230,7 +239,7 @@ public sealed partial class MainWindow : Window
             File.WriteAllText(temporary, JsonSerializer.Serialize(new ShellPreferences(Navigation.IsPaneOpen,
                 SystemAccent.IsChecked == true, viewModel.HideUnavailable, SeekDuringSingingSwitch.IsOn,
                 LinkRightPanelsSwitch.IsOn, rightSplitRatio,
-                monitoring.BgmVolume, monitoring.VocalVolume, HomeSections.CardOrder)));
+                monitoring.BgmVolume, monitoring.VocalVolume, HomeBentoOrder: null)));
             File.Move(temporary, preferencesPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -255,8 +264,7 @@ public sealed partial class MainWindow : Window
     {
         if (e.Parameter is not ShellNavigationRequest request) return;
         string page = request.Key;
-        bool isHome = request.SongId is null && request.EntityId is null && page == "首页";
-        BrowserCardChrome.Visibility = isHome ? Visibility.Collapsed : Visibility.Visible;
+        BrowserCardChrome.Visibility = Visibility.Collapsed;
         bool showQueue = request.SongId is not null || (page != "创作" && page != "首页");
         SetQueueSidebarVisible(showQueue);
         if (showQueue) CloseRightPanels();
@@ -277,6 +285,7 @@ public sealed partial class MainWindow : Window
         ForwardButton.IsEnabled = ContentFrame.CanGoForward;
         OnSearchPageNavigated(page);
         UpdateHomeConsoleActiveState();
+        ApplyPendingBrowserCardTransition();
         DispatcherQueue.TryEnqueue(UpdateTitleLayout);
     }
 

@@ -83,6 +83,7 @@ public sealed partial class MainWindow
     {
         if (!queueSidebarVisible || queueSidebarAnimating) return;
         if (singingPanelOpen == openSinging && queuePanelOpen == openQueue) return;
+        ResetBrowserCardTransition();
         ResetQueueRailHint();
         double rail = QueueRailHost.Width;
         // A closed card grows out of (and shrinks back into) its collapsed strip,
@@ -111,12 +112,12 @@ public sealed partial class MainWindow
         bool linkedMotion = openSinging == openQueue && Math.Abs(fromSinging - fromQueue) < .5;
         if (linkedMotion)
         {
-            Grid.SetColumnSpan(BrowserCard, 1);
-            BrowserCard.Margin = new Thickness(0);
+            Grid.SetColumnSpan(BrowserCardHost, 1);
+            BrowserCardHost.Margin = new Thickness(0);
         }
         else
         {
-            Grid.SetColumnSpan(BrowserCard, 2);
+            Grid.SetColumnSpan(BrowserCardHost, 2);
             SyncBrowserOverlayMargin(fromSinging, fromQueue);
         }
         RefreshRightPanelChrome(singingActive, queueActive);
@@ -173,17 +174,17 @@ public sealed partial class MainWindow
 
     private void SyncBrowserOverlayMargin(double? singingWidth = null, double? queueWidth = null)
     {
-        if (Grid.GetColumnSpan(BrowserCard) != 2) return;
+        if (Grid.GetColumnSpan(BrowserCardHost) != 2) return;
         double rail = QueueRailHost.Width;
         double sw = singingWidth ?? (SingingCardHost.Visibility == Visibility.Visible ? SingingCardHost.ActualWidth : 0);
         double qw = queueWidth ?? (QueueCardHost.Visibility == Visibility.Visible ? QueueCardHost.ActualWidth : 0);
         double squeeze = Math.Min(Math.Max(0, sw - rail), Math.Max(0, qw - rail));
-        BrowserCard.Margin = new Thickness(0, 0, QueueSidebarWidth + QueueCardGutter + squeeze, 0);
+        BrowserCardHost.Margin = new Thickness(0, 0, QueueSidebarWidth + QueueCardGutter + squeeze, 0);
     }
 
     private void RefreshRightPanelChrome(bool singingActive = false, bool queueActive = false)
     {
-        bool overlayMode = Grid.GetColumnSpan(BrowserCard) == 2;
+        bool overlayMode = Grid.GetColumnSpan(BrowserCardHost) == 2;
         if (overlayMode && (singingPanelOpen || singingActive))
             SingingShellChrome.Background = PreviewTransport.FrostedPanel(Root.ActualTheme);
         else SingingShellChrome.ClearValue(Border.BackgroundProperty);
@@ -203,13 +204,13 @@ public sealed partial class MainWindow
         QueueCardHost.Opacity = queuePanelOpen ? 1 : 0;
         if (singingPanelOpen == queuePanelOpen)
         {
-            Grid.SetColumnSpan(BrowserCard, 1);
-            BrowserCard.Margin = new Thickness(0);
+            Grid.SetColumnSpan(BrowserCardHost, 1);
+            BrowserCardHost.Margin = new Thickness(0);
         }
         else
         {
-            Grid.SetColumnSpan(BrowserCard, 2);
-            BrowserCard.Margin = new Thickness(0, 0, QueueSidebarWidth + QueueCardGutter, 0);
+            Grid.SetColumnSpan(BrowserCardHost, 2);
+            BrowserCardHost.Margin = new Thickness(0, 0, QueueSidebarWidth + QueueCardGutter, 0);
         }
         UpdateQueueToggle();
         RefreshRightPanelChrome();

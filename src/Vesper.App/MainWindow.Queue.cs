@@ -207,7 +207,7 @@ public sealed partial class MainWindow
         RefreshRightRailChevrons();
         RefreshRightPanelCollapseButtons();
         UpdateSingingPreviewFluidActive();
-        ToolTipService.SetToolTip(QueueOpenButton, $"展开待播曲目 · {viewModel.Queue.Pending.Count} 首");
+        ToolTipService.SetToolTip(QueueOpenButton, $"待播 · {viewModel.Queue.Pending.Count}");
     }
 
     private async void OnQueueRowLoaded(object sender, RoutedEventArgs args)

@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Microsoft.UI;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -15,8 +16,14 @@ public sealed partial class MainWindow
     private bool overviewDark = true;
     private HeroPaletteColors? appliedHeroPalette;
 
+    internal static byte HeroTopAlpha(bool dark) => 0xFF;
+    internal static byte HeroMiddleAlpha(bool dark) => 0x99;
+
     internal static Windows.UI.Color HeroColor(uint argb) => Windows.UI.Color.FromArgb(
         (byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
+
+    internal static Windows.UI.Color HeroStopColor(uint argb, byte alpha) => Windows.UI.Color.FromArgb(
+        alpha, (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
 
     private Brush GetOverviewHeroBrush(ListView list) => entityOverviews.TryGetValue(list, out var entity)
         ? entity.HeroBackground : (Brush)Root.Resources["OverviewNeutralBrush"];
@@ -29,12 +36,14 @@ public sealed partial class MainWindow
         {
             appliedHeroPalette = palette;
             var brush = (LinearGradientBrush)Root.Resources["OverviewNeutralBrush"];
-            brush.GradientStops[0].Color = HeroColor(palette.Top);
-            brush.GradientStops[1].Color = HeroColor(palette.Middle);
-            brush.GradientStops[2].Color = HeroColor(palette.Bottom);
-            PageArea.Background = new SolidColorBrush(HeroColor(palette.Bottom));
+            brush.GradientStops[0].Color = HeroStopColor(palette.Top, HeroTopAlpha(dark));
+            brush.GradientStops[1].Color = HeroStopColor(palette.Middle, HeroMiddleAlpha(dark));
+            brush.GradientStops[2].Color = HeroStopColor(palette.Bottom, 0x00);
+            PageArea.Background = new SolidColorBrush(Colors.Transparent);
+            var titleBrush = new SolidColorBrush(HeroColor(palette.Foreground));
             foreach (var title in new[] { LibraryTitleBold, FavoriteTitleBold, CreationTitleBold })
-                title.Foreground = new SolidColorBrush(HeroColor(palette.Foreground));
+                title.Foreground = titleBrush;
+            HomeSections.ApplyHeroTheme(brush, titleBrush);
         }
         foreach (var entity in entityOverviews.Values.Distinct()) entity.ApplyHeroPalette(dark, entity.ArtworkColor);
         if (overviewBackdropList is { } list) OverviewBackdrop.Background = GetOverviewHeroBrush(list);

@@ -7,8 +7,34 @@ namespace Vesper.App;
 
 public sealed partial class MainWindow
 {
+    private CompositionRoundedRectangleGeometry? browserCardHostClipGeometry;
+    private CompositionGeometricClip? browserCardHostGeometricClip;
     private CompositionRoundedRectangleGeometry? browserContentClipGeometry;
     private CompositionGeometricClip? browserContentGeometricClip;
+
+    private void OnBrowserCardHostLoaded(object sender, RoutedEventArgs args)
+    {
+        if (closed) return;
+        var visual = ElementCompositionPreview.GetElementVisual(BrowserCardHost);
+        if (browserCardHostClipGeometry is null)
+        {
+            browserCardHostClipGeometry = visual.Compositor.CreateRoundedRectangleGeometry();
+            browserCardHostClipGeometry.CornerRadius = Vector2.Zero;
+            browserCardHostGeometricClip = visual.Compositor.CreateGeometricClip(browserCardHostClipGeometry);
+        }
+        visual.Clip = browserCardHostGeometricClip;
+        UpdateBrowserCardHostClipSize(BrowserCardHost.ActualWidth, BrowserCardHost.ActualHeight);
+    }
+
+    private void OnBrowserCardHostSizeChanged(object sender, SizeChangedEventArgs args) =>
+        UpdateBrowserCardHostClipSize(args.NewSize.Width, args.NewSize.Height);
+
+    private void UpdateBrowserCardHostClipSize(double width, double height)
+    {
+        if (closed || browserCardHostClipGeometry is null) return;
+        var size = new Vector2((float)Math.Max(0, width), (float)Math.Max(0, height));
+        if (browserCardHostClipGeometry.Size != size) browserCardHostClipGeometry.Size = size;
+    }
 
     private void OnBrowserContentClipLoaded(object sender, RoutedEventArgs args)
     {
@@ -19,7 +45,7 @@ public sealed partial class MainWindow
         if (browserContentClipGeometry is null)
         {
             browserContentClipGeometry = visual.Compositor.CreateRoundedRectangleGeometry();
-            browserContentClipGeometry.CornerRadius = new Vector2(7);
+            browserContentClipGeometry.CornerRadius = Vector2.Zero;
             browserContentGeometricClip = visual.Compositor.CreateGeometricClip(browserContentClipGeometry);
         }
         visual.Clip = browserContentGeometricClip;

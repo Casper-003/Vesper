@@ -15,10 +15,11 @@ public sealed partial class MainWindow
         var viewer = FindChild<ScrollViewer>(LibrarySongs)!;
         viewer.ChangeView(null, 0, null, true);
         await Task.Delay(80);
-        if (browserContentClipGeometry is null || browserContentClipGeometry.CornerRadius.X != 7
-            || Math.Abs(browserContentClipGeometry.Size.X - BrowserCard.ActualWidth + 2) > .5
-            || !BrowserContentClip.Margin.Equals(new Thickness(1)))
-            failures.Add("Page backgrounds must have a rounded clip inside the one-unit card outline.");
+        if (BrowserCardChrome.Visibility != Visibility.Collapsed
+            || browserContentClipGeometry is null || browserContentClipGeometry.CornerRadius != System.Numerics.Vector2.Zero
+            || Math.Abs(browserContentClipGeometry.Size.X - BrowserCard.ActualWidth) > .5
+            || !BrowserContentClip.Margin.Equals(new Thickness(0)))
+            failures.Add("Borderless Mica browser content must keep a zero-corner clip matching BrowserCard width.");
         if (LibraryHeroArtwork.Margin.Right != 0 || Math.Abs(LibraryHeroArtwork.ActualWidth - LibraryPage.ActualWidth) > .5
             || LibraryScrollRail.Visibility != Visibility.Visible
             || Math.Abs(LibraryScrollBar.Maximum - viewer.ScrollableHeight) > 1
@@ -27,22 +28,32 @@ public sealed partial class MainWindow
 
         Rect ChromeBounds(bool browser)
         {
-            var chrome = browser ? queueBrowserPeekChrome : queuePanelPeekChrome;
+            if (browser)
+            {
+                var browserBounds = BrowserCard.TransformToVisual(Root).TransformBounds(new Rect(0, 0, BrowserCard.ActualWidth, BrowserCard.ActualHeight));
+                if (queueRailPeekActive)
+                    browserBounds.Width = Math.Max(0, browserBounds.Width - queueRailPeekAmount);
+                return browserBounds;
+            }
+            var chrome = queuePanelPeekChrome;
             if (queueRailPeekActive && chrome is not null)
             {
                 var geometry = chrome.StrokeGeometry;
-                var bounds = new Rect(geometry.Offset.X - .5, geometry.Offset.Y - .5, geometry.Size.X + 1, geometry.Size.Y + 1);
-                return (browser ? BrowserPeekChromeLayer : QueuePeekChromeLayer).TransformToVisual(Root).TransformBounds(bounds);
+                double left = geometry.Offset.X - .5;
+                double right = Math.Min(geometry.Offset.X + geometry.Size.X + .5, QueueShellChrome.ActualWidth);
+                var bounds = new Rect(left, geometry.Offset.Y - .5, Math.Max(0, right - left), geometry.Size.Y + 1);
+                return QueuePeekChromeLayer.TransformToVisual(Root).TransformBounds(bounds);
             }
-            var element = browser ? BrowserCardChrome : QueueShellChrome;
-            return element.TransformToVisual(Root).TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
+            return QueueShellChrome.TransformToVisual(Root).TransformBounds(new Rect(0, 0, QueueShellChrome.ActualWidth, QueueShellChrome.ActualHeight));
         }
         Rect SingingChromeBounds()
         {
             if (queueRailPeekActive && singingPanelPeekChrome is not null)
             {
                 var geometry = singingPanelPeekChrome.StrokeGeometry;
-                var bounds = new Rect(geometry.Offset.X - .5, geometry.Offset.Y - .5, geometry.Size.X + 1, geometry.Size.Y + 1);
+                double left = geometry.Offset.X - .5;
+                double right = Math.Min(geometry.Offset.X + geometry.Size.X + .5, SingingShellChrome.ActualWidth);
+                var bounds = new Rect(left, geometry.Offset.Y - .5, Math.Max(0, right - left), geometry.Size.Y + 1);
                 return SingingPeekChromeLayer.TransformToVisual(Root).TransformBounds(bounds);
             }
             return SingingShellChrome.TransformToVisual(Root).TransformBounds(new Rect(0, 0, SingingShellChrome.ActualWidth, SingingShellChrome.ActualHeight));
@@ -61,9 +72,11 @@ public sealed partial class MainWindow
         void CheckGaps()
         {
             Rect singing = SingingChromeBounds(), shell = ChromeBounds(false), browser = ChromeBounds(true);
-            double[] gaps = [Root.ActualHeight - shell.Bottom, shell.Top - singing.Bottom, singing.Left - browser.Right, shell.Left - browser.Right, Root.ActualWidth - singing.Right, Root.ActualWidth - shell.Right];
-            gapSamples.Add(gaps);
-            if (gaps.Any(gap => Math.Abs(gap - 4) > .6)) failures.Add($"Card gaps must stay four units: {string.Join(",", gaps.Select(gap => gap.ToString("F2")))}.");
+            double[] innerGaps = [Root.ActualHeight - shell.Bottom, shell.Top - singing.Bottom, singing.Left - browser.Right, shell.Left - browser.Right];
+            double[] rightOffsets = [Root.ActualWidth - singing.Right, Root.ActualWidth - shell.Right];
+            gapSamples.Add([.. innerGaps, .. rightOffsets]);
+            if (innerGaps.Any(gap => Math.Abs(gap - 4) > .6) || rightOffsets.Any(offset => Math.Abs(offset) > .6))
+                failures.Add($"Dock gaps must stay 4 units inside and flush on right edge: inner={string.Join(",", innerGaps.Select(gap => gap.ToString("F2")))}, right={string.Join(",", rightOffsets.Select(o => o.ToString("F2")))}.");
         }
         CheckGaps();
         AnimateQueueRailHint(true); await Task.Delay(60); Root.UpdateLayout(); CheckGaps();
@@ -114,7 +127,7 @@ public sealed partial class MainWindow
         static bool HasNonidentityTransform(FrameworkElement element) => element.RenderTransform is { } transform
             && (transform.TransformPoint(default) != default(Point) || transform.TransformPoint(new Point(1, 1)) != new Point(1, 1));
         if (widths.Count < 3 || PageArea.Clip is not null
-            || HasNonidentityTransform(BrowserCardChrome) || HasNonidentityTransform(QueueShellChrome))
+            || HasNonidentityTransform(QueueShellChrome))
             failures.Add("Cards must continuously reflow without scaled/clipped substitute cards.");
 
         viewer.ChangeView(null, Math.Min(200, viewer.ScrollableHeight), null, true);

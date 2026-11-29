@@ -6,7 +6,8 @@ namespace Vesper.App;
 
 public sealed record ShellNavigationRequest(string Key, MainWindow Host, string? SongId = null,
     string? EntityId = null, bool IsAlbum = false,
-    SlideNavigationTransitionEffect TransitionEffect = SlideNavigationTransitionEffect.FromBottom);
+    SlideNavigationTransitionEffect TransitionEffect = SlideNavigationTransitionEffect.FromBottom,
+    int VerticalDirection = 0);
 
 public sealed partial class ShellPage : Page
 {

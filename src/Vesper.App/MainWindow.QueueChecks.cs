@@ -82,16 +82,23 @@ public sealed partial class MainWindow
                 Point queueOrigin = QueueShell.TransformToVisual(BrowserCards).TransformPoint(default);
                 Point browserOrigin = BrowserCard.TransformToVisual(BrowserCards).TransformPoint(default);
                 double verticalGap = queueOrigin.Y - (singingOrigin.Y + SingingShell.ActualHeight);
+                double singingRootRight = SingingShell.TransformToVisual(Root)
+                    .TransformBounds(new Rect(0, 0, SingingShell.ActualWidth, SingingShell.ActualHeight)).Right;
                 if (Math.Abs(singingOrigin.Y - browserOrigin.Y) > .5
                     || Math.Abs(verticalGap - 4) > .6
                     || Math.Abs(SingingShell.ActualHeight + 4 + QueueShell.ActualHeight - BrowserCard.ActualHeight) > .6
                     || Math.Abs(singingOrigin.X - browserOrigin.X - BrowserCard.ActualWidth - 4) > .5
-                    || Math.Abs(queueOrigin.X - browserOrigin.X - BrowserCard.ActualWidth - 4) > .5)
-                    failures.Add("The visible singing, queue and browser card edges are not aligned at a four-unit gap.");
-                if (!ReferenceEquals(BrowserCardChrome.Style, SingingShellChrome.Style) || !ReferenceEquals(BrowserCardChrome.Style, QueueShellChrome.Style)
+                    || Math.Abs(queueOrigin.X - browserOrigin.X - BrowserCard.ActualWidth - 4) > .5
+                    || Math.Abs(BrowserCards.ActualWidth - (singingOrigin.X + SingingShell.ActualWidth)) > .6
+                    || Math.Abs(Root.ActualWidth - singingRootRight) > .6)
+                    failures.Add($"The visible singing, queue and browser edges are not aligned: sy={singingOrigin.Y:F2}, by={browserOrigin.Y:F2}, vgap={verticalGap:F2}, sx={singingOrigin.X:F2}, bx={browserOrigin.X:F2}, bw={BrowserCard.ActualWidth:F2}, sw={SingingShell.ActualWidth:F2}, cardsW={BrowserCards.ActualWidth:F2}, right={singingRootRight:F2}/{Root.ActualWidth:F2}.");
+                if (BrowserCardChrome.Visibility != Visibility.Collapsed
+                    || !ReferenceEquals(SingingShellChrome.Style, QueueShellChrome.Style)
                     || SingingShellChrome.Shadow is not null || QueueShellChrome.Shadow is not null || QueueCard.Shadow is not null
-                    || !BrowserCardChrome.BorderThickness.Equals(new Thickness(1)) || !BrowserCardChrome.BorderThickness.Equals(QueueShellChrome.BorderThickness))
-                    failures.Add("Each card must independently draw the same one-unit light outline.");
+                    || !SingingShellChrome.BorderThickness.Equals(new Thickness(1, 1, 0, 1))
+                    || !QueueShellChrome.BorderThickness.Equals(new Thickness(1, 1, 0, 1))
+                    || !SingingShellChrome.CornerRadius.Equals(new CornerRadius(8, 0, 0, 8)))
+                    failures.Add("Right dock cards must use the open-right '[' border and hide outer browser card chrome.");
                 if (SingingRailHost.Visibility != Visibility.Collapsed || QueueRailHost.Visibility != Visibility.Collapsed
                     || SingingCollapseButton.Opacity != 0 || QueueCollapseButton.Opacity != 0)
                     failures.Add("Expanded panels must remove the left rail reserve and hide top-left collapse buttons when not hovered.");

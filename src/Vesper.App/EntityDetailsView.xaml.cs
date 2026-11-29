@@ -106,9 +106,9 @@ public sealed partial class EntityDetailsView : UserControl
         var palette = HeroPalette.Create(dark, artworkColor);
         if (heroPalette == palette) return;
         heroPalette = palette;
-        HeroBackground.GradientStops[0].Color = MainWindow.HeroColor(palette.Top);
-        HeroBackground.GradientStops[1].Color = MainWindow.HeroColor(palette.Middle);
-        HeroBackground.GradientStops[2].Color = MainWindow.HeroColor(palette.Bottom);
+        HeroBackground.GradientStops[0].Color = MainWindow.HeroStopColor(palette.Top, MainWindow.HeroTopAlpha(dark));
+        HeroBackground.GradientStops[1].Color = MainWindow.HeroStopColor(palette.Middle, MainWindow.HeroMiddleAlpha(dark));
+        HeroBackground.GradientStops[2].Color = MainWindow.HeroStopColor(palette.Bottom, 0x00);
         EntityHeroTitle.Foreground = new SolidColorBrush(MainWindow.HeroColor(palette.Foreground));
         EntitySubtitle.Foreground = new SolidColorBrush(MainWindow.HeroColor(palette.SecondaryForeground));
     }

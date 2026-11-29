@@ -214,6 +214,7 @@ public sealed partial class MainWindow
     private void ShowSinging()
     {
         if (singingVisible || closed) return;
+        ResetBrowserCardTransition();
         singingVisible = true; singingPresentationRevision++;
         UpdateHomeConsoleActiveState();
         browserPresenter = AppWindow.Presenter;
@@ -326,8 +327,9 @@ public sealed partial class MainWindow
         SingingStageLoadingRing.IsActive = singing.Loading;
         SingingStageLoadingRing.Visibility = singing.Loading ? Visibility.Visible : Visibility.Collapsed;
         SingingStagePlayButton.IsEnabled = !singing.Loading;
+        string playTip = entry is not null ? "返回" : "演唱";
         string playLabel = entry is not null ? "返回演唱" : "开始演唱";
-        ToolTipService.SetToolTip(SingingStagePlayButton, playLabel);
+        ToolTipService.SetToolTip(SingingStagePlayButton, playTip);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SingingStagePlayButton, playLabel);
         SingingPreviewCaption.Text = caption;
         SingingPreviewCaptionBar.Visibility = caption.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
