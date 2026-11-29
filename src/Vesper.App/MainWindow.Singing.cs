@@ -221,6 +221,7 @@ public sealed partial class MainWindow
         AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
         Navigation.IsEnabled = false; BackButton.IsEnabled = ForwardButton.IsEnabled = false;
         singingView.Visibility = Visibility.Visible;
+        if (monitoring is not null) singingView.BindMonitoring(monitoring);
         Root.UpdateLayout(); singingView.SetActive(true); RefreshSinging();
     }
 
@@ -265,6 +266,7 @@ public sealed partial class MainWindow
     private async void OnExitSinging()
     {
         if (singingExitPrompt || closed) return;
+        singingView.CloseMixerFlyout();
         singingExitPrompt = true;
         try
         {
@@ -293,6 +295,7 @@ public sealed partial class MainWindow
     private async void OnManageSingingLyrics()
     {
         if (closed || singingExitPrompt) return;
+        singingView.CloseMixerFlyout();
         var song = singing.CurrentSong is { } activeSong ? viewModel.FindSong(activeSong.Id)
             : viewModel.Queue.Current is { } entry ? viewModel.FindSong(entry.SongId) : null;
         if (song is null) return;
