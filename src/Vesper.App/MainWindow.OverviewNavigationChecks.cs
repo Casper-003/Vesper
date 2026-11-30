@@ -40,7 +40,7 @@ public sealed partial class MainWindow
         void Check(bool passed, string message)
         { checkCount++; if (!passed) failures.Add("Overview navigation: " + message); }
 
-        async Task Settle(int turns = 24)
+        async Task Settle(int turns = 48)
         {
             for (int turn = 0; turn < turns; turn++)
             {
@@ -53,10 +53,8 @@ public sealed partial class MainWindow
 
         void Navigate(string key)
         {
-            string? from = (ContentFrame.Content as ShellPage)?.PageKey;
-            NavigationTransitionInfo transition = key == "创作" || from == "创作"
-                ? new SuppressNavigationTransitionInfo() : ShellSlideTransition();
-            bool accepted = ContentFrame.Navigate(typeof(ShellPage), new ShellNavigationRequest(key, this), transition);
+            ShellNavigationRequest request = new(key, this);
+            bool accepted = ContentFrame.Navigate(typeof(ShellPage), request, shellSuppressTransition);
             navigations++;
             Check(accepted, "Frame rejected navigation to " + key + ".");
             if (entityFixtures.TryGetValue(key, out var fixture))
@@ -64,8 +62,6 @@ public sealed partial class MainWindow
                 // The fixture intentionally has no business EntityId: production
                 // catalog refresh must not replace its isolated synthetic rows.
                 // Supply only the normal overview shell geometry for this route.
-                PageHeading.Visibility = Visibility.Collapsed;
-                PageArea.Padding = new Thickness(0);
                 Root.UpdateLayout();
                 ConfigureOverview(fixture.SongList);
             }
@@ -122,10 +118,13 @@ public sealed partial class MainWindow
                 for (int x = left; x < right; x++)
                 {
                     int offset = (y * visible.Width + x) * 4;
-                    // Header text is white; the accent's retained black mask keeps
-                    // the background below this threshold. This excludes a broad
-                    // background discrepancy from masquerading as title glyphs.
-                    if (visible.Pixels[offset] < 220 || visible.Pixels[offset + 1] < 220 || visible.Pixels[offset + 2] < 220) continue;
+                    // Header text follows HeroPalette (white in dark theme, charcoal in light theme).
+                    // Checking foreground luminance alongside hero-vs-backdrop delta excludes broad
+                    // background discrepancies from masquerading as title glyphs in both themes.
+                    bool isGlyphPixel = overviewDark
+                        ? visible.Pixels[offset] >= 220 && visible.Pixels[offset + 1] >= 220 && visible.Pixels[offset + 2] >= 220
+                        : visible.Pixels[offset] <= 90 && visible.Pixels[offset + 1] <= 90 && visible.Pixels[offset + 2] <= 90;
+                    if (!isGlyphPixel) continue;
                     int delta = Math.Max(Math.Abs(visible.Pixels[offset] - withoutHero.Pixels[offset]),
                         Math.Max(Math.Abs(visible.Pixels[offset + 1] - withoutHero.Pixels[offset + 1]),
                             Math.Abs(visible.Pixels[offset + 2] - withoutHero.Pixels[offset + 2])));

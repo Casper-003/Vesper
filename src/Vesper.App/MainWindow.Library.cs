@@ -22,6 +22,7 @@ public sealed partial class MainWindow
     private bool libraryInitialized;
     private bool pickingFolder;
     private readonly DispatcherTimer libraryFeedbackTimer = new() { Interval = TimeSpan.FromSeconds(4) };
+    private readonly DispatcherTimer problemDismissTimer = new() { Interval = TimeSpan.FromSeconds(4.5) };
     private readonly DispatcherTimer detailsRefreshTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private readonly ActivityStatusPresenter activityDisplay = new();
     private readonly DispatcherTimer activityRefreshTimer = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -47,6 +48,11 @@ public sealed partial class MainWindow
             libraryFeedbackTimer.Stop();
             LibraryFeedback.Visibility = Visibility.Collapsed;
         };
+        problemDismissTimer.Tick += (_, _) =>
+        {
+            problemDismissTimer.Stop();
+            if (!closed) viewModel.ClearProblem();
+        };
         viewModel.PropertyChanged += OnLibraryPresentationChanged;
         viewModel.Results.CollectionChanged += OnOverviewRowsChanged;
         viewModel.FavoriteResults.CollectionChanged += OnOverviewRowsChanged;
@@ -61,11 +67,24 @@ public sealed partial class MainWindow
         if (e.PropertyName is nameof(MainViewModel.HasBackgroundActivity) or nameof(MainViewModel.ActivityLabel)
             or nameof(MainViewModel.ActivityTooltip) or nameof(MainViewModel.ActivityGlyph))
             RequestLibraryActivityStatus();
+        if (e.PropertyName == nameof(MainViewModel.Problem))
+        {
+            problemDismissTimer.Stop();
+            if (viewModel.HasProblem && viewModel.ProblemIsTransient && !viewModel.ReadOnly)
+                problemDismissTimer.Start();
+            return;
+        }
         if (e.PropertyName != nameof(MainViewModel.Status)) return;
         if (viewModel.Status.StartsWith("已加入待播", StringComparison.Ordinal)) return;
         libraryFeedbackTimer.Stop();
         LibraryFeedback.Visibility = Visibility.Visible;
         libraryFeedbackTimer.Start();
+    }
+
+    private void OnProblemNoticeClosed(InfoBar sender, object args)
+    {
+        problemDismissTimer.Stop();
+        viewModel.ClearProblem();
     }
 
     private void CloseLibraryPresentation()
@@ -75,6 +94,7 @@ public sealed partial class MainWindow
         CloseLibraryEnrichment();
         CloseListArtwork();
         libraryFeedbackTimer.Stop();
+        problemDismissTimer.Stop();
         activityRefreshTimer.Stop();
         overviewIdleTimer.Stop();
         metadataRowsTimer.Stop();

@@ -1,8 +1,10 @@
+using System.Numerics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Navigation;
@@ -130,8 +132,8 @@ public sealed partial class MainWindow
             "Unknown labels produced artificial entity links.");
         Check(automaticLookup is null && videoLookups.Count == 0, "The isolated checks started an online provider.");
 
-        // Marker bodies isolate native transition selection. Detail requests use
-        // actual fixture identities; production has no special handling of these keys.
+        // Marker bodies isolate native horizontal detail transitions vs whole-card
+        // bidirectional vertical root transitions.
         var markers = new Dictionary<string, Border>();
         foreach (var (key, channel, color) in new[]
         {
@@ -173,16 +175,14 @@ public sealed partial class MainWindow
             }
             return null;
         }
-        async Task Probe(string target, string label, NavigationMode mode, SlideNavigationTransitionEffect? expectedEffect,
-            Func<bool> navigate, bool captureMotion = false)
+        async Task Probe(string target, string label, NavigationMode mode, bool horizontal,
+            int expectedVerticalDirection, Func<bool> navigate, bool captureMotion = false)
         {
             NavigationEventArgs? navigation = null;
             SlideNavigationTransitionEffect? recordedEffect = null;
             void CaptureNavigation(object sender, NavigationEventArgs args)
             {
                 navigation = args;
-                // The shared object's Effect changes on later history traversals.
-                // Copy the value during this event, never retain it as edge state.
                 recordedEffect = (args.NavigationTransitionInfo as SlideNavigationTransitionInfo)?.Effect;
             }
             int backCount = ContentFrame.BackStack.Count, forwardCount = ContentFrame.ForwardStack.Count;
@@ -199,91 +199,189 @@ public sealed partial class MainWindow
                 NavigationMode.Forward => ContentFrame.BackStack.Count == backCount + 1 && ContentFrame.ForwardStack.Count == forwardCount - 1,
                 _ => false
             }, label + ": native history was duplicated or rewritten.");
-            if (expectedEffect is { } expected)
+            if (horizontal)
             {
-                Check(shellSlideTransition.Effect == expected, label + ": selected the wrong axis for this history edge.");
+                Check(shellHorizontalTransition.Effect == SlideNavigationTransitionEffect.FromRight,
+                    label + ": horizontal transition lost FromRight.");
                 if (mode == NavigationMode.Back)
-                    Check(ReferenceEquals(ContentFrame.ForwardStack.Last().NavigationTransitionInfo, shellSlideTransition),
-                        label + ": Back did not install the shared native Forward transition.");
+                    Check(ReferenceEquals(ContentFrame.ForwardStack.Last().NavigationTransitionInfo, shellHorizontalTransition),
+                        label + ": Back did not install the shared horizontal Forward transition.");
                 else
-                    Check(ReferenceEquals(navigation?.NavigationTransitionInfo, shellSlideTransition) && recordedEffect == expected,
-                        label + ": the native route did not receive the shared transition with the expected axis.");
+                    Check(ReferenceEquals(navigation?.NavigationTransitionInfo, shellHorizontalTransition)
+                        && recordedEffect == SlideNavigationTransitionEffect.FromRight,
+                        label + ": detail route did not receive horizontal SlideNavigationTransitionInfo.");
+                Check(lastBrowserCardVerticalDirection == 0,
+                    label + ": horizontal detail route should not leave a vertical whole-card direction.");
             }
-            else Check(navigation?.NavigationTransitionInfo is SuppressNavigationTransitionInfo,
-                label + ": Create's sidebar-only suppression was lost.");
+            else
+            {
+                if (mode == NavigationMode.Back)
+                    Check(ContentFrame.ForwardStack.Last().NavigationTransitionInfo is SuppressNavigationTransitionInfo,
+                        label + ": vertical Back did not preserve Frame transition suppression for Forward.");
+                else
+                    Check(navigation?.NavigationTransitionInfo is SuppressNavigationTransitionInfo,
+                        label + ": vertical root route did not suppress conflicting Frame transition.");
+                Check(lastBrowserCardVerticalDirection == expectedVerticalDirection,
+                    $"{label}: expected whole-card vertical direction {expectedVerticalDirection}, got {lastBrowserCardVerticalDirection}.");
+            }
             routeSamples.Add(new { Label = label, Target = target, Mode = mode.ToString(),
-                ExpectedEffect = expectedEffect?.ToString() ?? "Suppress", RecordedEffect = recordedEffect?.ToString(),
+                Axis = horizontal ? "Horizontal" : "Vertical", ExpectedVerticalDirection = expectedVerticalDirection,
+                ActualVerticalDirection = lastBrowserCardVerticalDirection, RecordedEffect = recordedEffect?.ToString(),
                 RecordedTransition = navigation?.NavigationTransitionInfo?.GetType().Name });
             if (!captureMotion)
             {
                 await Settle();
                 Check(Current() == target, label + ": wrong target page.");
+                if (!horizontal && browserCardTranslationEnabled)
+                {
+                    var visual = ElementCompositionPreview.GetElementVisual(BrowserCard);
+                    visual.Properties.TryGetVector3("Translation", out Vector3 settledTranslation);
+                    Check(Math.Abs(settledTranslation.Y) < 0.5f && Math.Abs(visual.Opacity - 1f) < 0.02f,
+                        label + ": BrowserCard whole-card vertical transition did not settle back to identity.");
+                }
                 return;
             }
-            bool horizontal = expectedEffect == SlideNavigationTransitionEffect.FromRight;
-            int direction = mode == NavigationMode.Back ? -1 : 1;
+            int direction = horizontal ? (mode == NavigationMode.Back ? -1 : 1) : expectedVerticalDirection;
             var positions = new List<double>();
             var transforms = new List<double>();
             for (int i = 0; i < 5; i++)
             {
-                var transform = markers[target].TransformToVisual(Root).TransformPoint(default);
-                transforms.Add(horizontal ? transform.X : transform.Y);
-                if (await MarkerPosition(markers[target], horizontal) is { } position) positions.Add(position);
+                if (markers.TryGetValue(target, out var marker))
+                {
+                    var transform = marker.TransformToVisual(Root).TransformPoint(default);
+                    transforms.Add(horizontal ? transform.X : transform.Y);
+                    if (await MarkerPosition(marker, horizontal) is { } position) positions.Add(position);
+                }
                 await Task.Delay(16);
             }
             await Settle();
-            double final = await MarkerPosition(markers[target], horizontal) ?? throw new InvalidOperationException("Settled slide marker is missing.");
-            Check(Current() == target, label + ": wrong target page.");
-            bool intermediateFrame = positions.Any(x => Math.Abs(x - final) > 2);
-            if (intermediateFrame)
+            if (markers.TryGetValue(target, out var settledMarker))
             {
-                observedDirections++;
-                Check(positions.Any(x => direction * (x - final) > 2)
-                    && positions.All(x => direction * (x - final) >= -2), label + ": observed incoming motion used the wrong side.");
+                double final = await MarkerPosition(settledMarker, horizontal) ?? throw new InvalidOperationException("Settled slide marker is missing.");
+                bool intermediateFrame = positions.Any(x => Math.Abs(x - final) > 2);
+                if (intermediateFrame)
+                {
+                    observedDirections++;
+                    Check(positions.Any(x => direction * (x - final) > 2)
+                        && positions.All(x => direction * (x - final) >= -2), label + ": observed incoming motion used the wrong side.");
+                }
+                motionSamples.Add(new { Label = label, Axis = horizontal ? "Horizontal" : "Vertical", Direction = direction, IntermediateFrame = intermediateFrame,
+                    RecordedTransition = navigation?.NavigationTransitionInfo?.GetType().Name,
+                    Positions = positions, Transforms = transforms, Final = final });
             }
-            motionSamples.Add(new { Label = label, Axis = horizontal ? "Horizontal" : "Vertical", Direction = direction, IntermediateFrame = intermediateFrame,
-                RecordedTransition = navigation?.NavigationTransitionInfo?.GetType().Name,
-                Positions = positions, Transforms = transforms, Final = final });
+            Check(Current() == target, label + ": wrong target page.");
+            if (!horizontal && browserCardTranslationEnabled)
+            {
+                var visual = ElementCompositionPreview.GetElementVisual(BrowserCard);
+                visual.Properties.TryGetVector3("Translation", out Vector3 settledTranslation);
+                Check(Math.Abs(settledTranslation.Y) < 0.5f && Math.Abs(visual.Opacity - 1f) < 0.02f,
+                    label + ": BrowserCard whole-card vertical transition did not settle back to identity.");
+            }
         }
         try
         {
-            const SlideNavigationTransitionEffect vertical = SlideNavigationTransitionEffect.FromBottom;
-            const SlideNavigationTransitionEffect horizontal = SlideNavigationTransitionEffect.FromRight;
             NavigateShell(RequestFor("__slide-a")); await Settle();
-            await Probe("__slide-b", "main-new", NavigationMode.New, vertical, () => NavigateShell(RequestFor("__slide-b")), true);
-            await Probe("__slide-c", "detail-new", NavigationMode.New, horizontal, () => NavigateShell(RequestFor("__slide-c")), true);
-            await Probe("__slide-a", "detail-to-sidebar", NavigationMode.New, vertical, () => NavigateShell(RequestFor("__slide-a"), fromSidebar: true));
-            await Probe("__slide-c", "back-sidebar-to-detail", NavigationMode.Back, vertical, GoShellBack, true);
-            await Probe("__slide-b", "back-detail-to-main", NavigationMode.Back, horizontal, GoShellBack);
-            await Probe("__slide-c", "forward-detail", NavigationMode.Forward, horizontal, GoShellForward, true);
-            await Probe("__slide-a", "forward-main", NavigationMode.Forward, vertical, GoShellForward, true);
+            await Probe("__slide-b", "main-new-down", NavigationMode.New, horizontal: false, 1, () => NavigateShell(RequestFor("__slide-b")), true);
+            await Probe("__slide-c", "detail-new", NavigationMode.New, horizontal: true, 0, () => NavigateShell(RequestFor("__slide-c")), true);
+            await Probe("__slide-a", "detail-to-sidebar", NavigationMode.New, horizontal: false, 1, () => NavigateShell(RequestFor("__slide-a"), fromSidebar: true));
+            await Probe("__slide-c", "back-sidebar-to-detail", NavigationMode.Back, horizontal: false, -1, GoShellBack, true);
+            await Probe("__slide-b", "back-detail-to-main", NavigationMode.Back, horizontal: true, 0, GoShellBack);
+            await Probe("__slide-c", "forward-detail", NavigationMode.Forward, horizontal: true, 0, GoShellForward, true);
+            await Probe("__slide-a", "forward-main", NavigationMode.Forward, horizontal: false, 1, GoShellForward, true);
+
+            // Bidirectional vertical sidebar order: 搜索(0) → 首页(1) → 收藏(2) → 曲库(3) → 设置(5).
+            NavigateShell(RequestFor("首页")); await Settle();
+            Check(Math.Abs(AppTitleBar.ActualHeight - 32) <= 0.5, $"Expected 32px standard title bar height, got {AppTitleBar.ActualHeight:F2}.");
+            if (HomeSections.GetStageScreenBounds(Root) is { Height: > 0 } stageBounds)
+            {
+                var homeBounds = HomeSections.TransformToVisual(Root).TransformBounds(new Rect(0, 0, HomeSections.ActualWidth, HomeSections.ActualHeight));
+                Check(Math.Abs(stageBounds.Width / stageBounds.Height - 16.0 / 9.0) < 0.02
+                    && stageBounds.Left > homeBounds.Left + homeBounds.Width * 0.45,
+                    $"Expected 16:9 Home stage on Hero right, got {stageBounds.Width:F1}x{stageBounds.Height:F1} at X={stageBounds.Left:F1}.");
+
+                // Scroll Home to collapse Hero and verify stage smoothly docks above PendingQueueBorder with 16:9 preserved.
+                HomeSections.ScrollHost.ChangeView(null, HomeSections.HeroCollapseDistance, null, true);
+                await Settle(8);
+                if (HomeSections.GetStageScreenBounds(Root) is { Height: > 0 } dockedStage)
+                {
+                    var queueBounds = HomeSections.PendingQueueFrame.TransformToVisual(Root)
+                        .TransformBounds(new Rect(0, 0, HomeSections.PendingQueueFrame.ActualWidth, HomeSections.PendingQueueFrame.ActualHeight));
+                    Check(HomeSections.ScrollHost.VerticalOffset > 1
+                        && Math.Abs(dockedStage.Width / dockedStage.Height - 16.0 / 9.0) < 0.02
+                        && dockedStage.Width < stageBounds.Width - 4
+                        && Math.Abs(dockedStage.Right - stageBounds.Right) <= 4
+                        && dockedStage.Bottom <= queueBounds.Top + 2,
+                        $"Home scroll-docked stage did not settle cleanly above queue card (offset={HomeSections.ScrollHost.VerticalOffset:F1}, stage={dockedStage.Width:F1}x{dockedStage.Height:F1}, stageBottom={dockedStage.Bottom:F1}, queueTop={queueBounds.Top:F1}).");
+                }
+                else Check(false, "Home stage bounds disappeared after Hero scroll collapse.");
+
+                // Zero horizontal shift regression guard when status/monitoring state or empty-library banner updates.
+                Check(viewModel.HasNoDirectories && HomeSections.EmptyLibraryGuideVisible,
+                    "Home empty-library first-run guide banner must be visible when library has no directories.");
+                double deckLeftBefore = HomeSections.ControlsDeck.TransformToVisual(Root).TransformPoint(default).X;
+                monitoring.SelectedMode = MonitoringMode.Exclusive;
+                await Settle(2);
+                double deckLeftAfter = HomeSections.ControlsDeck.TransformToVisual(Root).TransformPoint(default).X;
+                monitoring.SelectedMode = MonitoringMode.LowLatency;
+                HomeSections.SetEmptyLibraryGuide(false, true);
+                await Settle(2);
+                double deckLeftWithoutGuide = HomeSections.ControlsDeck.TransformToVisual(Root).TransformPoint(default).X;
+                Check(!HomeSections.EmptyLibraryGuideVisible && Math.Abs(deckLeftWithoutGuide - deckLeftBefore) <= 0.5,
+                    $"Hiding Home empty-library guide shifted controls deck horizontally ({deckLeftBefore:F2} -> {deckLeftWithoutGuide:F2}).");
+                UpdateHomeEmptyLibraryGuide();
+                Check(Math.Abs(deckLeftAfter - deckLeftBefore) <= 0.5,
+                    $"Home controls deck shifted horizontally ({deckLeftBefore:F2} -> {deckLeftAfter:F2}) on status update.");
+
+                HomeSections.ScrollHost.ChangeView(null, 0, null, true);
+                await Settle(4);
+            }
+            else Check(false, "Home 16:9 stage bounds did not lay out.");
+            await Probe("曲库", "sidebar-down-home-to-library", NavigationMode.New, horizontal: false, 1, () => NavigateShell(RequestFor("曲库"), fromSidebar: true));
+            await Probe("首页", "sidebar-up-library-to-home", NavigationMode.New, horizontal: false, -1, () => NavigateShell(RequestFor("首页"), fromSidebar: true));
+            await Probe("曲库", "back-reverses-up-to-down", NavigationMode.Back, horizontal: false, 1, GoShellBack);
+            await Probe("首页", "back-reverses-down-to-up", NavigationMode.Back, horizontal: false, -1, GoShellBack);
+            await Probe("曲库", "forward-restores-down", NavigationMode.Forward, horizontal: false, 1, GoShellForward);
+            await Probe("搜索", "sidebar-up-library-to-search", NavigationMode.New, horizontal: false, -1, () => NavigateShell(RequestFor("搜索"), fromSidebar: true));
+            await Probe("设置", "sidebar-down-search-to-settings", NavigationMode.New, horizontal: false, 1, () => NavigateShell(RequestFor("设置"), fromSidebar: true));
+            await Probe("搜索", "back-settings-to-search", NavigationMode.Back, horizontal: false, -1, GoShellBack);
+            await Probe("曲库", "back-search-to-library", NavigationMode.Back, horizontal: false, 1, GoShellBack);
 
             // Revisit the same song key twice with a main page between visits.
+            NavigateShell(RequestFor("__slide-a")); await Settle();
             NavigateShell(RequestFor("__slide-c")); await Settle();
             NavigateShell(RequestFor("__slide-b"), fromSidebar: true); await Settle();
             NavigateShell(RequestFor("__slide-c")); await Settle();
             NavigateShell(RequestFor("__slide-d")); await Settle();
             NavigateShell(RequestFor("设置"), fromSidebar: true); await Settle();
-            foreach (var (target, effect) in new[] { ("__slide-d", vertical), ("__slide-c", horizontal),
-                ("__slide-b", horizontal), ("__slide-c", vertical), ("__slide-a", horizontal) })
-                await Probe(target, "mixed-back-" + routeSamples.Count, NavigationMode.Back, effect, GoShellBack);
-            foreach (var (target, effect) in new[] { ("__slide-c", horizontal), ("__slide-b", vertical),
-                ("__slide-c", horizontal), ("__slide-d", horizontal), ("设置", vertical) })
-                await Probe(target, "mixed-forward-" + routeSamples.Count, NavigationMode.Forward, effect, GoShellForward);
+            foreach (var (target, horizontal, dir) in new[]
+            {
+                ("__slide-d", false, -1), ("__slide-c", true, 0), ("__slide-b", true, 0), ("__slide-c", false, -1), ("__slide-a", true, 0)
+            })
+                await Probe(target, "mixed-back-" + routeSamples.Count, NavigationMode.Back, horizontal, dir, GoShellBack);
+            foreach (var (target, horizontal, dir) in new[]
+            {
+                ("__slide-c", true, 0), ("__slide-b", false, 1), ("__slide-c", true, 0), ("__slide-d", true, 0), ("设置", false, 1)
+            })
+                await Probe(target, "mixed-forward-" + routeSamples.Count, NavigationMode.Forward, horizontal, dir, GoShellForward);
 
             NavigateShell(RequestFor("__slide-c")); await Settle();
-            await Probe("搜索", "detail-to-search", NavigationMode.New, vertical, () => NavigateShell(RequestFor("搜索")));
-            await Probe("__slide-c", "back-search-to-detail", NavigationMode.Back, vertical, GoShellBack);
+            await Probe("搜索", "detail-to-search", NavigationMode.New, horizontal: false, 1, () => NavigateShell(RequestFor("搜索")));
+            await Probe("__slide-c", "back-search-to-detail", NavigationMode.Back, horizontal: false, -1, GoShellBack);
             int historyCount = ContentFrame.BackStack.Count;
             Check(!NavigateShell(RequestFor("__slide-c")) && ContentFrame.BackStack.Count == historyCount,
                 "Reselecting a cached detail created another history entry.");
-            await Probe("创作", "sidebar-create", NavigationMode.New, vertical, () => NavigateShell(RequestFor("创作"), fromSidebar: true));
+            await Probe("创作", "sidebar-create", NavigationMode.New, horizontal: false, 1, () => NavigateShell(RequestFor("创作"), fromSidebar: true));
             Check(!ContentFrame.CanGoForward, "A new sidebar route retained stale Forward history.");
-            await Probe("__slide-d", "create-to-detail", NavigationMode.New, horizontal, () => NavigateShell(RequestFor("__slide-d")));
-            await Probe("创作", "back-detail-to-create", NavigationMode.Back, horizontal, GoShellBack);
-            await Probe("__slide-c", "back-create-to-detail", NavigationMode.Back, vertical, GoShellBack);
-            await Probe("创作", "forward-create", NavigationMode.Forward, vertical, GoShellForward);
-            await Probe("__slide-d", "forward-detail-across-create", NavigationMode.Forward, horizontal, GoShellForward);
+            await Probe("__slide-d", "create-to-detail", NavigationMode.New, horizontal: true, 0, () => NavigateShell(RequestFor("__slide-d")));
+            await Probe("创作", "back-detail-to-create", NavigationMode.Back, horizontal: true, 0, GoShellBack);
+            await Probe("__slide-c", "back-create-to-detail", NavigationMode.Back, horizontal: false, -1, GoShellBack);
+            await Probe("创作", "forward-create", NavigationMode.Forward, horizontal: false, 1, GoShellForward);
+            await Probe("__slide-d", "forward-detail-across-create", NavigationMode.Forward, horizontal: true, 0, GoShellForward);
+
+            // Verify Home audio status click navigates directly to Settings audio diagnostics card.
+            OnHomeAudioDiagnosticsRequested(); await Settle();
+            Check(Current() == "设置" && AudioDiagnosticsCard.IsLoaded && AudioDiagnosticsCard.ActualHeight > 60,
+                "Home audio diagnostics shortcut did not navigate to Settings audio diagnostics.");
         }
         finally
         {
@@ -297,6 +395,6 @@ public sealed partial class MainWindow
         return new { CheckCount = checks, RootCaptures = captures, ObservedDirectionSamples = observedDirections,
             DirectionCaptureStatus = observedDirections == 5 ? "Observed" : "Inconclusive: some or all captures contain only the settled endpoint.",
             AnimationsEnabled = systemUi.AnimationsEnabled, RouteSamples = routeSamples, MotionSamples = motionSamples,
-            Limitations = "Synthetic isolated library and native Hyperlink Invoke / Frame history. Native transition axes and mixed history integrity are checked; endpoint-only captures do not prove motion direction. Physical keyboard/pointer behavior, actual horizontal/vertical animation and real-library visual acceptance remain manual." };
+            Limitations = "Synthetic isolated library and native Hyperlink Invoke / Frame history. Whole-card bidirectional vertical directions, settled transforms and horizontal detail axes are checked; endpoint-only captures do not prove motion direction. Physical keyboard/pointer behavior, actual horizontal/vertical animation and real-library visual acceptance remain manual." };
     }
 }

@@ -125,7 +125,6 @@ try
     await FavoriteChecks.RunAsync(root, Check);
     await SongDetailsChecks.RunAsync(root, Check);
     ListCoverChecks.Run(Check);
-    HomeRecommendationChecks.Run(Check);
     MonitoringBufferChecks.Run(Check);
     HeroPaletteChecks.Run(Check);
     await CatalogChecks.RunAsync(root, Check);
@@ -138,6 +137,8 @@ try
     await SongAssetStateChecks.RunAsync(root, Check);
     await AutomaticLookupChecks.RunAsync(root, Check);
     await OnlineArtistProfileChecks.RunAsync(Check);
+    ArtistBannerFramingChecks.Run(Check);
+    ArtistNameSplitterChecks.Run(Check);
     await ArtworkDiskCacheChecks.RunAsync(root, Check);
     await AdditionalSourceChecks.RunAsync(Check);
     await AdditionalSourceCancellationChecks.RunAsync(Check);

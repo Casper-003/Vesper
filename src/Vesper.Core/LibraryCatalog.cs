@@ -88,6 +88,16 @@ public sealed class LibraryCatalog
                     {
                         var performer = credits.Where(credit => credit.Role == "performer").Select(credit => artistsById[credit.ArtistId])
                             .FirstOrDefault(value => Key(value.Name) == Key(albumArtist) || value.Aliases.Any(alias => Key(alias) == Key(albumArtist)));
+                        if (performer is null)
+                        {
+                            var splitAlbumArtists = ArtistNameSplitter.Split(albumArtist);
+                            if (splitAlbumArtists.Count > 1)
+                            {
+                                string lead = splitAlbumArtists[0];
+                                performer = credits.Where(credit => credit.Role == "performer").Select(credit => artistsById[credit.ArtistId])
+                                    .FirstOrDefault(value => Key(value.Name) == Key(lead) || value.Aliases.Any(alias => Key(alias) == Key(lead)));
+                            }
+                        }
                         artist = performer ?? ResolveArtist(albumArtist.Trim(), metadata.ExternalIds.Where(id => id.Kind == "album-artist")
                             .Select(id => id with { Kind = "artist" }).ToArray(),
                             priorAssociation?.AlbumId is { } previousAlbumId && albumsById.GetValueOrDefault(previousAlbumId) is { } previousAlbum

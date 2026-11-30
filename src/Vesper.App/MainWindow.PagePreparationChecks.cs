@@ -237,7 +237,7 @@ public sealed partial class MainWindow
             var hero = (Image)entity.FindName("EntityCover");
             var stableImage = hero.Source;
             Check(entity.ArtworkColor == 0xFF28AA55 && ReferenceEquals(OverviewBackdrop.Background, entity.HeroBackground)
-                && entity.HeroBackground.GradientStops[0].Color == HeroColor(HeroPalette.Create(overviewDark, 0xFF28AA55).Top),
+                && entity.HeroBackground.GradientStops[0].Color == HeroStopColor(HeroPalette.Create(overviewDark, 0xFF28AA55).Top, HeroTopAlpha(overviewDark)),
                 "The decoded album image supplies its stable tint before entry, and the backdrop shares that exact gradient.");
             var firstSong = rows[0].Song;
             using (var oldDetailOwner = new CancellationTokenSource())

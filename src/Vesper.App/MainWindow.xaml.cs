@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
@@ -27,7 +28,10 @@ public sealed partial class MainWindow : Window
     private Windows.UI.Color appliedAccent;
     private int themeSignals, themeRepaints;
     private readonly DispatcherTimer audioPreferenceSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    private (bool Segmented, double Bgm, double Vocal) savedAudioPrefs;
+    private (double Bgm, double Vocal) savedAudioPrefs;
+    private nint taskbarIconHandle;
+    private nint titleBarIconHandle;
+    private bool windowActive = true;
 
     public MainWindow()
     {
@@ -50,15 +54,17 @@ public sealed partial class MainWindow : Window
         viewModel.HideUnavailable = preferences.HideUnavailable;
         SystemBackdrop = new MicaBackdrop();
         ExtendsContentIntoTitleBar = true;
-        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
         SetTitleBar(AppTitleBar);
+        InitializeBrowserCardTransition();
+        ApplyWindowIcons();
         InitializePreview();
         InitializeSinging(preferences);
         monitoring = new MonitoringPanel(preferences, () => viewModel.Queue.Current is not null || preview.SongId is not null
             || singingEntryRequested || previewEntryRequested);
-        AppearanceContent.Children.Add(monitoring);
-        savedAudioPrefs = (monitoring.SegmentedLevelMeter, monitoring.BgmVolume, monitoring.VocalVolume);
-        SyncPlaybackVolumes();
+        savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume);
+        SyncPlaybackVolumes(force: true);
+        UpdateSettingsAudioDiagnostics();
         audioPreferenceSaveTimer.Tick += (_, _) =>
         {
             audioPreferenceSaveTimer.Stop();
@@ -75,7 +81,7 @@ public sealed partial class MainWindow : Window
             monitoring.StateChanged -= OnMonitoringStateChanged;
             monitoring.Dispose();
         };
-        InitializeHome();
+        InitializeHome(preferences);
         AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent;
         AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
         AppWindow.Resize(new SizeInt32(1200, 800));
@@ -87,7 +93,9 @@ public sealed partial class MainWindow : Window
         if (Navigation.SettingsItem is NavigationViewItem settingsItem) settingsItem.Content = "设置";
         VesperAccent.IsChecked = !preferences.SystemAccent;
         SystemAccent.IsChecked = preferences.SystemAccent;
+        CloseToTraySwitch.IsOn = preferences.CloseToTray;
         ready = true;
+        InitializeTrayIcon();
         Navigation.RegisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, (_, _) =>
         {
             if (!ready) return;
@@ -96,8 +104,14 @@ public sealed partial class MainWindow : Window
             SavePreferences();
         });
         systemUi.ColorValuesChanged += OnSystemColorsChanged;
-        Closed += (_, _) => { closed = true; responsivenessTrace?.Dispose(); systemUi.ColorValuesChanged -= OnSystemColorsChanged; CloseSearchPresentation(); CloseQueuePresentation(); CloseOverviewScrollbars(); CloseLibraryPresentation(); };
-        Activated += (_, _) => ApplyTheme();
+        Closed += (_, _) => { closed = true; DisposeTrayIcon(); DisposeWindowIcons(); ResetBrowserCardTransition(); responsivenessTrace?.Dispose(); systemUi.ColorValuesChanged -= OnSystemColorsChanged; CloseSearchPresentation(); CloseQueuePresentation(); CloseOverviewScrollbars(); CloseLibraryPresentation(); };
+        Activated += (_, args) =>
+        {
+            windowActive = args.WindowActivationState != WindowActivationState.Deactivated;
+            if (windowActive) ApplyTheme();
+            UpdateHomeConsoleActiveState();
+            UpdateSingingPreviewFluidActive();
+        };
         NavigateShell(new ShellNavigationRequest("首页", this));
         PageLoading.Visibility = Visibility.Visible;
     }
@@ -199,9 +213,15 @@ public sealed partial class MainWindow : Window
     private void OnAccentChanged(object sender, RoutedEventArgs e)
     { if (ready) { ApplyTheme(); SavePreferences(); } }
 
-    private void SyncPlaybackVolumes()
+    private double appliedBgmVolume = double.NaN;
+
+    private void SyncPlaybackVolumes(bool force = false)
     {
-        double bgm = Math.Clamp(monitoring.BgmVolume / 100.0, 0, 1);
+        double currentBgm = monitoring.BgmVolume;
+        if (!force && !double.IsNaN(appliedBgmVolume) && Math.Abs(currentBgm - appliedBgmVolume) <= 0.05)
+            return;
+        appliedBgmVolume = currentBgm;
+        double bgm = Math.Clamp(currentBgm / 100.0, 0, 1);
         singing.Playback.Volume = bgm;
         preview.Playback.Volume = bgm;
     }
@@ -210,7 +230,9 @@ public sealed partial class MainWindow : Window
     {
         if (closed) return;
         SyncPlaybackVolumes();
-        var current = (monitoring.SegmentedLevelMeter, monitoring.BgmVolume, monitoring.VocalVolume);
+        UpdateSettingsAudioDiagnostics();
+        UpdateTrayIconState();
+        var current = (monitoring.BgmVolume, monitoring.VocalVolume);
         if (ready && current != savedAudioPrefs)
         {
             savedAudioPrefs = current;
@@ -219,6 +241,54 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void UpdateSettingsAudioDiagnostics()
+    {
+        if (closed || monitoring is null) return;
+        bool isActive = monitoring.IsMonitoringActive;
+        bool isCaution = !isActive && (monitoring.IsEnumerating
+            || monitoring.IsStarting
+            || monitoring.SelectedInput is null
+            || monitoring.SelectedOutput is null
+            || monitoring.StatusText.Contains("无法", StringComparison.Ordinal)
+            || monitoring.StatusText.Contains("占用", StringComparison.Ordinal)
+            || monitoring.StatusText.Contains("请先", StringComparison.Ordinal)
+            || monitoring.StatusText.Contains("失败", StringComparison.Ordinal)
+            || monitoring.StatusText.Contains("已停止（", StringComparison.Ordinal)
+            || monitoring.StatusText.Contains("独占返听已关闭", StringComparison.Ordinal));
+
+        SettingsAudioActiveIcon.Visibility = isActive ? Visibility.Visible : Visibility.Collapsed;
+        SettingsAudioCautionIcon.Visibility = isCaution ? Visibility.Visible : Visibility.Collapsed;
+        SettingsAudioIdleIcon.Visibility = !isActive && !isCaution ? Visibility.Visible : Visibility.Collapsed;
+        SettingsAudioStatusText.Text = string.IsNullOrWhiteSpace(monitoring.StatusText) ? "返听已关闭" : monitoring.StatusText;
+
+        SettingsAudioInputText.Text = monitoring.IsEnumerating ? "正在扫描…"
+            : monitoring.SelectedInput is { } input ? $"{input.Name}（共 {monitoring.InputDevices.Count} 台）" : "未检测到麦克风";
+        SettingsAudioOutputText.Text = monitoring.IsEnumerating ? "正在扫描…"
+            : monitoring.SelectedOutput is { } output ? $"{output.Name}（共 {monitoring.OutputDevices.Count} 台）" : "未检测到输出设备";
+        SettingsAudioModeText.Text = monitoring.SelectedMode == MonitoringMode.Exclusive
+            ? "WASAPI 独占模式" : "WASAPI 共享低延迟";
+        if (monitoring.RunningInfo is { } info)
+        {
+            double inMs = info.InputPeriod * 1000d / Math.Max(1, info.InputRate);
+            double outMs = info.OutputPeriod * 1000d / Math.Max(1, info.OutputRate);
+            string rawTag = info.Raw ? " · RAW" : "";
+            SettingsAudioEngineText.Text = $"输入 {info.InputRate} Hz / {info.InputPeriod} 帧（{inMs:F1} ms） · 输出 {info.OutputRate} Hz / {info.OutputPeriod} 帧（{outMs:F1} ms）{rawTag} · 采集中断 {monitoring.CaptureDiscontinuities} / 输出缺帧 {monitoring.OutputShortages}";
+        }
+        else
+        {
+            SettingsAudioEngineText.Text = "未运行（开启耳返后显示实际采样率与硬件周期）";
+        }
+
+        SettingsAudioModeNote.Text = monitoring.UsageText;
+        SettingsAudioRefreshButton.IsEnabled = monitoring.CanRefreshDevices;
+        SettingsAudioToggleButton.IsEnabled = monitoring.CanToggleMonitoring;
+        SettingsAudioToggleButton.Content = monitoring.IsMonitoringActive ? "关闭耳返" : "开启耳返";
+    }
+
+    private async void OnSettingsAudioRefresh(object sender, RoutedEventArgs e) => await monitoring.RefreshDevicesAsync();
+
+    private async void OnSettingsAudioToggle(object sender, RoutedEventArgs e) => await monitoring.ToggleMonitoringAsync();
+
     private void SavePreferences()
     {
         if (!canSave) return;
@@ -226,11 +296,11 @@ public sealed partial class MainWindow : Window
         {
             Directory.CreateDirectory(Path.GetDirectoryName(preferencesPath)!);
             string temporary = preferencesPath + ".tmp";
-            savedAudioPrefs = (monitoring.SegmentedLevelMeter, monitoring.BgmVolume, monitoring.VocalVolume);
+            savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume);
             File.WriteAllText(temporary, JsonSerializer.Serialize(new ShellPreferences(Navigation.IsPaneOpen,
                 SystemAccent.IsChecked == true, viewModel.HideUnavailable, SeekDuringSingingSwitch.IsOn,
-                LinkRightPanelsSwitch.IsOn, rightSplitRatio,
-                monitoring.SegmentedLevelMeter, monitoring.BgmVolume, monitoring.VocalVolume)));
+                LinkRightPanels: true, 0.382,
+                monitoring.BgmVolume, monitoring.VocalVolume, HomeBentoOrder: null, CloseToTraySwitch.IsOn)));
             File.Move(temporary, preferencesPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -255,6 +325,7 @@ public sealed partial class MainWindow : Window
     {
         if (e.Parameter is not ShellNavigationRequest request) return;
         string page = request.Key;
+        BrowserCardChrome.Visibility = Visibility.Collapsed;
         bool showQueue = request.SongId is not null || (page != "创作" && page != "首页");
         SetQueueSidebarVisible(showQueue);
         if (showQueue) CloseRightPanels();
@@ -265,16 +336,18 @@ public sealed partial class MainWindow : Window
                 : Navigation.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(item => (string)item.Tag == page);
         }
         finally { changingSelection = false; }
-        PageTitle.Text = request.SongId is not null ? "歌曲详情" : page;
-        bool overview = request.EntityId is not null || request.SongId is null && page is ("首页" or "曲库" or "收藏" or "创作");
-        PageHeading.Visibility = overview ? Visibility.Collapsed : Visibility.Visible;
-        PageArea.Padding = overview ? new Thickness(0) : new Thickness(28, 24, 28, 24);
         LibraryActions.Visibility = page == "曲库" ? Visibility.Visible : Visibility.Collapsed;
         SongFeedbackPanel.Visibility = page is "曲库" or "收藏" or "搜索" || request.SongId is not null || request.EntityId is not null ? Visibility.Visible : Visibility.Collapsed;
         BackButton.IsEnabled = ContentFrame.CanGoBack;
         ForwardButton.IsEnabled = ContentFrame.CanGoForward;
         OnSearchPageNavigated(page);
         UpdateHomeConsoleActiveState();
+        if (page == "设置")
+        {
+            _ = monitoring.EnsureDevicesLoadedAsync();
+            UpdateSettingsAudioDiagnostics();
+        }
+        ApplyPendingBrowserCardTransition();
         DispatcherQueue.TryEnqueue(UpdateTitleLayout);
     }
 
@@ -330,4 +403,58 @@ public sealed partial class MainWindow : Window
             && (AppWindow.Size.Width < width || AppWindow.Size.Height < height))
             AppWindow.Resize(new SizeInt32(Math.Max(AppWindow.Size.Width, width), Math.Max(AppWindow.Size.Height, height)));
     }
+
+    private void ApplyWindowIcons()
+    {
+        string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Vesper.ico");
+        if (!File.Exists(iconPath)) return;
+
+        const uint ImageIcon = 1u;
+        const uint LrLoadFromFile = 0x0010u;
+        const int SmCxSmIcon = 49;
+
+        nint hwnd = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
+        uint dpi = hwnd != 0 ? GetDpiForWindow(hwnd) : 96u;
+        if (dpi == 0) dpi = 96u;
+        int smallSize = Math.Max(16, GetSystemMetricsForDpi(SmCxSmIcon, dpi));
+
+        DisposeWindowIcons();
+        taskbarIconHandle = LoadImageW(0, iconPath, ImageIcon, 256, 256, LrLoadFromFile);
+        if (taskbarIconHandle != 0)
+            AppWindow.SetTaskbarIcon(Win32Interop.GetIconIdFromIcon(taskbarIconHandle));
+
+        titleBarIconHandle = LoadImageW(0, iconPath, ImageIcon, smallSize, smallSize, LrLoadFromFile);
+        if (titleBarIconHandle != 0)
+            AppWindow.SetTitleBarIcon(Win32Interop.GetIconIdFromIcon(titleBarIconHandle));
+
+        if (taskbarIconHandle == 0 && titleBarIconHandle == 0)
+            AppWindow.SetIcon(iconPath);
+    }
+
+    private void DisposeWindowIcons()
+    {
+        if (taskbarIconHandle != 0)
+        {
+            DestroyIcon(taskbarIconHandle);
+            taskbarIconHandle = 0;
+        }
+        if (titleBarIconHandle != 0)
+        {
+            DestroyIcon(titleBarIconHandle);
+            titleBarIconHandle = 0;
+        }
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern nint LoadImageW(nint hInst, string name, uint type, int cx, int cy, uint fuLoad);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyIcon(nint hIcon);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetricsForDpi(int nIndex, uint dpi);
 }

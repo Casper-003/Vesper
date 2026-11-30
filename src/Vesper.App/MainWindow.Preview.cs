@@ -59,5 +59,6 @@ public sealed partial class MainWindow
             : preview.BackgroundRetentionEnabled ? backgroundPreviewSurface : null;
         preview.Playback.Attach(surface);
         previewDetails?.RefreshPreview();
+        UpdateTrayIconState();
     }
 }

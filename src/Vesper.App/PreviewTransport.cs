@@ -2,6 +2,7 @@ using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Markup;
@@ -16,10 +17,10 @@ internal sealed class PreviewTransport : UserControl
         protected override void OnPointerWheelChanged(PointerRoutedEventArgs e) => e.Handled = true;
     }
     private readonly Slider progress = new TransportSlider { Minimum = 0, Maximum = 1, MinWidth = 0 };
-    private readonly Slider volume = new TransportSlider { Minimum = 0, Maximum = 100, Width = 80 };
-    private readonly TextBlock clock = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Button pause = Icon("\uE769", "暂停／继续预览");
-    private readonly Button mute = Icon("\uE767", "静音／恢复预览声音");
+    private readonly Slider volume = new TransportSlider { Minimum = 0, Maximum = 100, Width = 76 };
+    private readonly TextBlock clock = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button pause = PrimaryIcon("\uE769", "暂停／继续预览");
+    private readonly Button mute = FluentIcon("\uE767", "静音／恢复预览声音");
     private readonly Border chrome;
     private readonly bool capsuleMode;
     internal readonly Button ReturnButton = FilledButton("return", "返回到详情页");
@@ -45,9 +46,15 @@ internal sealed class PreviewTransport : UserControl
         AlwaysUseFallback = false,
         FallbackColor = theme == ElementTheme.Dark ? Windows.UI.Color.FromArgb(255, 40, 40, 44) : Windows.UI.Color.FromArgb(255, 238, 238, 242)
     };
-    internal static Button Icon(string glyph, string label)
+    internal static Button PrimaryIcon(string glyph, string label)
     {
-        var button = new Button { Content = new FontIcon { Glyph = glyph, FontSize = 16 }, Width = 34, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(16) };
+        var button = new Button { Content = new FontIcon { Glyph = glyph, FontSize = 13 }, Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(0) };
+        AutomationProperties.SetName(button, label); ToolTipService.SetToolTip(button, label);
+        return button;
+    }
+    internal static Button FluentIcon(string glyph, string label)
+    {
+        var button = new Button { Content = new FontIcon { Glyph = glyph, FontSize = 14 }, Width = 30, Height = 30, Padding = new Thickness(0), CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(0) };
         AutomationProperties.SetName(button, label); ToolTipService.SetToolTip(button, label);
         return button;
     }
@@ -108,9 +115,10 @@ internal sealed class PreviewTransport : UserControl
             Grid.SetRow(mute, 1); Grid.SetColumn(mute, 2); layout.Children.Add(mute);
             Grid.SetRow(volume, 1); Grid.SetColumn(volume, 3); layout.Children.Add(volume);
         }
-        chrome = new Border { Padding = capsuleMode ? new Thickness(0) : new Thickness(8, 4, 8, 6), CornerRadius = new CornerRadius(12), Child = layout, BorderThickness = capsuleMode ? new Thickness(0) : new Thickness(1) };
+        chrome = new Border { Padding = capsuleMode ? new Thickness(0) : new Thickness(10, 4, 10, 8), CornerRadius = new CornerRadius(8), Child = layout, BorderThickness = capsuleMode ? new Thickness(0) : new Thickness(1) };
         Content = chrome;
-        SizeChanged += (_, _) => { clock.Visibility = ActualWidth < 280 ? Visibility.Collapsed : Visibility.Visible; volume.Width = ActualWidth < 280 ? 48 : 80; };
+        Typography.SetNumeralAlignment(clock, FontNumeralAlignment.Tabular);
+        SizeChanged += (_, _) => { clock.Visibility = ActualWidth < 280 ? Visibility.Collapsed : Visibility.Visible; volume.Width = ActualWidth < 280 ? 48 : 76; };
         AutomationProperties.SetName(progress, "预览进度"); AutomationProperties.SetName(volume, "预览音量");
         ActualThemeChanged += (_, _) => Theme();
         // A detached control can resolve its initial theme before joining the
@@ -136,8 +144,37 @@ internal sealed class PreviewTransport : UserControl
             ApplyCapsuleTheme(RequestedTheme == ElementTheme.Default ? ActualTheme : RequestedTheme);
             return;
         }
-        chrome.Background = Glass(ActualTheme); ApplyGlass(pause, ActualTheme); ApplyGlass(mute, ActualTheme);
-        chrome.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(45, 150, 150, 150));
+        bool dark = ActualTheme != ElementTheme.Light;
+        chrome.Background = FrostedPanel(ActualTheme);
+        chrome.BorderBrush = new SolidColorBrush(dark ? Windows.UI.Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0x18, 0x00, 0x00, 0x00));
+
+        var transparent = new SolidColorBrush(Colors.Transparent);
+        var playNormal = new SolidColorBrush(dark ? Windows.UI.Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0xF0, 0x18, 0x1A, 0x1F));
+        var playHover = new SolidColorBrush(dark ? Colors.White : Windows.UI.Color.FromArgb(0xFF, 0x10, 0x12, 0x16));
+        var playPressed = new SolidColorBrush(dark ? Windows.UI.Color.FromArgb(0xD8, 0xE0, 0xE0, 0xE6) : Windows.UI.Color.FromArgb(0xDC, 0x26, 0x2A, 0x32));
+        var playFg = new SolidColorBrush(dark ? Windows.UI.Color.FromArgb(0xFF, 0x14, 0x16, 0x1A) : Colors.White);
+
+        pause.Background = playNormal;
+        pause.Foreground = playFg;
+        pause.Resources["ButtonBackground"] = playNormal;
+        pause.Resources["ButtonBackgroundPointerOver"] = playHover;
+        pause.Resources["ButtonBackgroundPressed"] = playPressed;
+        pause.Resources["ButtonForeground"] = playFg;
+        pause.Resources["ButtonForegroundPointerOver"] = playFg;
+        pause.Resources["ButtonForegroundPressed"] = playFg;
+        pause.Resources["ButtonBorderBrush"] = transparent;
+        pause.Resources["ButtonBorderBrushPointerOver"] = transparent;
+        pause.Resources["ButtonBorderBrushPressed"] = transparent;
+
+        var subtleHover = new SolidColorBrush(dark ? Windows.UI.Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0x12, 0x00, 0x00, 0x00));
+        var subtlePressed = new SolidColorBrush(dark ? Windows.UI.Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0x0B, 0x00, 0x00, 0x00));
+        mute.Background = transparent;
+        mute.Resources["ButtonBackground"] = transparent;
+        mute.Resources["ButtonBackgroundPointerOver"] = subtleHover;
+        mute.Resources["ButtonBackgroundPressed"] = subtlePressed;
+        mute.Resources["ButtonBorderBrush"] = transparent;
+        mute.Resources["ButtonBorderBrushPointerOver"] = transparent;
+        mute.Resources["ButtonBorderBrushPressed"] = transparent;
     }
     internal void ApplyCapsuleTheme(ElementTheme theme)
     {

@@ -15,6 +15,7 @@ public sealed partial class MainWindow
     private void SetQueueSidebarVisible(bool visible)
     {
         if (queueSidebarVisible == visible) return;
+        ResetBrowserCardTransition();
         ResetQueueRailHint();
         if (!ready || BrowserCards.ActualWidth <= 0)
         {
@@ -27,8 +28,8 @@ public sealed partial class MainWindow
             queueAvailabilityTimer.Stop();
             ClearQueueDrag();
             UpdateQueueToggle();
-            Grid.SetColumnSpan(BrowserCard, 1);
-            BrowserCard.Margin = new Thickness(0);
+            Grid.SetColumnSpan(BrowserCardHost, 1);
+            BrowserCardHost.Margin = new Thickness(0);
             QueueSidebarSlot.Opacity = visible ? 1 : 0;
             SettleQueueSidebar();
             return;
@@ -48,10 +49,9 @@ public sealed partial class MainWindow
         queueAvailabilityTimer.Stop();
         ClearQueueDrag();
         UpdateQueueToggle();
-        Grid.SetColumnSpan(BrowserCard, 1);
-        BrowserCard.Margin = new Thickness(0);
+        Grid.SetColumnSpan(BrowserCardHost, 1);
+        BrowserCardHost.Margin = new Thickness(0);
         SingingShell.IsHitTestVisible = false;
-        RightSidebarSplitter.IsHitTestVisible = false;
         QueueShell.IsHitTestVisible = false;
         QueueSidebarSlot.Visibility = Visibility.Visible;
         queueSidebarAnimating = true;
@@ -97,6 +97,7 @@ public sealed partial class MainWindow
 
     private void OnQueueSidebarSizeChanged(object sender, SizeChangedEventArgs args)
     {
+        UpdateRightSidebarFixedHeights();
         if (queueSidebarAnimating) ApplyQueueSidebarWidth(args.NewSize.Width, args.NewSize.Height);
     }
 
@@ -129,7 +130,6 @@ public sealed partial class MainWindow
         QueueSidebarSlot.Visibility = queueSidebarVisible ? Visibility.Visible : Visibility.Collapsed;
         QueueSidebarSlot.Clip = null;
         SingingShell.IsHitTestVisible = queueSidebarVisible;
-        RightSidebarSplitter.IsHitTestVisible = queueSidebarVisible;
         QueueShell.IsHitTestVisible = queueSidebarVisible;
         SettleQueueLayout(focusToggle: false);
     }

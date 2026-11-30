@@ -144,7 +144,7 @@ public sealed partial class MainWindow
             double x = Math.Max(0, host.Width - rightMargin - bounds.Width);
             return new Rect(x, bounds.Y, bounds.Width, bounds.Height);
         }
-        return new Rect(Math.Max(0, host.Width - 40), 48, 36, Math.Max(120, host.Height * rightSplitRatio));
+        return new Rect(Math.Max(0, host.Width - 40), 48, 36, Math.Max(120, Math.Round((QueueCardWidth - 24) * 9.0 / 16.0) + 26));
     }
 
     private async void OnEnterSinging()
@@ -214,12 +214,14 @@ public sealed partial class MainWindow
     private void ShowSinging()
     {
         if (singingVisible || closed) return;
+        ResetBrowserCardTransition();
         singingVisible = true; singingPresentationRevision++;
         UpdateHomeConsoleActiveState();
         browserPresenter = AppWindow.Presenter;
         AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
         Navigation.IsEnabled = false; BackButton.IsEnabled = ForwardButton.IsEnabled = false;
         singingView.Visibility = Visibility.Visible;
+        if (monitoring is not null) singingView.BindMonitoring(monitoring);
         Root.UpdateLayout(); singingView.SetActive(true); RefreshSinging();
     }
 
@@ -264,6 +266,7 @@ public sealed partial class MainWindow
     private async void OnExitSinging()
     {
         if (singingExitPrompt || closed) return;
+        singingView.CloseMixerFlyout();
         singingExitPrompt = true;
         try
         {
@@ -292,6 +295,7 @@ public sealed partial class MainWindow
     private async void OnManageSingingLyrics()
     {
         if (closed || singingExitPrompt) return;
+        singingView.CloseMixerFlyout();
         var song = singing.CurrentSong is { } activeSong ? viewModel.FindSong(activeSong.Id)
             : viewModel.Queue.Current is { } entry ? viewModel.FindSong(entry.SongId) : null;
         if (song is null) return;
@@ -326,8 +330,9 @@ public sealed partial class MainWindow
         SingingStageLoadingRing.IsActive = singing.Loading;
         SingingStageLoadingRing.Visibility = singing.Loading ? Visibility.Visible : Visibility.Collapsed;
         SingingStagePlayButton.IsEnabled = !singing.Loading;
+        string playTip = entry is not null ? "返回" : "演唱";
         string playLabel = entry is not null ? "返回演唱" : "开始演唱";
-        ToolTipService.SetToolTip(SingingStagePlayButton, playLabel);
+        ToolTipService.SetToolTip(SingingStagePlayButton, playTip);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SingingStagePlayButton, playLabel);
         SingingPreviewCaption.Text = caption;
         SingingPreviewCaptionBar.Visibility = caption.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -336,10 +341,12 @@ public sealed partial class MainWindow
         UpdateSingingLyricsStage(entry, previewSong, swatchColor);
         UpdateSingingClockCadence();
 
+        singingView.UpdateSongInfo(caption, previewSong?.ArtistDetail ?? "");
         singingView.UpdateState(entry is not null, singing.Loading, singing.Ready,
             viewModel.Queue.State == PlaybackState.Paused, viewModel.Queue.Pending.Count, singing.Message, SeekDuringSingingSwitch.IsOn);
         singingView.UpdateTime(singing.Playback.Position, singing.Playback.Duration);
         if (!singing.Loading && !singing.Ready && singing.Message.Length > 0) singingEntryRequested = false;
+        UpdateTrayIconState();
     }
 
     private void UpdateSingingLyricsStage(QueueEntry? entry, LibrarySongItem? song, uint? swatchColor)
@@ -518,7 +525,8 @@ public sealed partial class MainWindow
     {
         if (singing is null || closed) return;
         previewFluid.SetPresentation(lastPreviewHasSong ? lastPreviewSwatchColor : null,
-            lastPreviewHasSong && !lastPreviewHasVideoFrame && !singingVisible && singingPanelOpen);
+            lastPreviewHasSong && !lastPreviewHasVideoFrame && !singingVisible && singingPanelOpen
+            && windowActive && !IsWindowMinimizedOrHidden);
     }
 
     private async Task EnsureStageSongCoverAsync(LibrarySongItem song)

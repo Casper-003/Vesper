@@ -38,9 +38,12 @@ public sealed partial class SearchResultsView : UserControl
     private int operations;
     private bool pointerActive;
     private Flyout? versionsFlyout;
+    private string? currentArtistId, currentAlbumId;
+    private ScrollViewer? attachedScrollViewer;
     public string Query { get; private set; } = "";
     public long Revision => response?.IndexRevision ?? -1;
     public int LoadedSongCount => rows.Count;
+    internal ListView SongsList => Songs;
     internal FrameworkElement? VersionChoices => versionsFlyout?.Content as FrameworkElement;
     public bool IsInteracting => pointerActive || operations > 0 || versionsFlyout?.IsOpen == true;
     internal Action? InteractionEnded;
@@ -55,7 +58,11 @@ public sealed partial class SearchResultsView : UserControl
         Songs.AddHandler(PointerReleasedEvent, new PointerEventHandler(ReleasePointer), true);
         Songs.AddHandler(PointerCanceledEvent, new PointerEventHandler(ReleasePointer), true);
         Songs.AddHandler(PointerCaptureLostEvent, new PointerEventHandler(ReleasePointer), true);
-        Loaded += async (_, _) => { if (restorePending) await RestorePositionAsync(); };
+        Loaded += async (_, _) =>
+        {
+            AttachScrollViewer();
+            if (restorePending) await RestorePositionAsync();
+        };
     }
 
     public void ShowStatus(string message, bool retry = false)
@@ -68,9 +75,14 @@ public sealed partial class SearchResultsView : UserControl
     {
         restorationGeneration++;
         Query = query; response = null; rows.Clear(); nextSongs = null;
+        currentArtistId = null; currentAlbumId = null;
         Songs.ItemsSource = null;
         EntityCards.Visibility = ArtistCard.Visibility = AlbumCard.Visibility = SongHeading.Visibility = MoreSongs.Visibility = Visibility.Collapsed;
         ArtistOpenButton.Tag = AlbumOpenButton.Tag = null;
+        ArtistImage.Source = null; ArtistImage.Visibility = Visibility.Collapsed;
+        ArtistPlaceholder.Visibility = Visibility.Visible;
+        AlbumImage.Source = null; AlbumImage.Visibility = Visibility.Collapsed;
+        AlbumPlaceholder.Visibility = Visibility.Visible;
         anchor = null; savedOrder = []; restorePending = false;
         ShowStatus("输入关键词搜索歌曲、艺人或专辑"); versionsFlyout?.Hide();
     }
@@ -85,6 +97,8 @@ public sealed partial class SearchResultsView : UserControl
         nextSongs = result.Songs.ContinuationToken;
         var artist = result.Artists.Items.FirstOrDefault();
         var album = result.Albums.Items.FirstOrDefault();
+        currentArtistId = artist?.Id;
+        currentAlbumId = album?.Id;
         ArtistCard.Visibility = artist is null ? Visibility.Collapsed : Visibility.Visible;
         AlbumCard.Visibility = album is null ? Visibility.Collapsed : Visibility.Visible;
         ArtistName.Text = artist?.Name ?? ""; AlbumName.Text = album?.Name ?? "";
@@ -92,15 +106,80 @@ public sealed partial class SearchResultsView : UserControl
         ArtistOpenButton.Tag = artist?.Id; AlbumOpenButton.Tag = album?.Id;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ArtistOpenButton, "查看艺人 " + artist?.Name);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(AlbumOpenButton, "查看专辑 " + album?.Name);
+        RefreshEntityArtwork();
         EntityCards.Visibility = artist is not null || album is not null ? Visibility.Visible : Visibility.Collapsed;
         Songs.ItemsSource = rows.ToArray();
         SongHeading.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         MoreSongs.Visibility = result.Songs.HasMore ? Visibility.Visible : Visibility.Collapsed;
         ShowStatus(result.Status == SearchStatus.NoMatch ? "无匹配" : "");
         restorePending = restore;
+        AttachScrollViewer();
         if (restore && IsLoaded) _ = RestorePositionAsync();
         else if (!restore) FindScroll()?.ChangeView(null, 0, null, true);
     }
+
+    internal void RefreshEntityArtwork()
+    {
+        if (currentArtistId is not null)
+        {
+            var (image, isLogo) = host.GetSearchArtistImage(currentArtistId);
+            if (image is ImageSource artistSource)
+            {
+                ArtistImage.Source = artistSource;
+                ArtistImage.Stretch = isLogo ? Stretch.Uniform : Stretch.UniformToFill;
+                ArtistImage.Margin = isLogo ? new Thickness(12) : new Thickness(0);
+                ArtistImage.Visibility = Visibility.Visible;
+                ArtistPlaceholder.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                ArtistImage.Source = null;
+                ArtistImage.Visibility = Visibility.Collapsed;
+                ArtistPlaceholder.Visibility = Visibility.Visible;
+            }
+        }
+        else
+        {
+            ArtistImage.Source = null;
+            ArtistImage.Visibility = Visibility.Collapsed;
+            ArtistPlaceholder.Visibility = Visibility.Visible;
+        }
+
+        if (currentAlbumId is not null)
+        {
+            if (host.GetSearchAlbumImage(currentAlbumId) is ImageSource albumSource)
+            {
+                AlbumImage.Source = albumSource;
+                AlbumImage.Visibility = Visibility.Visible;
+                AlbumPlaceholder.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                AlbumImage.Source = null;
+                AlbumImage.Visibility = Visibility.Collapsed;
+                AlbumPlaceholder.Visibility = Visibility.Visible;
+            }
+        }
+        else
+        {
+            AlbumImage.Source = null;
+            AlbumImage.Visibility = Visibility.Collapsed;
+            AlbumPlaceholder.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void AttachScrollViewer()
+    {
+        if (FindScroll() is not { } viewer || ReferenceEquals(viewer, attachedScrollViewer)) return;
+        if (attachedScrollViewer is not null) attachedScrollViewer.ViewChanged -= OnSongsScrollChanged;
+        attachedScrollViewer = viewer;
+        viewer.ViewChanged += OnSongsScrollChanged;
+    }
+
+    private void OnSongsScrollChanged(object? sender, ScrollViewerViewChangedEventArgs e) => host.OnSearchScrollChanged(sender, e);
+
+    private void OnSongContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args) =>
+        host.OnSearchSongContainerChanging(sender, args);
 
     private void OnMore(object sender, RoutedEventArgs e)
     {

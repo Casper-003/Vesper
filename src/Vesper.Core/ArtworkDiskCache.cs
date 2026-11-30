@@ -26,6 +26,7 @@ public sealed class ArtworkDiskCache(HttpClient client, string directory, TimePr
         return host.Equals("coverartarchive.org", StringComparison.OrdinalIgnoreCase)
             || host.EndsWith(".music.126.net", StringComparison.OrdinalIgnoreCase)
             || host.EndsWith(".dzcdn.net", StringComparison.OrdinalIgnoreCase)
+            || host.Equals("static.vocadb.net", StringComparison.OrdinalIgnoreCase)
             || host.Equals("commons.wikimedia.org", StringComparison.OrdinalIgnoreCase)
             || host.Equals("thumb.wikimedia.org", StringComparison.OrdinalIgnoreCase)
             || host.Equals("upload.wikimedia.org", StringComparison.OrdinalIgnoreCase);

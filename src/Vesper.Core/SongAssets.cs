@@ -6,13 +6,18 @@ namespace Vesper.Core;
 
 public sealed record CachedArtistProfile(MusicExternalId Identity, ArtistProfile? Profile, DateTimeOffset CheckedAt, bool Unavailable = false)
 {
-    // v1 accepts the Commons thumbnail CDN. Retry legacy empty-image successes once
-    // without invalidating valid portraits or repeatedly refetching partial results.
-    public const int CurrentImageLookupVersion = 1;
+    // v3 升级艺人类型（团体/个人）解析：对已有 MusicBrainz 缓存中缺失 ArtistType 的记录自动重抓一次。
+    public const int CurrentImageLookupVersion = 3;
     public int ImageLookupVersion { get; init; }
     public static string Key(MusicExternalId id) => id.Provider.ToLowerInvariant() + ":" + id.Kind + ":" + id.Value;
     public bool ShouldRefresh(DateTimeOffset now) => !Unavailable && (Profile is { LogoLookupComplete: false }
-        || Profile is { ImageUrl.Length: 0 } && ImageLookupVersion < CurrentImageLookupVersion) || now - CheckedAt >= (Unavailable ? TimeSpan.FromMinutes(1)
+        || ImageLookupVersion < 2
+            && (Profile is { ImageUrl.Length: 0 }
+                || Profile is { ImageUrl: { Length: > 0 } url } && url.Contains("wikimedia.org", StringComparison.OrdinalIgnoreCase))
+        || ImageLookupVersion < CurrentImageLookupVersion
+            && string.Equals(Identity.Provider, "musicbrainz", StringComparison.OrdinalIgnoreCase)
+            && Profile is { ArtistType.Length: 0 })
+        || now - CheckedAt >= (Unavailable ? TimeSpan.FromMinutes(1)
         : Profile is null ? TimeSpan.FromDays(1) : TimeSpan.FromDays(30));
 }
 

@@ -1,88 +1,42 @@
-using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Windows.Foundation;
 
 namespace Vesper.App;
 
-public sealed class RightSidebarSplitterGrip : Grid
-{
-    public RightSidebarSplitterGrip()
-    {
-        ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeNorthSouth);
-    }
-}
-
 public sealed partial class MainWindow
 {
     private Storyboard? queueLayoutAnimation;
-    private bool queueLayoutAnimating, splittingRightSidebar;
-    private double rightSplitRatio = 0.382;
+    private bool queueLayoutAnimating;
     private readonly RectangleGeometry singingRevealClip = new();
     private readonly RectangleGeometry queueRevealClip = new();
 
-    internal double RightSplitRatio => rightSplitRatio;
-
-    internal void SetRightSplitRatio(double ratio, bool save = true)
+    private void UpdateRightSidebarFixedHeights()
     {
-        double clamped = Math.Clamp(double.IsFinite(ratio) ? ratio : 0.382, 0.18, 0.82);
-        rightSplitRatio = clamped;
-        SingingShellRow.Height = new GridLength(clamped, GridUnitType.Star);
-        QueueShellRow.Height = new GridLength(1 - clamped, GridUnitType.Star);
-        if (save && ready) SavePreferences();
-    }
-
-    private void OnRightSplitterPressed(object sender, PointerRoutedEventArgs args)
-    {
-        if (!queueSidebarVisible || queueSidebarAnimating) return;
-        splittingRightSidebar = RightSidebarSplitter.CapturePointer(args.Pointer);
-        args.Handled = true;
-    }
-
-    private void OnRightSplitterMoved(object sender, PointerRoutedEventArgs args)
-    {
-        if (!splittingRightSidebar) return;
-        double available = Math.Max(1, QueueSidebarSlot.ActualHeight - 4);
-        double minHeight = Math.Min(110, available * 0.25);
-        double y = args.GetCurrentPoint(QueueSidebarSlot).Position.Y;
-        double top = Math.Clamp(y - 2, minHeight, Math.Max(minHeight, available - minHeight));
-        SetRightSplitRatio(top / available, save: false);
-        args.Handled = true;
-    }
-
-    private void OnRightSplitterReleased(object sender, PointerRoutedEventArgs args) => FinishRightSplitterDrag(args.Pointer);
-    private void OnRightSplitterCanceled(object sender, PointerRoutedEventArgs args) => FinishRightSplitterDrag(args.Pointer);
-    private void OnRightSplitterCaptureLost(object sender, PointerRoutedEventArgs args) => FinishRightSplitterDrag(null);
-
-    private void FinishRightSplitterDrag(Pointer? pointer)
-    {
-        if (!splittingRightSidebar) return;
-        splittingRightSidebar = false;
-        if (pointer is not null) RightSidebarSplitter.ReleasePointerCapture(pointer);
-        if (ready) SavePreferences();
-    }
-
-    private void OnRightPanelModeChanged(object sender, RoutedEventArgs args)
-    {
-        if (!ready) return;
-        if (LinkRightPanelsSwitch.IsOn && singingPanelOpen != queuePanelOpen)
-            SetRightPanelsOpen(true, true);
-        else RefreshRightPanelChrome();
-        SavePreferences();
+        double cardWidth = QueueCardWidth;
+        double stageWidth = Math.Max(120, cardWidth - 24);
+        double idealShellHeight = Math.Round(stageWidth * 9.0 / 16.0) + 26;
+        double available = QueueSidebarSlot.ActualHeight > 20 ? QueueSidebarSlot.ActualHeight - 4 : 0;
+        double height = available > 0
+            ? Math.Clamp(idealShellHeight, 120, Math.Max(120, Math.Floor(available * 0.48)))
+            : idealShellHeight;
+        if (SingingShellRow.Height.GridUnitType != GridUnitType.Pixel || Math.Abs(SingingShellRow.Height.Value - height) > 0.5)
+            SingingShellRow.Height = new GridLength(height, GridUnitType.Pixel);
+        if (QueueShellRow.Height.GridUnitType != GridUnitType.Star)
+            QueueShellRow.Height = new GridLength(1, GridUnitType.Star);
     }
 
     private void CloseRightPanels() => SetRightPanelsOpen(false, false);
 
-    private void SetQueueOpen(bool open) =>
-        SetRightPanelsOpen(LinkRightPanelsSwitch.IsOn ? open : singingPanelOpen, open);
+    private void SetQueueOpen(bool open) => SetRightPanelsOpen(open, open);
 
     private void SetRightPanelsOpen(bool openSinging, bool openQueue)
     {
         if (!queueSidebarVisible || queueSidebarAnimating) return;
         if (singingPanelOpen == openSinging && queuePanelOpen == openQueue) return;
+        ResetBrowserCardTransition();
         ResetQueueRailHint();
         double rail = QueueRailHost.Width;
         // A closed card grows out of (and shrinks back into) its collapsed strip,
@@ -111,12 +65,12 @@ public sealed partial class MainWindow
         bool linkedMotion = openSinging == openQueue && Math.Abs(fromSinging - fromQueue) < .5;
         if (linkedMotion)
         {
-            Grid.SetColumnSpan(BrowserCard, 1);
-            BrowserCard.Margin = new Thickness(0);
+            Grid.SetColumnSpan(BrowserCardHost, 1);
+            BrowserCardHost.Margin = new Thickness(0);
         }
         else
         {
-            Grid.SetColumnSpan(BrowserCard, 2);
+            Grid.SetColumnSpan(BrowserCardHost, 2);
             SyncBrowserOverlayMargin(fromSinging, fromQueue);
         }
         RefreshRightPanelChrome(singingActive, queueActive);
@@ -173,17 +127,17 @@ public sealed partial class MainWindow
 
     private void SyncBrowserOverlayMargin(double? singingWidth = null, double? queueWidth = null)
     {
-        if (Grid.GetColumnSpan(BrowserCard) != 2) return;
+        if (Grid.GetColumnSpan(BrowserCardHost) != 2) return;
         double rail = QueueRailHost.Width;
         double sw = singingWidth ?? (SingingCardHost.Visibility == Visibility.Visible ? SingingCardHost.ActualWidth : 0);
         double qw = queueWidth ?? (QueueCardHost.Visibility == Visibility.Visible ? QueueCardHost.ActualWidth : 0);
         double squeeze = Math.Min(Math.Max(0, sw - rail), Math.Max(0, qw - rail));
-        BrowserCard.Margin = new Thickness(0, 0, QueueSidebarWidth + QueueCardGutter + squeeze, 0);
+        BrowserCardHost.Margin = new Thickness(0, 0, QueueSidebarWidth + QueueCardGutter + squeeze, 0);
     }
 
     private void RefreshRightPanelChrome(bool singingActive = false, bool queueActive = false)
     {
-        bool overlayMode = Grid.GetColumnSpan(BrowserCard) == 2;
+        bool overlayMode = Grid.GetColumnSpan(BrowserCardHost) == 2;
         if (overlayMode && (singingPanelOpen || singingActive))
             SingingShellChrome.Background = PreviewTransport.FrostedPanel(Root.ActualTheme);
         else SingingShellChrome.ClearValue(Border.BackgroundProperty);
@@ -194,6 +148,7 @@ public sealed partial class MainWindow
 
     private void SettleQueueLayout(bool restoreScroll = false, bool focusToggle = true)
     {
+        UpdateRightSidebarFixedHeights();
         double cardWidth = QueueCardWidth;
         SingingCard.Width = cardWidth;
         QueueCard.Width = cardWidth;
@@ -203,13 +158,13 @@ public sealed partial class MainWindow
         QueueCardHost.Opacity = queuePanelOpen ? 1 : 0;
         if (singingPanelOpen == queuePanelOpen)
         {
-            Grid.SetColumnSpan(BrowserCard, 1);
-            BrowserCard.Margin = new Thickness(0);
+            Grid.SetColumnSpan(BrowserCardHost, 1);
+            BrowserCardHost.Margin = new Thickness(0);
         }
         else
         {
-            Grid.SetColumnSpan(BrowserCard, 2);
-            BrowserCard.Margin = new Thickness(0, 0, QueueSidebarWidth + QueueCardGutter, 0);
+            Grid.SetColumnSpan(BrowserCardHost, 2);
+            BrowserCardHost.Margin = new Thickness(0, 0, QueueSidebarWidth + QueueCardGutter, 0);
         }
         UpdateQueueToggle();
         RefreshRightPanelChrome();
@@ -236,6 +191,7 @@ public sealed partial class MainWindow
         // Only the user's outer window resize changes this grid's width. The animated
         // Auto column changes its sibling's width, rather than this parent grid.
         if (Math.Abs(args.NewSize.Width - args.PreviousSize.Width) < .5) return;
+        UpdateRightSidebarFixedHeights();
         if (queueSidebarAnimating)
         {
             StopQueueSidebarTransition();

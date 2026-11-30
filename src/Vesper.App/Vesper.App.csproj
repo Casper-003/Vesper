@@ -14,6 +14,7 @@
     <SelfContained>true</SelfContained>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <ApplicationIcon>Assets\Vesper.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
@@ -21,9 +22,13 @@
     <ProjectReference Include="../Vesper.Core/Vesper.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <Content Remove="Assets\FoliaStage\**" />
-    <None Remove="Assets\FoliaStage\**" />
+    <Content Remove="Assets\FoliaStage\**;Assets\Vesper.ico;Assets\VesperMono.ico;Assets\VesperLogo.svg;Assets\VesperLogo.png" />
+    <None Remove="Assets\FoliaStage\**;Assets\Vesper.ico;Assets\VesperMono.ico;Assets\VesperLogo.svg;Assets\VesperLogo.png" />
     <None Include="Assets\FoliaStage\**" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Assets\Vesper.ico" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Assets\VesperMono.ico" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Assets\VesperLogo.svg" />
+    <None Include="Assets\VesperLogo.png" />
     <None Update="ThirdParty\folia-major.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

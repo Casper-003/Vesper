@@ -42,7 +42,7 @@ internal static class SongAssetStateChecks
         var artist = new MusicExternalId("musicbrainz", "artist", "11111111-1111-1111-1111-111111111111");
         var empty = new CachedArtistProfile(artist, null, now);
         var unavailable = empty with { Unavailable = true };
-        var found = empty with { Profile = new("Artist", "Biography", "", "https://musicbrainz.org/artist/" + artist.Value) { LogoLookupComplete = true },
+        var found = empty with { Profile = new("Artist", "Biography", "", "https://musicbrainz.org/artist/" + artist.Value) { LogoLookupComplete = true, ArtistType = "Person" },
             ImageLookupVersion = CachedArtistProfile.CurrentImageLookupVersion };
         check(!empty.ShouldRefresh(now.AddHours(23)) && empty.ShouldRefresh(now.AddDays(1))
             && !unavailable.ShouldRefresh(now.AddSeconds(59)) && unavailable.ShouldRefresh(now.AddMinutes(1))
@@ -50,8 +50,10 @@ internal static class SongAssetStateChecks
             "作者查无资料、网络失败和成功结果独立保留一天、一分钟和三十天冷却");
         check((found with { ImageLookupVersion = 0 }).ShouldRefresh(now)
             && !found.ShouldRefresh(now.AddMinutes(1))
-            && !(found with { ImageLookupVersion = 0, Profile = found.Profile! with { ImageUrl = "https://thumb.wikimedia.org/portrait.jpg" } }).ShouldRefresh(now),
-            "旧版空图片成功结果升级后重查一次，已升级部分结果及有效图片不反复请求");
+            && (found with { ImageLookupVersion = 1, Profile = found.Profile! with { ImageUrl = "https://thumb.wikimedia.org/portrait.jpg" } }).ShouldRefresh(now)
+            && !(found with { ImageLookupVersion = 2, Profile = found.Profile! with { ImageUrl = "https://cdn-images.dzcdn.net/artist/1000x1000.jpg" } }).ShouldRefresh(now)
+            && (found with { ImageLookupVersion = 2, Profile = found.Profile! with { ImageUrl = "https://cdn-images.dzcdn.net/artist/1000x1000.jpg", ArtistType = "" } }).ShouldRefresh(now),
+            "旧版空图、Wikimedia 缓存及缺少 ArtistType 的 MusicBrainz 缓存升级到 v3 后自动重抓一次，已含类型与新版肖像不反复请求");
         check(!(found with { ImageLookupVersion = 0, Unavailable = true }).ShouldRefresh(now.AddSeconds(59)),
             "空图片升级期间的网络失败仍遵守一分钟冷却");
         check((found with { Profile = found.Profile! with { LogoLookupComplete = false } }).ShouldRefresh(now)

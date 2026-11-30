@@ -81,9 +81,16 @@ public sealed partial class EntityDetailsView : UserControl
     private PendingDetails? pendingDetails;
     private bool interactionFlushQueued;
     private long interactionGeneration;
+    private int coverWidth;
+    private int coverHeight;
+    private ImageSource? bannerPrimarySource;
+    private ImageSource? bannerAmbientSource;
+    private ImageSource? bannerFeatheredSource;
+    private BannerSubject? bannerSubject;
 
     private sealed record PendingDetails(string Title, string Subtitle, object? Cover,
-        EntitySongRow[] Songs, EntityAlbumCard[] Albums);
+        EntitySongRow[] Songs, EntityAlbumCard[] Albums, bool BannerHero, int CoverPixelWidth, int CoverPixelHeight,
+        BannerSubject? BannerSubject, ImageSource? BannerAmbient, ImageSource? BannerFeathered);
 
     internal ListView SongList => EntitySongs;
     internal Grid PageGrid => EntityPage;
@@ -92,25 +99,66 @@ public sealed partial class EntityDetailsView : UserControl
     internal Grid ScrollRail => EntityScrollRail;
     internal Canvas TitleMotionHost => EntityTitleMotion;
     internal TextBlock HeroTitle => EntityHeroTitle;
+    internal TextBlock HeroTitleExpanded => EntityHeroTitleExpanded;
+    internal TextBlock HeroTitleCompact => EntityHeroTitleCompact;
     internal FrameworkElement HeroArtwork => EntityCoverFrame;
     internal FrameworkElement HeroSubtitle => EntitySubtitle;
+    internal FrameworkElement BannerHeroHost => EntityBannerHost;
+    internal FrameworkElement RefreshBackdrop => RefreshArtistPhotoBackdrop;
+    internal FrameworkElement RefreshBannerGlyph => RefreshArtistPhotoBannerGlyph;
+    internal FrameworkElement RefreshThemeGlyph => RefreshArtistPhotoGlyph;
     internal ScrollBar ScrollBarPart => EntityScrollBar;
     internal bool IsAlbum => isAlbum;
+    internal bool IsBannerHero { get; private set; }
+    internal bool HasBannerPhoto => IsBannerHero && EntityBannerImage.Source is not null;
     internal bool HasSubtitle => EntitySubtitle.Visibility == Visibility.Visible;
     internal LinearGradientBrush HeroBackground => (LinearGradientBrush)Resources["EntityHeroBrush"];
     internal uint? ArtworkColor { get; private set; }
     private HeroPaletteColors? heroPalette;
+    private bool? heroPaletteBannerPhoto;
     internal void ApplyHeroPalette(bool dark, uint? artworkColor)
     {
         ArtworkColor = artworkColor;
         var palette = HeroPalette.Create(dark, artworkColor);
-        if (heroPalette == palette) return;
+        bool hasBannerPhoto = HasBannerPhoto;
+        if (heroPalette == palette && heroPaletteBannerPhoto == hasBannerPhoto) return;
         heroPalette = palette;
-        HeroBackground.GradientStops[0].Color = MainWindow.HeroColor(palette.Top);
-        HeroBackground.GradientStops[1].Color = MainWindow.HeroColor(palette.Middle);
-        HeroBackground.GradientStops[2].Color = MainWindow.HeroColor(palette.Bottom);
-        EntityHeroTitle.Foreground = new SolidColorBrush(MainWindow.HeroColor(palette.Foreground));
-        EntitySubtitle.Foreground = new SolidColorBrush(MainWindow.HeroColor(palette.SecondaryForeground));
+        heroPaletteBannerPhoto = hasBannerPhoto;
+        HeroBackground.GradientStops[0].Color = MainWindow.HeroStopColor(palette.Top, MainWindow.HeroTopAlpha(dark));
+        HeroBackground.GradientStops[1].Color = MainWindow.HeroStopColor(palette.Middle, MainWindow.HeroMiddleAlpha(dark));
+        HeroBackground.GradientStops[2].Color = MainWindow.HeroStopColor(palette.Bottom, 0x00);
+        var compactForeground = new SolidColorBrush(MainWindow.HeroColor(palette.Foreground));
+        var expandedForeground = hasBannerPhoto
+            ? new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF))
+            : compactForeground;
+        EntityHeroTitle.Foreground = expandedForeground;
+        EntityHeroTitleExpanded.Foreground = expandedForeground;
+        EntityHeroTitleCompact.Foreground = compactForeground;
+        EntitySubtitle.Foreground = hasBannerPhoto
+            ? new SolidColorBrush(Windows.UI.Color.FromArgb(0xE0, 0xFF, 0xFF, 0xFF))
+            : new SolidColorBrush(MainWindow.HeroColor(palette.SecondaryForeground));
+        if (hasBannerPhoto)
+        {
+            uint tint = artworkColor is { } color ? MixWithBlack(color, 0.25) : 0xFF000000;
+            EntityBannerScrimBrush.GradientStops[0].Color = MainWindow.HeroStopColor(tint, 0x26);
+            EntityBannerScrimBrush.GradientStops[1].Color = MainWindow.HeroStopColor(tint, 0x0C);
+            EntityBannerScrimBrush.GradientStops[2].Color = MainWindow.HeroStopColor(tint, 0x7A);
+            EntityBannerScrimBrush.GradientStops[3].Color = MainWindow.HeroStopColor(tint, 0xC2);
+            RefreshArtistPhotoBackdrop.Visibility = Visibility.Visible;
+            RefreshArtistPhotoBannerGlyph.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            RefreshArtistPhotoBackdrop.Visibility = Visibility.Collapsed;
+            RefreshArtistPhotoBannerGlyph.Visibility = Visibility.Collapsed;
+        }
+    }
+    private static uint MixWithBlack(uint argb, double factor)
+    {
+        byte r = (byte)Math.Clamp(Math.Round(((argb >> 16) & 0xFF) * factor), 0, 255);
+        byte g = (byte)Math.Clamp(Math.Round(((argb >> 8) & 0xFF) * factor), 0, 255);
+        byte b = (byte)Math.Clamp(Math.Round((argb & 0xFF) * factor), 0, 255);
+        return (0xFFu << 24) | ((uint)r << 16) | ((uint)g << 8) | b;
     }
     internal bool IsInteracting => activePointers.Count > 0 || activeKeys.Count > 0;
 
@@ -122,6 +170,7 @@ public sealed partial class EntityDetailsView : UserControl
         host.UpdateEntityHeroColors(this, null);
         EntityCoverPlaceholder.Glyph = isAlbum ? "\uE93C" : "\uE716";
         EntityCoverFrame.CornerRadius = new CornerRadius(isAlbum ? 4 : 36);
+        EntityHeroActions.Visibility = !isAlbum && !host.Model.ReadOnly ? Visibility.Visible : Visibility.Collapsed;
         EntitySongs.ItemsSource = rows;
         RelatedAlbums.ItemsSource = albums;
         RelatedAlbums.Loaded += (_, _) => ResizeRelatedAlbumCards();
@@ -147,27 +196,40 @@ public sealed partial class EntityDetailsView : UserControl
     }
 
     public void Apply(string title, string subtitle, object? cover, IReadOnlyList<EntitySongRow> songs,
-        IReadOnlyList<EntityAlbumCard> relatedAlbums)
+        IReadOnlyList<EntityAlbumCard> relatedAlbums, bool bannerHero = false, int coverPixelWidth = 0, int coverPixelHeight = 0,
+        BannerSubject? bannerSubject = null, ImageSource? bannerAmbient = null, ImageSource? bannerFeathered = null)
     {
         if (IsInteracting)
         {
             // Keep the latest complete membership snapshot. A background index
             // update cannot move a pressed row underneath the pending click.
-            pendingDetails = new(title, subtitle, cover, songs.ToArray(), relatedAlbums.ToArray());
+            pendingDetails = new(title, subtitle, cover, songs.ToArray(), relatedAlbums.ToArray(),
+                bannerHero, coverPixelWidth, coverPixelHeight, bannerSubject, bannerAmbient, bannerFeathered);
             return;
         }
         pendingDetails = null;
-        ApplyDetails(title, subtitle, cover, songs, relatedAlbums);
+        ApplyDetails(title, subtitle, cover, songs, relatedAlbums, bannerHero, coverPixelWidth, coverPixelHeight,
+            bannerSubject, bannerAmbient, bannerFeathered);
     }
 
     private void ApplyDetails(string title, string subtitle, object? cover, IReadOnlyList<EntitySongRow> songs,
-        IReadOnlyList<EntityAlbumCard> relatedAlbums)
+        IReadOnlyList<EntityAlbumCard> relatedAlbums, bool bannerHero = false, int coverPixelWidth = 0, int coverPixelHeight = 0,
+        BannerSubject? bannerSubject = null, ImageSource? bannerAmbient = null, ImageSource? bannerFeathered = null)
     {
+        bool nextBannerHero = !isAlbum && bannerHero;
+        bool nextBannerHasPhoto = nextBannerHero && cover is ImageSource;
+        bool heroChanged = IsBannerHero != nextBannerHero
+            || HasBannerPhoto != nextBannerHasPhoto
+            || coverWidth != coverPixelWidth
+            || coverHeight != coverPixelHeight
+            || this.bannerSubject != bannerSubject
+            || !ReferenceEquals(bannerAmbientSource, bannerAmbient)
+            || !ReferenceEquals(bannerFeatheredSource, bannerFeathered);
         IReadOnlyList<AlbumTrackLabel> trackLabels = isAlbum
             ? AlbumTrackLayout.Build(songs.Select(song => new AlbumTrackPosition(song.DiscNumber, song.TrackNumber)).ToArray()) : [];
         string RowNumber(int index) => !isAlbum ? "" : songs[index].TrackNumber is > 0 ? trackLabels[index].Number
             : songs[index].Number.Length > 0 ? songs[index].Number : "—";
-        bool layoutChanged = EntityHeroTitle.Text != title || EntitySubtitle.Text != subtitle
+        bool layoutChanged = heroChanged || EntityHeroTitle.Text != title || EntitySubtitle.Text != subtitle
             || !rows.Select(row => row.Song.Song.Id).SequenceEqual(songs.Select(row => row.Song.Song.Id))
             || isAlbum && !rows.Select(row => (row.Number, row.DiscHeading)).SequenceEqual(
                 songs.Select((_, index) => (RowNumber(index), trackLabels[index].DiscHeading)))
@@ -179,14 +241,41 @@ public sealed partial class EntityDetailsView : UserControl
             if (IsLoaded) CapturePosition();
             restorationGeneration++;
         }
+        IsBannerHero = nextBannerHero;
+        coverWidth = coverPixelWidth;
+        coverHeight = coverPixelHeight;
+        this.bannerSubject = bannerSubject;
+        bannerPrimarySource = cover as ImageSource;
+        bannerAmbientSource = bannerAmbient;
+        bannerFeatheredSource = bannerFeathered;
         EntityHeroTitle.Text = title;
+        EntityHeroTitleExpanded.Text = title;
+        EntityHeroTitleCompact.Text = FirstTitleLine(title);
         EntitySubtitle.Text = subtitle;
         EntitySubtitle.Visibility = subtitle.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ToolTipService.SetToolTip(EntitySubtitle, subtitle);
-        EntityCover.Source = cover as ImageSource;
+        if (IsBannerHero)
+        {
+            EntityCoverFrame.Visibility = Visibility.Collapsed;
+            EntityCover.Source = null;
+            EntityCover.Visibility = Visibility.Collapsed;
+            EntityCoverPlaceholder.Visibility = Visibility.Collapsed;
+            EntityBannerAmbientImage.Source = bannerAmbient;
+            EntityBannerImage.Source = bannerPrimarySource;
+            EntityBannerHost.Visibility = bannerPrimarySource is not null ? Visibility.Visible : Visibility.Collapsed;
+        }
+        else
+        {
+            EntityBannerHost.Visibility = Visibility.Collapsed;
+            EntityBannerAmbientImage.Visibility = Visibility.Collapsed;
+            EntityBannerAmbientImage.Source = null;
+            EntityBannerImage.Source = null;
+            EntityCoverFrame.Visibility = Visibility.Visible;
+            EntityCover.Source = bannerPrimarySource;
+            EntityCover.Visibility = bannerPrimarySource is null ? Visibility.Collapsed : Visibility.Visible;
+            EntityCoverPlaceholder.Visibility = bannerPrimarySource is null ? Visibility.Visible : Visibility.Collapsed;
+        }
         host.UpdateEntityHeroColors(this, cover);
-        EntityCover.Visibility = cover is null ? Visibility.Collapsed : Visibility.Visible;
-        EntityCoverPlaceholder.Visibility = cover is null ? Visibility.Visible : Visibility.Collapsed;
 
         // Reconcile by song and occurrence, allowing the same recording to occupy
         // distinct positions while retaining existing row objects and bindings.
@@ -332,7 +421,9 @@ public sealed partial class EntityDetailsView : UserControl
             interactionFlushQueued = false;
             if (!IsLoaded || IsInteracting || pendingDetails is not { } details) return;
             pendingDetails = null;
-            ApplyDetails(details.Title, details.Subtitle, details.Cover, details.Songs, details.Albums);
+            ApplyDetails(details.Title, details.Subtitle, details.Cover, details.Songs, details.Albums,
+                details.BannerHero, details.CoverPixelWidth, details.CoverPixelHeight,
+                details.BannerSubject, details.BannerAmbient, details.BannerFeathered);
         });
     }
 
@@ -341,6 +432,57 @@ public sealed partial class EntityDetailsView : UserControl
         EntityHeaderSpace.Height = Math.Max(0, heroHeight - 48 + 16);
         double width = Math.Max(1, EntityPage.ActualWidth);
         double padding = Math.Clamp(width * .045, 24, 96);
+        if (IsBannerHero)
+        {
+            EntityBannerHost.Width = width;
+            EntityBannerHost.Height = heroHeight;
+            EntityBannerCanvas.Width = width;
+            EntityBannerCanvas.Height = heroHeight;
+            EntityBannerScrim.Width = width;
+            EntityBannerScrim.Height = heroHeight;
+            if (EntityBannerHost.Visibility == Visibility.Visible)
+            {
+                if (coverWidth > 0 && coverHeight > 0)
+                {
+                    var layout = BannerSubjectAnalyzer.ComputeLayout(width, heroHeight, coverWidth, coverHeight, bannerSubject);
+                    if (layout.UseAmbientFill && bannerAmbientSource is not null)
+                    {
+                        EntityBannerAmbientImage.Width = width;
+                        EntityBannerAmbientImage.Height = heroHeight;
+                        EntityBannerAmbientImage.Visibility = Visibility.Visible;
+                        EntityBannerImage.Source = bannerFeatheredSource ?? bannerPrimarySource;
+                    }
+                    else
+                    {
+                        EntityBannerAmbientImage.Visibility = Visibility.Collapsed;
+                        EntityBannerImage.Source = bannerPrimarySource;
+                    }
+                    EntityBannerImage.Stretch = Stretch.Fill;
+                    EntityBannerImage.Width = layout.DrawWidth;
+                    EntityBannerImage.Height = layout.DrawHeight;
+                    Canvas.SetLeft(EntityBannerImage, layout.OffsetLeft);
+                    Canvas.SetTop(EntityBannerImage, layout.OffsetTop);
+                }
+                else
+                {
+                    EntityBannerAmbientImage.Visibility = Visibility.Collapsed;
+                    EntityBannerImage.Source = bannerPrimarySource;
+                    EntityBannerImage.Stretch = Stretch.UniformToFill;
+                    EntityBannerImage.Width = width;
+                    EntityBannerImage.Height = heroHeight;
+                    Canvas.SetLeft(EntityBannerImage, 0);
+                    Canvas.SetTop(EntityBannerImage, 0);
+                }
+            }
+            else
+            {
+                EntityBannerAmbientImage.Visibility = Visibility.Collapsed;
+            }
+            EntityTitleMotion.Margin = new Thickness(padding, 0, 0, 0);
+            EntitySubtitle.MaxWidth = Math.Max(1, width - padding * 2);
+            ResizeRelatedAlbumCards();
+            return;
+        }
         double gap = Math.Clamp(width * .03, 20, 64);
         // The image leads the expanded header. Reserve a readable text column
         // when the browser is narrowed by either sidebar.
@@ -352,10 +494,16 @@ public sealed partial class EntityDetailsView : UserControl
         EntityCoverFrame.Margin = new Thickness(padding, Math.Max(0, (heroHeight - artworkSize) / 2), 0, 0);
         EntityCoverFrame.CenterPoint = new((float)(artworkSize / 2), (float)(artworkSize / 2), 0);
         EntityCoverPlaceholder.FontSize = Math.Clamp(artworkSize * .32, 28, 88);
-        double textLeft = padding + artworkSize + gap;
+        double textLeft = Math.Round(padding + artworkSize + gap);
         EntityTitleMotion.Margin = new Thickness(textLeft, 0, 0, 0);
         EntitySubtitle.MaxWidth = Math.Max(1, width - textLeft - padding);
         ResizeRelatedAlbumCards();
+    }
+
+    private static string FirstTitleLine(string title)
+    {
+        int lineBreak = title.IndexOfAny(['\r', '\n']);
+        return lineBreak >= 0 ? title[..lineBreak] : title;
     }
 
     private void ResizeRelatedAlbumCards()
@@ -368,7 +516,16 @@ public sealed partial class EntityDetailsView : UserControl
     {
         const double subtitleGap = 16;
         double groupHeight = titleHeight + (HasSubtitle ? subtitleGap + 20 : 0);
-        double titleTop = Math.Max(12, (heroHeight - groupHeight) / 2);
+        double titleTop;
+        if (IsBannerHero)
+        {
+            double bottomPadding = Math.Clamp(heroHeight * 0.08, 16, 26);
+            titleTop = Math.Round(Math.Max(16, heroHeight - groupHeight - bottomPadding));
+        }
+        else
+        {
+            titleTop = Math.Round(Math.Max(12, (heroHeight - groupHeight) / 2));
+        }
         EntitySubtitle.Margin = new Thickness(EntityTitleMotion.Margin.Left + Canvas.GetLeft(EntityHeroTitle),
             titleTop + titleHeight + subtitleGap, 24, 0);
         return titleTop;
@@ -451,4 +608,28 @@ public sealed partial class EntityDetailsView : UserControl
     }
 
     private ScrollViewer? FindScroll() => MainWindow.FindSearchPart<ScrollViewer>(EntitySongs);
+
+    private bool refreshingArtistPhoto;
+
+    private async void OnRefreshArtistPhotoClicked(object sender, RoutedEventArgs e)
+    {
+        if (isAlbum || refreshingArtistPhoto) return;
+        refreshingArtistPhoto = true;
+        RefreshArtistPhotoButton.IsEnabled = false;
+        RefreshArtistPhotoGlyph.Visibility = Visibility.Collapsed;
+        RefreshArtistPhotoRing.IsActive = true;
+        RefreshArtistPhotoRing.Visibility = Visibility.Visible;
+        try
+        {
+            await host.RefreshArtistPhotoAsync(this);
+        }
+        finally
+        {
+            RefreshArtistPhotoRing.IsActive = false;
+            RefreshArtistPhotoRing.Visibility = Visibility.Collapsed;
+            RefreshArtistPhotoGlyph.Visibility = Visibility.Visible;
+            RefreshArtistPhotoButton.IsEnabled = true;
+            refreshingArtistPhoto = false;
+        }
+    }
 }

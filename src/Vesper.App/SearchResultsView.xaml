@@ -2,14 +2,19 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Vesper.App">
-  <UserControl.Resources><Style x:Key="SearchVersionButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}"/></UserControl.Resources>
-  <Grid RowSpacing="12">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-    <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,12,0,0">
+  <UserControl.Resources>
+    <local:BooleanToVisibilityConverter x:Key="BoolVisibility"/>
+    <Style x:Key="SearchVersionButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}"/>
+  </UserControl.Resources>
+  <Grid RowSpacing="12" Padding="28,24,28,0">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <TextBlock Text="搜索" Style="{StaticResource TitleTextBlockStyle}"/>
+    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="10" Margin="0,4,0,0">
       <TextBlock x:Name="SearchState" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
       <Button x:Name="RetryButton" Content="重试" Visibility="Collapsed" Click="OnRetry"/>
     </StackPanel>
-    <ListView x:Name="Songs" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnSongClick"
+    <ListView x:Name="Songs" Grid.Row="2" Padding="0,0,0,12" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnSongClick"
+        ContainerContentChanging="OnSongContainerChanging"
         ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
         ScrollViewer.VerticalScrollBarVisibility="Auto" SizeChanged="OnResultsSizeChanged">
       <ListView.ItemContainerStyle>
@@ -22,13 +27,23 @@
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <Grid x:Name="ArtistCard" ColumnSpacing="12" Padding="8" Visibility="Collapsed">
               <Grid.ColumnDefinitions><ColumnDefinition Width="112"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-              <Border Width="112" Height="112" CornerRadius="56" Background="{ThemeResource ControlAltFillColorSecondaryBrush}"><FontIcon Glyph="&#xE716;" FontSize="44"/></Border>
+              <Border x:Name="ArtistImageFrame" Width="112" Height="112" CornerRadius="56" Background="{ThemeResource ControlAltFillColorSecondaryBrush}">
+                <Grid>
+                  <FontIcon x:Name="ArtistPlaceholder" Glyph="&#xE716;" FontSize="44" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                  <Image x:Name="ArtistImage" Stretch="UniformToFill" Visibility="Collapsed"/>
+                </Grid>
+              </Border>
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4"><TextBlock Text="艺人" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/><TextBlock x:Name="ArtistName" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" FontSize="16" ToolTipService.ToolTip="{Binding Text, ElementName=ArtistName}"/></StackPanel>
               <Button x:Name="ArtistOpenButton" Grid.ColumnSpan="2" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Click="OnArtistClick" Style="{StaticResource SubtleButtonStyle}" AutomationProperties.Name="查看艺人" ToolTipService.ToolTip="{Binding Text, ElementName=ArtistName}"/>
             </Grid>
             <Grid x:Name="AlbumCard" Grid.Column="1" ColumnSpacing="12" Padding="8" Visibility="Collapsed">
               <Grid.ColumnDefinitions><ColumnDefinition Width="112"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-              <Border Width="112" Height="112" CornerRadius="4" Background="{ThemeResource ControlAltFillColorSecondaryBrush}"><FontIcon Glyph="&#xE93C;" FontSize="44"/></Border>
+              <Border Width="112" Height="112" CornerRadius="4" Background="{ThemeResource ControlAltFillColorSecondaryBrush}">
+                <Grid>
+                  <FontIcon x:Name="AlbumPlaceholder" Glyph="&#xE93C;" FontSize="44" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                  <Image x:Name="AlbumImage" Stretch="UniformToFill" Visibility="Collapsed"/>
+                </Grid>
+              </Border>
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4"><TextBlock Text="专辑" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/><TextBlock x:Name="AlbumName" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" FontSize="16" ToolTipService.ToolTip="{Binding Text, ElementName=AlbumName}"/><TextBlock x:Name="AlbumArtist" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" ToolTipService.ToolTip="{Binding Text, ElementName=AlbumArtist}"/></StackPanel>
               <Button x:Name="AlbumOpenButton" Grid.ColumnSpan="2" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Click="OnAlbumClick" Style="{StaticResource SubtleButtonStyle}" AutomationProperties.Name="查看专辑" ToolTipService.ToolTip="{Binding Text, ElementName=AlbumName}"/>
             </Grid>
@@ -40,7 +55,14 @@
         <DataTemplate>
           <Grid Padding="10,8" ColumnSpacing="12" MinHeight="72" Opacity="{Binding Opacity}">
             <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <Border Width="48" Height="48" CornerRadius="4" Background="{ThemeResource ControlAltFillColorSecondaryBrush}"><FontIcon Glyph="&#xE93C;" FontSize="20"/></Border>
+            <Border Width="48" Height="48" CornerRadius="4" Background="{ThemeResource ControlAltFillColorSecondaryBrush}">
+              <Grid>
+                <FontIcon Glyph="&#xE93C;" FontSize="20" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                    Visibility="{Binding Song.HasNoListCover, Converter={StaticResource BoolVisibility}, FallbackValue=Visible}"/>
+                <Image Source="{Binding Song.ListCover}" Stretch="UniformToFill"
+                    Visibility="{Binding Song.HasListCover, Converter={StaticResource BoolVisibility}, FallbackValue=Collapsed}"/>
+              </Grid>
+            </Border>
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
               <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Title}"/>
               <TextBlock Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>

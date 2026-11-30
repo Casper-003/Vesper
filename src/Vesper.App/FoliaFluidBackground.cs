@@ -11,21 +11,25 @@ using Windows.UI.ViewManagement;
 namespace Vesper.App;
 
 /// <summary>
-/// Folia「流光」风格原生流体取色背景：以深色基底叠加四层缓慢漂移呼吸的径向柔光色球，
-/// 在小窗舞台（无歌词）与全屏演唱舞台（歌词底层）间复用。
+/// Folia「流光」风格原生多层流体氛围背景：以斜向深色底幕叠加五层大尺度拉伸柔光色带
+/// 与缓慢流淌的液态网状渐变（消除点光源圆球边界），窗口失焦或最小化时自动暂停控耗。
 /// </summary>
 internal sealed class FoliaFluidBackground : Grid
 {
     private readonly Border baseLayer = new();
-    private readonly Grid orbStage = new() { IsHitTestVisible = false };
-    private readonly Ellipse primaryOrb = CreateOrb(HorizontalAlignment.Left, VerticalAlignment.Top);
-    private readonly Ellipse secondaryOrb = CreateOrb(HorizontalAlignment.Right, VerticalAlignment.Bottom);
-    private readonly Ellipse accentOrb = CreateOrb(HorizontalAlignment.Right, VerticalAlignment.Top);
-    private readonly Ellipse counterOrb = CreateOrb(HorizontalAlignment.Left, VerticalAlignment.Bottom);
-    private readonly CompositeTransform primaryTransform = new();
-    private readonly CompositeTransform secondaryTransform = new();
-    private readonly CompositeTransform accentTransform = new();
-    private readonly CompositeTransform counterTransform = new();
+    private readonly Grid meshStage = new() { IsHitTestVisible = false };
+    private readonly Ellipse bandPrimary = CreateBand();
+    private readonly Ellipse bandSecondary = CreateBand();
+    private readonly Ellipse bandAccent = CreateBand();
+    private readonly Ellipse bandBridge = CreateBand();
+    private readonly Ellipse bandGlow = CreateBand();
+    private readonly Border ribbonSheen = new() { IsHitTestVisible = false, Opacity = 0.22 };
+    private readonly CompositeTransform primaryTransform = new() { Rotation = -24 };
+    private readonly CompositeTransform secondaryTransform = new() { Rotation = 22 };
+    private readonly CompositeTransform accentTransform = new() { Rotation = -12 };
+    private readonly CompositeTransform bridgeTransform = new() { Rotation = 34 };
+    private readonly CompositeTransform glowTransform = new() { Rotation = -38 };
+    private readonly CompositeTransform ribbonTransform = new() { Rotation = -18 };
     private readonly Border vignetteLayer = new() { IsHitTestVisible = false };
     private readonly RectangleGeometry stageClip = new();
 
@@ -40,21 +44,26 @@ internal sealed class FoliaFluidBackground : Grid
         Clip = stageClip;
         Children.Add(baseLayer);
 
-        primaryOrb.RenderTransform = primaryTransform;
-        secondaryOrb.RenderTransform = secondaryTransform;
-        accentOrb.RenderTransform = accentTransform;
-        counterOrb.RenderTransform = counterTransform;
+        bandPrimary.RenderTransform = primaryTransform;
+        bandSecondary.RenderTransform = secondaryTransform;
+        bandAccent.RenderTransform = accentTransform;
+        bandBridge.RenderTransform = bridgeTransform;
+        bandGlow.RenderTransform = glowTransform;
+        ribbonSheen.RenderTransform = ribbonTransform;
+        ribbonSheen.RenderTransformOrigin = new Point(0.5, 0.5);
 
-        orbStage.Children.Add(primaryOrb);
-        orbStage.Children.Add(secondaryOrb);
-        orbStage.Children.Add(accentOrb);
-        orbStage.Children.Add(counterOrb);
-        Children.Add(orbStage);
+        meshStage.Children.Add(bandPrimary);
+        meshStage.Children.Add(bandSecondary);
+        meshStage.Children.Add(bandAccent);
+        meshStage.Children.Add(bandBridge);
+        meshStage.Children.Add(bandGlow);
+        meshStage.Children.Add(ribbonSheen);
+        Children.Add(meshStage);
 
         var vignette = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-        vignette.GradientStops.Add(new GradientStop { Color = Color.FromArgb(42, 0, 0, 0), Offset = 0 });
-        vignette.GradientStops.Add(new GradientStop { Color = Color.FromArgb(14, 0, 0, 0), Offset = 0.45 });
-        vignette.GradientStops.Add(new GradientStop { Color = Color.FromArgb(88, 0, 0, 0), Offset = 1 });
+        vignette.GradientStops.Add(new GradientStop { Color = Color.FromArgb(32, 0, 0, 0), Offset = 0.0 });
+        vignette.GradientStops.Add(new GradientStop { Color = Color.FromArgb(8, 0, 0, 0), Offset = 0.42 });
+        vignette.GradientStops.Add(new GradientStop { Color = Color.FromArgb(74, 0, 0, 0), Offset = 1.0 });
         vignetteLayer.Background = vignette;
         Children.Add(vignetteLayer);
 
@@ -81,24 +90,40 @@ internal sealed class FoliaFluidBackground : Grid
         }
     }
 
-    private static Ellipse CreateOrb(HorizontalAlignment hAlign, VerticalAlignment vAlign) => new()
+    private static Ellipse CreateBand() => new()
     {
-        HorizontalAlignment = hAlign,
-        VerticalAlignment = vAlign,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
         RenderTransformOrigin = new Point(0.5, 0.5)
     };
 
     private void ApplyPaletteColors(uint? dominantArgb)
     {
         FluidStagePalette palette = CoverPalette.CreateFluidPalette(dominantArgb);
-        baseLayer.Background = new SolidColorBrush(FromArgb(palette.DeepBase));
-        primaryOrb.Fill = CreateSoftOrbBrush(palette.PrimaryOrb, 175, 72);
-        secondaryOrb.Fill = CreateSoftOrbBrush(palette.SecondaryOrb, 165, 64);
-        accentOrb.Fill = CreateSoftOrbBrush(palette.AccentOrb, 145, 52);
-        counterOrb.Fill = CreateSoftOrbBrush(BlendColor(palette.PrimaryOrb, palette.AccentOrb), 130, 44);
+
+        var baseGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+        baseGrad.GradientStops.Add(new GradientStop { Color = FromArgb(BlendColor(palette.DeepBase, palette.PrimaryOrb, 0.16)), Offset = 0.0 });
+        baseGrad.GradientStops.Add(new GradientStop { Color = FromArgb(palette.DeepBase), Offset = 0.55 });
+        baseGrad.GradientStops.Add(new GradientStop { Color = FromArgb(BlendColor(palette.DeepBase, palette.SecondaryOrb, 0.14)), Offset = 1.0 });
+        baseLayer.Background = baseGrad;
+
+        bandPrimary.Fill = CreateSmoothMistBrush(palette.PrimaryOrb, 118);
+        bandSecondary.Fill = CreateSmoothMistBrush(palette.SecondaryOrb, 112);
+        bandAccent.Fill = CreateSmoothMistBrush(palette.AccentOrb, 102);
+        bandBridge.Fill = CreateSmoothMistBrush(BlendColor(palette.PrimaryOrb, palette.SecondaryOrb, 0.5), 96);
+        bandGlow.Fill = CreateSmoothMistBrush(BlendColor(palette.AccentOrb, palette.PrimaryOrb, 0.4), 88);
+
+        var sheen = new LinearGradientBrush { StartPoint = new Point(0, 0.15), EndPoint = new Point(1, 0.85) };
+        Color c1 = FromArgb(palette.AccentOrb);
+        Color c2 = FromArgb(palette.SecondaryOrb);
+        sheen.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0, c1.R, c1.G, c1.B), Offset = 0.0 });
+        sheen.GradientStops.Add(new GradientStop { Color = Color.FromArgb(46, c1.R, c1.G, c1.B), Offset = 0.36 });
+        sheen.GradientStops.Add(new GradientStop { Color = Color.FromArgb(38, c2.R, c2.G, c2.B), Offset = 0.68 });
+        sheen.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0, c2.R, c2.G, c2.B), Offset = 1.0 });
+        ribbonSheen.Background = sheen;
     }
 
-    private static RadialGradientBrush CreateSoftOrbBrush(uint argb, byte coreAlpha, byte midAlpha)
+    private static RadialGradientBrush CreateSmoothMistBrush(uint argb, byte peakAlpha)
     {
         Color rgb = FromArgb(argb);
         var brush = new RadialGradientBrush
@@ -109,9 +134,12 @@ internal sealed class FoliaFluidBackground : Grid
             RadiusX = 0.5,
             RadiusY = 0.5
         };
-        brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(coreAlpha, rgb.R, rgb.G, rgb.B), Offset = 0.0 });
-        brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(midAlpha, rgb.R, rgb.G, rgb.B), Offset = 0.48 });
-        brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(14, rgb.R, rgb.G, rgb.B), Offset = 0.80 });
+        // 6-stop 平滑余弦衰减，消除径向点光源轮廓感
+        brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(peakAlpha, rgb.R, rgb.G, rgb.B), Offset = 0.0 });
+        brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb((byte)(peakAlpha * 0.78), rgb.R, rgb.G, rgb.B), Offset = 0.24 });
+        brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb((byte)(peakAlpha * 0.46), rgb.R, rgb.G, rgb.B), Offset = 0.48 });
+        brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb((byte)(peakAlpha * 0.20), rgb.R, rgb.G, rgb.B), Offset = 0.70 });
+        brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb((byte)(peakAlpha * 0.05), rgb.R, rgb.G, rgb.B), Offset = 0.88 });
         brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0, rgb.R, rgb.G, rgb.B), Offset = 1.0 });
         return brush;
     }
@@ -119,11 +147,11 @@ internal sealed class FoliaFluidBackground : Grid
     private static Color FromArgb(uint argb) =>
         Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
 
-    private static uint BlendColor(uint first, uint second)
+    private static uint BlendColor(uint first, uint second, double factor)
     {
-        byte r = (byte)((((byte)(first >> 16)) + ((byte)(second >> 16))) / 2);
-        byte g = (byte)((((byte)(first >> 8)) + ((byte)(second >> 8))) / 2);
-        byte b = (byte)((((byte)first) + ((byte)second)) / 2);
+        byte r = (byte)Math.Clamp((int)Math.Round(((byte)(first >> 16)) * (1 - factor) + ((byte)(second >> 16)) * factor), 0, 255);
+        byte g = (byte)Math.Clamp((int)Math.Round(((byte)(first >> 8)) * (1 - factor) + ((byte)(second >> 8)) * factor), 0, 255);
+        byte b = (byte)Math.Clamp((int)Math.Round(((byte)first) * (1 - factor) + ((byte)second) * factor), 0, 255);
         return 0xFF000000u | (uint)r << 16 | (uint)g << 8 | b;
     }
 
@@ -136,10 +164,13 @@ internal sealed class FoliaFluidBackground : Grid
         stageClip.Rect = new Rect(0, 0, w, h);
 
         double baseDim = Math.Max(w, h);
-        LayoutOrb(primaryOrb, baseDim * 0.96, new Thickness(-baseDim * 0.24, -baseDim * 0.28, 0, 0));
-        LayoutOrb(secondaryOrb, baseDim * 0.92, new Thickness(0, 0, -baseDim * 0.22, -baseDim * 0.28));
-        LayoutOrb(accentOrb, baseDim * 0.78, new Thickness(0, -baseDim * 0.18, -baseDim * 0.14, 0));
-        LayoutOrb(counterOrb, baseDim * 0.82, new Thickness(-baseDim * 0.14, 0, 0, -baseDim * 0.20));
+        LayoutBand(bandPrimary, baseDim * 1.95, baseDim * 1.15, new Thickness(-w * 0.42, -h * 0.36, 0, 0));
+        LayoutBand(bandSecondary, baseDim * 1.85, baseDim * 1.08, new Thickness(w * 0.40, h * 0.34, 0, 0));
+        LayoutBand(bandAccent, baseDim * 1.70, baseDim * 0.98, new Thickness(w * 0.36, -h * 0.30, 0, 0));
+        LayoutBand(bandBridge, baseDim * 1.78, baseDim * 1.04, new Thickness(-w * 0.34, h * 0.28, 0, 0));
+        LayoutBand(bandGlow, baseDim * 1.55, baseDim * 0.92, new Thickness(0, 0, 0, 0));
+        ribbonSheen.Width = baseDim * 1.8;
+        ribbonSheen.Height = baseDim * 0.72;
 
         if (active)
         {
@@ -148,11 +179,11 @@ internal sealed class FoliaFluidBackground : Grid
         }
     }
 
-    private static void LayoutOrb(Ellipse orb, double diameter, Thickness margin)
+    private static void LayoutBand(Ellipse band, double width, double height, Thickness margin)
     {
-        orb.Width = diameter;
-        orb.Height = diameter;
-        orb.Margin = margin;
+        band.Width = width;
+        band.Height = height;
+        band.Margin = margin;
     }
 
     private void SyncAnimations()
@@ -164,30 +195,39 @@ internal sealed class FoliaFluidBackground : Grid
         }
         if (animationsRunning) return;
 
-        double dx = Math.Max(28, ActualWidth * 0.22);
-        double dy = Math.Max(22, ActualHeight * 0.20);
+        double dx = Math.Max(36, ActualWidth * 0.26);
+        double dy = Math.Max(26, ActualHeight * 0.24);
         var storyboard = new Storyboard();
 
-        AddOrbAnimations(storyboard, primaryTransform, 14, 19, dx * 0.95, dy * 0.70, 0.94, 1.14);
-        AddOrbAnimations(storyboard, secondaryTransform, 17, 15, -dx * 0.90, -dy * 0.65, 1.12, 0.92);
-        AddOrbAnimations(storyboard, accentTransform, 13, 16, -dx * 0.80, dy * 0.80, 0.92, 1.18);
-        AddOrbAnimations(storyboard, counterTransform, 16, 14, dx * 0.75, -dy * 0.72, 1.08, 0.93);
+        AddBandAnimations(storyboard, primaryTransform, 17, 23, -dx * 0.55, dx * 0.65, -dy * 0.45, dy * 0.55, -24, -10, 0.96, 1.16);
+        AddBandAnimations(storyboard, secondaryTransform, 21, 19, dx * 0.60, -dx * 0.50, dy * 0.45, -dy * 0.50, 22, 8, 1.12, 0.94);
+        AddBandAnimations(storyboard, accentTransform, 19, 25, dx * 0.45, -dx * 0.65, -dy * 0.55, dy * 0.45, -12, 6, 0.94, 1.18);
+        AddBandAnimations(storyboard, bridgeTransform, 23, 17, -dx * 0.50, dx * 0.55, dy * 0.50, -dy * 0.45, 34, 18, 1.08, 0.92);
+        AddBandAnimations(storyboard, glowTransform, 29, 31, -dx * 0.35, dx * 0.40, -dy * 0.35, dy * 0.35, -38, -20, 0.92, 1.14);
+        AddBandAnimations(storyboard, ribbonTransform, 27, 29, -dx * 0.28, dx * 0.28, -dy * 0.20, dy * 0.20, -18, -4, 0.98, 1.10);
 
         fluidStoryboard = storyboard;
         animationsRunning = true;
         storyboard.Begin();
     }
 
-    private static void AddOrbAnimations(
+    private static void AddBandAnimations(
         Storyboard storyboard,
         CompositeTransform target,
         double txSeconds,
         double tySeconds,
+        double fromX,
         double toX,
+        double fromY,
         double toY,
+        double fromRot,
+        double toRot,
         double fromScale,
         double toScale)
     {
+        target.TranslateX = fromX;
+        target.TranslateY = fromY;
+        target.Rotation = fromRot;
         target.ScaleX = target.ScaleY = fromScale;
         var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
 
@@ -208,10 +248,11 @@ internal sealed class FoliaFluidBackground : Grid
             storyboard.Children.Add(anim);
         }
 
-        Add(nameof(CompositeTransform.TranslateX), 0, toX, txSeconds);
-        Add(nameof(CompositeTransform.TranslateY), 0, toY, tySeconds);
-        Add(nameof(CompositeTransform.ScaleX), fromScale, toScale, (txSeconds + tySeconds) * 0.45);
-        Add(nameof(CompositeTransform.ScaleY), fromScale, toScale, (txSeconds + tySeconds) * 0.52);
+        Add(nameof(CompositeTransform.TranslateX), fromX, toX, txSeconds);
+        Add(nameof(CompositeTransform.TranslateY), fromY, toY, tySeconds);
+        Add(nameof(CompositeTransform.Rotation), fromRot, toRot, (txSeconds + tySeconds) * 0.65);
+        Add(nameof(CompositeTransform.ScaleX), fromScale, toScale, (txSeconds + tySeconds) * 0.48);
+        Add(nameof(CompositeTransform.ScaleY), toScale, fromScale, (txSeconds + tySeconds) * 0.54);
     }
 
     private void StopAnimations()
@@ -222,7 +263,13 @@ internal sealed class FoliaFluidBackground : Grid
             fluidStoryboard = null;
         }
         animationsRunning = false;
-        foreach (CompositeTransform t in new[] { primaryTransform, secondaryTransform, accentTransform, counterTransform })
+        primaryTransform.Rotation = -24;
+        secondaryTransform.Rotation = 22;
+        accentTransform.Rotation = -12;
+        bridgeTransform.Rotation = 34;
+        glowTransform.Rotation = -38;
+        ribbonTransform.Rotation = -18;
+        foreach (CompositeTransform t in new[] { primaryTransform, secondaryTransform, accentTransform, bridgeTransform, glowTransform, ribbonTransform })
         {
             t.TranslateX = 0;
             t.TranslateY = 0;

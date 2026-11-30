@@ -105,13 +105,13 @@ public sealed partial class MainWindow
                 if (viewModel.FindSong(entry.Source.SongId)?.ArtworkIdentity != entry.Source.LocalIdentity) return null;
             }
             if (!Current()) return null;
-            uint swatch = await ReadArtworkSwatchAsync(bytes, metadataCancellation.Token);
+            var (swatch, pixelWidth, pixelHeight) = await ReadArtworkSwatchAsync(bytes, metadataCancellation.Token);
             if (!Current()) return null;
             using var imageStream = new MemoryStream(bytes).AsRandomAccessStream();
             var image = new BitmapImage { DecodePixelWidth = 600, DecodePixelHeight = 600 };
             await image.SetSourceAsync(imageStream);
             if (!Current()) return null;
-            RememberArtworkSwatch(image, swatch);
+            RememberArtworkSwatch(image, swatch, pixelWidth, pixelHeight);
             entry.Image = new(image);
             RememberAlbumImage(albumId, image);
             RequestEntityRefresh();
