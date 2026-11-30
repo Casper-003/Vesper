@@ -144,7 +144,7 @@ public sealed partial class MainWindow
             double x = Math.Max(0, host.Width - rightMargin - bounds.Width);
             return new Rect(x, bounds.Y, bounds.Width, bounds.Height);
         }
-        return new Rect(Math.Max(0, host.Width - 40), 48, 36, Math.Max(120, host.Height * rightSplitRatio));
+        return new Rect(Math.Max(0, host.Width - 40), 48, 36, Math.Max(120, Math.Round((QueueCardWidth - 24) * 9.0 / 16.0) + 26));
     }
 
     private async void OnEnterSinging()
@@ -341,10 +341,12 @@ public sealed partial class MainWindow
         UpdateSingingLyricsStage(entry, previewSong, swatchColor);
         UpdateSingingClockCadence();
 
+        singingView.UpdateSongInfo(caption, previewSong?.ArtistDetail ?? "");
         singingView.UpdateState(entry is not null, singing.Loading, singing.Ready,
             viewModel.Queue.State == PlaybackState.Paused, viewModel.Queue.Pending.Count, singing.Message, SeekDuringSingingSwitch.IsOn);
         singingView.UpdateTime(singing.Playback.Position, singing.Playback.Duration);
         if (!singing.Loading && !singing.Ready && singing.Message.Length > 0) singingEntryRequested = false;
+        UpdateTrayIconState();
     }
 
     private void UpdateSingingLyricsStage(QueueEntry? entry, LibrarySongItem? song, uint? swatchColor)
@@ -523,7 +525,8 @@ public sealed partial class MainWindow
     {
         if (singing is null || closed) return;
         previewFluid.SetPresentation(lastPreviewHasSong ? lastPreviewSwatchColor : null,
-            lastPreviewHasSong && !lastPreviewHasVideoFrame && !singingVisible && singingPanelOpen);
+            lastPreviewHasSong && !lastPreviewHasVideoFrame && !singingVisible && singingPanelOpen
+            && windowActive && !IsWindowMinimizedOrHidden);
     }
 
     private async Task EnsureStageSongCoverAsync(LibrarySongItem song)

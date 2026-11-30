@@ -41,7 +41,7 @@ public sealed partial class HomeContent
         double badgeSize = spacious ? Math.Round(Lerp(48, 60, t)) : 42;
         StageEmptyBadge.Width = badgeSize;
         StageEmptyBadge.Height = badgeSize;
-        StageEmptyIcon.FontSize = spacious ? Math.Round(Lerp(22, 27, t)) : 19;
+        StageEmptyBadge.CornerRadius = new CornerRadius(Math.Round(badgeSize * 36.0 / 236.0, 1));
         StageEmptyTitle.FontSize = spacious ? Math.Round(Lerp(13, 15.5, t), 1) : 12;
         UpdateStageImageMargin();
 
@@ -165,8 +165,7 @@ public sealed partial class HomeContent
             : new Thickness(10, 6, 10, 0);
         HomeQueueCurrentState.FontSize = spacious ? Math.Round(Lerp(12, 13.5, t), 1) : 11;
         HomeQueueSongs.Padding = new Thickness(8, 0, 8, 0);
-        HomeQueueEmptyIcon.FontSize = spacious ? Math.Round(Lerp(28, 36, t)) : 24;
-        HomeQueueEmptyTitle.FontSize = spacious ? Math.Round(Lerp(13.5, 15.5, t), 1) : 13;
+        HomeQueueEmptyTitle.FontSize = spacious ? Math.Round(Lerp(13.5, 15.5, t), 1) : 13.5;
     }
 
     private static void ApplyVolumeStripVisuals(

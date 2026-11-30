@@ -55,6 +55,19 @@ public sealed partial class MainViewModel
         lock (searchIndexGate) return Library.ArtistProfiles.GetValueOrDefault(CachedArtistProfile.Key(id));
     }
 
+    public Task<bool> SaveArtistProfilesAsync(IReadOnlyList<CachedArtistProfile> profiles)
+    {
+        if (profiles.Count == 0) return Task.FromResult(false);
+        lock (searchIndexGate)
+        {
+            if (disposed || ReadOnly) return Task.FromResult(false);
+            foreach (var profile in profiles) Library.ArtistProfiles[CachedArtistProfile.Key(profile.Identity)] = profile;
+            backgroundMetadataRevision++;
+            QueueBackgroundMetadataWrite();
+        }
+        return Task.FromResult(true);
+    }
+
     public Task<bool> SaveBackgroundAutomaticLookupAsync(string id, SongLookupInput expected, SongLookupResult result,
         Func<bool>? canPublish = null)
     {

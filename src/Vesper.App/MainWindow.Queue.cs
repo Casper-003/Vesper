@@ -31,7 +31,7 @@ public sealed partial class MainWindow
 
     private void InitializeQueuePresentation(ShellPreferences preferences)
     {
-        SetRightSplitRatio(preferences.RightSplitRatio, save: false);
+        UpdateRightSidebarFixedHeights();
         InitializeQueueRailPeek();
         InitializeRightPanelFades();
         QueueSongs.ItemsSource = queueRows;
@@ -78,6 +78,12 @@ public sealed partial class MainWindow
     {
         ResetQueueRailHint();
         if (queueCloseApproved) return;
+        if (!trayExitRequested && trayInitialized && CloseToTraySwitch.IsOn && !IsIsolatedUiCheck())
+        {
+            args.Cancel = true;
+            HideToTray();
+            return;
+        }
         args.Cancel = true;
         if (queueClosing) return;
         queueClosing = true;
@@ -264,7 +270,7 @@ public sealed partial class MainWindow
     {
         if (sender is not FrameworkElement { DataContext: QueueSongItem { IsPending: true } row } element) return;
         var menu = new MenuFlyout();
-        var insert = new MenuFlyoutItem { Text = "插播", Icon = new FontIcon { Glyph = "\uE8EF" }, IsEnabled = row.IsAvailable && row.Position > 1 };
+        var insert = new MenuFlyoutItem { Text = "插播", Icon = new FontIcon { Glyph = "\uE74A" }, IsEnabled = row.IsAvailable && row.Position > 1 };
         insert.Click += (_, _) => viewModel.Queue.InsertNext(row.Entry.Id);
         var remove = new MenuFlyoutItem { Text = "移除", Icon = new FontIcon { Glyph = "\uE738" } };
         remove.Click += (_, _) => RemoveQueued(row); menu.Items.Add(insert); menu.Items.Add(remove);

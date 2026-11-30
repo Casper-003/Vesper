@@ -52,7 +52,6 @@ public sealed partial class MainWindow
         Grid.SetColumnSpan(BrowserCardHost, 1);
         BrowserCardHost.Margin = new Thickness(0);
         SingingShell.IsHitTestVisible = false;
-        RightSidebarSplitter.IsHitTestVisible = false;
         QueueShell.IsHitTestVisible = false;
         QueueSidebarSlot.Visibility = Visibility.Visible;
         queueSidebarAnimating = true;
@@ -98,6 +97,7 @@ public sealed partial class MainWindow
 
     private void OnQueueSidebarSizeChanged(object sender, SizeChangedEventArgs args)
     {
+        UpdateRightSidebarFixedHeights();
         if (queueSidebarAnimating) ApplyQueueSidebarWidth(args.NewSize.Width, args.NewSize.Height);
     }
 
@@ -130,7 +130,6 @@ public sealed partial class MainWindow
         QueueSidebarSlot.Visibility = queueSidebarVisible ? Visibility.Visible : Visibility.Collapsed;
         QueueSidebarSlot.Clip = null;
         SingingShell.IsHitTestVisible = queueSidebarVisible;
-        RightSidebarSplitter.IsHitTestVisible = queueSidebarVisible;
         QueueShell.IsHitTestVisible = queueSidebarVisible;
         SettleQueueLayout(focusToggle: false);
     }

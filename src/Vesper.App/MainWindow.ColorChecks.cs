@@ -55,11 +55,6 @@ public sealed partial class MainWindow
         async Task Navigate(string key, EntityDetailsView? fixture = null)
         {
             ContentFrame.Navigate(typeof(ShellPage), new ShellNavigationRequest(key, this), new SuppressNavigationTransitionInfo());
-            if (fixture is not null)
-            {
-                PageHeading.Visibility = Visibility.Collapsed;
-                PageArea.Padding = new Thickness(0);
-            }
             await Settle();
             if (fixture is not null) ConfigureOverview(fixture.SongList);
         }

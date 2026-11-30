@@ -35,8 +35,19 @@ public sealed partial class HomeContent : UserControl
     private double titleWidthPerFontUnit;
     private double titleHeightPerFontUnit;
     private double titleLineHeightPerFontUnit;
+    private double boundTitleFontSize = double.NaN;
+    private ExpressionAnimation? titleScaleAnimation;
     private bool titleProportionsMeasured;
     private bool scrollExpressionsBound;
+    private float metricHeroHeight = 248f;
+    private float metricCollapseDist = 200f;
+    private float metricExpandedTitleY = 88f;
+    private float metricCompactTitleScale = 0.25f;
+    private float metricStageDeltaY = 36f;
+    private float metricStageDockedScale = 1f;
+    private float metricQueueDockShiftY;
+    private float metricQueueStickyEnabled = 1f;
+    private float metricWorkspaceDockShiftY;
 
     private bool initialized;
     private bool syncingFromController;
@@ -130,6 +141,8 @@ public sealed partial class HomeContent : UserControl
     {
         HomeHeroBackdrop.Background = heroBrush;
         HomeTitleBold.Foreground = titleForeground;
+        HomeTitleExpanded.Foreground = titleForeground;
+        HomeTitleCompact.Foreground = titleForeground;
     }
 
     internal void Bind(MonitoringPanel monitoringController)
@@ -233,7 +246,10 @@ public sealed partial class HomeContent : UserControl
         {
             StagePreviewImage.Source = null;
             StagePreviewImage.Visibility = Visibility.Collapsed;
-            StageEmptyPlaceholder.Visibility = hasSong ? Visibility.Collapsed : Visibility.Visible;
+            // 未点歌显示黑白 Logo +「点歌」，已点纯音频则在动态流体背景上显示彩色 Logo
+            StageEmptyPlaceholder.Visibility = Visibility.Visible;
+            StageEmptyTitle.Visibility = hasSong ? Visibility.Collapsed : Visibility.Visible;
+            ApplyStageLogoAppearance(colorized: hasSong);
         }
 
         StageCaptionText.Text = hasSong ? caption : "";
@@ -401,7 +417,44 @@ public sealed partial class HomeContent : UserControl
         bool show = stagePointerInside || stageButtonFocused || stageLoading;
         StageEnterButton.Opacity = show ? 1 : 0;
         StageEnterButton.IsHitTestVisible = show;
-        StageEmptyPlaceholder.Opacity = !stageHasSong && show ? 0 : 1;
+        bool hideCenterLogo = show && (!stageHasSong || !stageHasVideoFrame);
+        StageEmptyPlaceholder.Opacity = hideCenterLogo ? 0 : 1;
+    }
+
+    private void ApplyStageLogoAppearance(bool colorized)
+    {
+        var bg = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+        var border = new LinearGradientBrush { StartPoint = new Point(0.03, 0), EndPoint = new Point(0.92, 0.98) };
+        var mark = new LinearGradientBrush { StartPoint = new Point(0.5, 0), EndPoint = new Point(0.5, 1) };
+
+        if (colorized)
+        {
+            bg.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0x1B, 0x15, 0x30), Offset = 0 });
+            bg.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0x0E, 0x0C, 0x1D), Offset = 1 });
+            border.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x47, 0xFF, 0xD0, 0x8A), Offset = 0 });
+            border.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF), Offset = 0.5 });
+            border.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x26, 0x8B, 0x4E, 0x9A), Offset = 1 });
+            mark.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0xFF, 0xD0, 0x8A), Offset = 0 });
+            mark.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0xE2, 0x7D, 0x73), Offset = 0.52 });
+            mark.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0x8B, 0x4E, 0x9A), Offset = 1 });
+            StageLogoGlow.Opacity = 1;
+        }
+        else
+        {
+            bg.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0x1E, 0x20, 0x26), Offset = 0 });
+            bg.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0x11, 0x13, 0x18), Offset = 1 });
+            border.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF), Offset = 0 });
+            border.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF), Offset = 0.5 });
+            border.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF), Offset = 1 });
+            mark.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0xE2, 0xE8, 0xF0), Offset = 0 });
+            mark.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0xB8, 0xC2, 0xD0), Offset = 0.52 });
+            mark.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0x7C, 0x86, 0x96), Offset = 1 });
+            StageLogoGlow.Opacity = 0;
+        }
+
+        StageEmptyBadge.Background = bg;
+        StageEmptyBadge.BorderBrush = border;
+        StageLogoMark.Fill = mark;
     }
 
     private void OnStageEnterClicked(object sender, RoutedEventArgs e)
@@ -412,8 +465,8 @@ public sealed partial class HomeContent : UserControl
 
     private void OnHomeLoaded(object sender, RoutedEventArgs e)
     {
-        EnsureScrollMotionBound();
         UpdateHomeMetrics(HomeRoot.ActualWidth, HomeRoot.ActualHeight);
+        EnsureScrollMotionBound();
         ApplyCardDensityVisuals();
         ApplyCardChromeTheme();
         UpdateStageClipSize();
@@ -445,9 +498,23 @@ public sealed partial class HomeContent : UserControl
     private void OnHomeRootSizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (!initialized) return;
-        EnsureScrollMotionBound();
         UpdateHomeMetrics(e.NewSize.Width, e.NewSize.Height);
+        EnsureScrollMotionBound();
         SyncHomeScrollBar();
+    }
+
+    private void SyncScrollMetrics()
+    {
+        if (scrollMetrics is null) return;
+        scrollMetrics.InsertScalar("HeroHeight", metricHeroHeight);
+        scrollMetrics.InsertScalar("CollapseDist", metricCollapseDist);
+        scrollMetrics.InsertScalar("ExpandedTitleY", metricExpandedTitleY);
+        scrollMetrics.InsertScalar("CompactTitleScale", metricCompactTitleScale);
+        scrollMetrics.InsertScalar("StageDeltaY", metricStageDeltaY);
+        scrollMetrics.InsertScalar("StageDockedScale", metricStageDockedScale);
+        scrollMetrics.InsertScalar("QueueDockShiftY", metricQueueDockShiftY);
+        scrollMetrics.InsertScalar("QueueStickyEnabled", metricQueueStickyEnabled);
+        scrollMetrics.InsertScalar("WorkspaceDockShiftY", metricWorkspaceDockShiftY);
     }
 
     private void EnsureScrollMotionBound()
@@ -460,15 +527,7 @@ public sealed partial class HomeContent : UserControl
         var compositor = heroVisual.Compositor;
         scrollProps = currentProps;
         scrollMetrics ??= compositor.CreatePropertySet();
-        scrollMetrics.InsertScalar("HeroHeight", 248f);
-        scrollMetrics.InsertScalar("CollapseDist", 200f);
-        scrollMetrics.InsertScalar("ExpandedTitleY", 88f);
-        scrollMetrics.InsertScalar("CompactTitleScale", 0.25f);
-        scrollMetrics.InsertScalar("StageDeltaY", 36f);
-        scrollMetrics.InsertScalar("StageDockedScale", 1f);
-        scrollMetrics.InsertScalar("QueueDockShiftY", 0f);
-        scrollMetrics.InsertScalar("QueueStickyEnabled", 1f);
-        scrollMetrics.InsertScalar("WorkspaceDockShiftY", 0f);
+        SyncScrollMetrics();
 
         heroClip ??= compositor.CreateInsetClip();
         heroVisual.Clip = heroClip;
@@ -485,14 +544,29 @@ public sealed partial class HomeContent : UserControl
 
         heroClip.StartAnimation("BottomInset", Expr($"({progress}) * metrics.CollapseDist"));
 
-        var titleTranslation = Expr($"Vector3(0, metrics.ExpandedTitleY * (1 - ({progress})) + 9 * ({progress}), 0)");
+        var titleTranslation = Expr($"Vector3(-16 * ({progress}), metrics.ExpandedTitleY * (1 - ({progress})) + 11 * ({progress}), 0)");
         titleTranslation.Target = "Translation";
         HomeTitleMotion.StartAnimation(titleTranslation);
 
         string titleScaleExpr = $"(1 - ({progress})) + metrics.CompactTitleScale * ({progress})";
-        var titleScale = Expr($"Vector3({titleScaleExpr}, {titleScaleExpr}, 1)");
-        titleScale.Target = "Scale";
-        HomeTitleMotion.StartAnimation(titleScale);
+        titleScaleAnimation = Expr($"Vector3({titleScaleExpr}, {titleScaleExpr}, 1)");
+        titleScaleAnimation.Target = "Scale";
+        HomeTitleMotion.StartAnimation(titleScaleAnimation);
+        boundTitleFontSize = HomeTitleBold.FontSize;
+
+        const string expandedGate = $"1 - Clamp((({progress}) - 0.001) * 1000, 0, 1)";
+        const string compactGate = $"Clamp((({progress}) - 0.995) * 1000, 0, 1)";
+        var expandedOpacity = Expr(expandedGate);
+        expandedOpacity.Target = "Opacity";
+        HomeTitleExpanded.StartAnimation(expandedOpacity);
+
+        var motionOpacity = Expr($"(1 - ({expandedGate})) * (1 - ({compactGate}))");
+        motionOpacity.Target = "Opacity";
+        HomeTitleMotion.StartAnimation(motionOpacity);
+
+        var compactOpacity = Expr(compactGate);
+        compactOpacity.Target = "Opacity";
+        HomeTitleCompact.StartAnimation(compactOpacity);
 
         var stageTranslation = Expr($"Vector3(0, metrics.StageDeltaY * ({progress}), 0)");
         stageTranslation.Target = "Translation";
@@ -599,8 +673,34 @@ public sealed partial class HomeContent : UserControl
             HomeTitleBold.LineHeight = fitFont * titleLineHeightPerFontUnit;
         }
         double titleHeight = HomeTitleBold.FontSize * titleHeightPerFontUnit;
-        double expandedTitleY = heroHeight - titleHeight - 16;
+        double expandedTitleY = Math.Round(heroHeight - titleHeight - 16);
         double compactTitleScale = Math.Min(1, 24.0 / HomeTitleBold.FontSize);
+
+        if (Math.Abs(HomeTitleExpanded.FontSize - HomeTitleBold.FontSize) > 0.01)
+        {
+            HomeTitleExpanded.FontSize = HomeTitleBold.FontSize;
+            HomeTitleExpanded.LineHeight = HomeTitleBold.LineHeight;
+        }
+        HomeTitleExpanded.Margin = new Thickness(32, expandedTitleY, 0, 0);
+
+        double compactFont = Math.Min(24.0, HomeTitleBold.FontSize);
+        if (Math.Abs(HomeTitleCompact.FontSize - compactFont) > 0.01)
+        {
+            HomeTitleCompact.FontSize = compactFont;
+            HomeTitleCompact.LineHeight = compactFont * titleLineHeightPerFontUnit;
+        }
+
+        if (scrollExpressionsBound && titleScaleAnimation is not null && Math.Abs(HomeTitleBold.FontSize - boundTitleFontSize) > 1.0)
+        {
+            boundTitleFontSize = HomeTitleBold.FontSize;
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (!IsLoaded || titleScaleAnimation is null) return;
+                HomeTitleMotion.StopAnimation(titleScaleAnimation);
+                HomeTitleMotion.Scale = Vector3.One;
+                HomeTitleMotion.StartAnimation(titleScaleAnimation);
+            });
+        }
 
         // Workspace columns & fixed ControlsDeck width (eliminates horizontal center shift bug)
         HomeWorkspaceGrid.Padding = new Thickness(leftPad, topPad, rightPad, topPad);
@@ -646,18 +746,16 @@ public sealed partial class HomeContent : UserControl
         bool deckWidthChanged = Math.Abs(deckWidth - currentDeckWidth) > 2;
         if (modeChanged || scaleChanged || deckWidthChanged) currentDeckWidth = deckWidth;
 
-        if (scrollMetrics is not null)
-        {
-            scrollMetrics.InsertScalar("HeroHeight", (float)heroHeight);
-            scrollMetrics.InsertScalar("CollapseDist", (float)collapseDist);
-            scrollMetrics.InsertScalar("ExpandedTitleY", (float)expandedTitleY);
-            scrollMetrics.InsertScalar("CompactTitleScale", (float)compactTitleScale);
-            scrollMetrics.InsertScalar("StageDeltaY", (float)(stageY1 - stageY0));
-            scrollMetrics.InsertScalar("StageDockedScale", (float)dockedScale);
-            scrollMetrics.InsertScalar("QueueDockShiftY", narrow ? 0f : (float)(stageH1 + dockGap));
-            scrollMetrics.InsertScalar("QueueStickyEnabled", narrow ? 0f : 1f);
-            scrollMetrics.InsertScalar("WorkspaceDockShiftY", narrow ? (float)(stageH1 + dockGap) : 0f);
-        }
+        metricHeroHeight = (float)heroHeight;
+        metricCollapseDist = (float)collapseDist;
+        metricExpandedTitleY = (float)expandedTitleY;
+        metricCompactTitleScale = (float)compactTitleScale;
+        metricStageDeltaY = (float)(stageY1 - stageY0);
+        metricStageDockedScale = (float)dockedScale;
+        metricQueueDockShiftY = narrow ? 0f : (float)(stageH1 + dockGap);
+        metricQueueStickyEnabled = narrow ? 0f : 1f;
+        metricWorkspaceDockShiftY = narrow ? (float)(stageH1 + dockGap) : 0f;
+        SyncScrollMetrics();
 
         if (modeChanged || scaleChanged || deckWidthChanged)
         {

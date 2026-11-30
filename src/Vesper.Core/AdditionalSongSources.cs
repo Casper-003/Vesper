@@ -50,13 +50,24 @@ public sealed partial class AdditionalSongSources(HttpClient http, MusicBrainzCl
             long id = song.GetProperty("id").GetInt64();
             string name = MusicBrainzClient.Text(song, "name");
             if (!SongNameMatching.Same(name, title)) continue;
-            string artist = string.Join(" / ", song.GetProperty("ar").EnumerateArray().Select(a => MusicBrainzClient.Text(a, "name")));
+            var credits = new List<MusicArtistCredit>();
+            var artistNames = new List<string>();
+            foreach (var artistElement in song.GetProperty("ar").EnumerateArray())
+            {
+                string arName = MusicBrainzClient.Text(artistElement, "name").Trim();
+                if (arName.Length == 0) continue;
+                artistNames.Add(arName);
+                long arId = artistElement.TryGetProperty("id", out var idProp) && idProp.TryGetInt64(out long parsedId) ? parsedId : 0;
+                credits.Add(new(arName, "performer", arId > 0 ? [new("netease", "artist", arId.ToString())] : null));
+            }
+            string artist = string.Join(" / ", artistNames);
             var album = song.GetProperty("al");
             string cover = MusicBrainzClient.Text(album, "picUrl").Replace("http://", "https://");
             long published = song.TryGetProperty("publishTime", out var publishedAt) && publishedAt.TryGetInt64(out long date) ? date : 0;
             string year = published > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(published).Year.ToString() : "";
             entries.Add(new(new("netease:" + id, album.GetProperty("id").ToString(), name, artist,
-                MusicBrainzClient.Text(album, "name"), year, "", CoverUrl: cover), id, song.GetProperty("dt").GetDouble() / 1000));
+                MusicBrainzClient.Text(album, "name"), year, "", CoverUrl: cover)
+                { ArtistCredits = credits.ToArray() }, id, song.GetProperty("dt").GetDouble() / 1000));
         }
         return entries;
     }
@@ -157,7 +168,8 @@ public sealed partial class AdditionalSongSources(HttpClient http, MusicBrainzCl
             { ArtistCredits = match.ArtistCredits })
         : match.RecordingId.StartsWith("netease:")
         ? Task.FromResult(new SongMetadata(match.Title, match.Artist, match.Album, Year: match.Year,
-            SourceUrl: "https://music.163.com/song?id=" + match.RecordingId[8..], CoverUrl: match.CoverUrl))
+            SourceUrl: "https://music.163.com/song?id=" + match.RecordingId[8..], CoverUrl: match.CoverUrl)
+            { ArtistCredits = match.ArtistCredits })
         : musicBrainz.GetMetadataAsync(match, token);
     }
     public Task<IReadOnlyList<LyricsCandidate>> SearchLyricsWithArtist(string title, string artist, CancellationToken token) => SearchLyrics(title, token, artist);

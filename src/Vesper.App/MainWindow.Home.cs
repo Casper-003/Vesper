@@ -91,6 +91,8 @@ public sealed partial class MainWindow
     {
         bool active = !closed
             && !IsIsolatedUiCheck()
+            && windowActive
+            && !IsWindowMinimizedOrHidden
             && !singingVisible
             && HomePage.IsLoaded
             && (ContentFrame.Content as ShellPage)?.PageKey == "首页";

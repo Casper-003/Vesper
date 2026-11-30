@@ -25,7 +25,7 @@ internal static class OnlineArtistProfileChecks
             && profile.ImageSourceUrl.Contains("commons.wikimedia.org/wiki/File:"),
             "精确艺人身份沿 Wikidata 关系读取中文简介及图片并保留资料与图片出处");
         check(handler.Requests.Any(uri => uri.Host == "commons.wikimedia.org"
-            && uri.Query.Contains("iiurlwidth=512") && uri.Query.Contains("iiurlheight=512")
+            && uri.Query.Contains("iiurlwidth=1600") && uri.Query.Contains("iiurlheight=1600")
             && Uri.UnescapeDataString(uri.Query).Contains("Preferred.jpg")),
             "艺人照片选择非弃用的优先 P18 图片，仅请求限尺寸缩略图");
         handler.ThumbnailHost = "thumb.wikimedia.org";
@@ -46,9 +46,65 @@ internal static class OnlineArtistProfileChecks
             "艺人 Logo 按已确认身份的 P154 关系单独获取，不替换艺人页照片并保留出处");
         handler.WithLogo = false;
         var deezer = await profiles.GetAsync(new("deezer", "artist", "42"));
-        check(deezer?.ImageUrl == "https://cdn-images.dzcdn.net/artist/500x500.jpg"
+        check(deezer?.ImageUrl == "https://cdn-images.dzcdn.net/artist/1000x1000.jpg"
             && deezer.SourceUrl == "https://www.deezer.com/artist/42",
-            "备用资料源按精确艺人 ID 取得图片，不查询同名候选");
+            "备用资料源优先选用高清 picture_xl 并按精确艺人 ID 取得图片，不查询同名候选");
+        handler.UseLinkedDeezer = true;
+        var linked = await profiles.GetAsync(new("musicbrainz", "artist", ArtistId));
+        check(linked is { Description: "中文简介" }
+            && linked.ImageUrl == "https://cdn-images.dzcdn.net/artist/1000x1000.jpg"
+            && linked.ImageSourceUrl == "https://www.deezer.com/artist/42",
+            "MusicBrainz 挂有官方 Deezer 关系时优先采用高清 Deezer 肖像，同时保留 Wikidata 中文简介");
+        var excluded = await profiles.GetAsync(new("musicbrainz", "artist", ArtistId),
+            ["https://cdn-images.dzcdn.net/artist/1000x1000.jpg", "https://upload.wikimedia.org/test/512px-profile.jpg"]);
+        check(excluded is { ImageUrl: "https://upload.wikimedia.org/test/512px-portrait.jpg" },
+            "重新选图传入排除集时跳过已用图片并优先选择肖像图而非现场远景图");
+        handler.UseLinkedDeezer = false;
+        handler.ArtistTypeField = "Person";
+        var solo = await profiles.GetAsync(new("musicbrainz", "artist", ArtistId));
+        check(solo is { ArtistType: "Person", IsSoloLike: true, IsGroupLike: false },
+            "MusicBrainz Person 类型正确解析为单人歌手");
+        handler.ArtistTypeField = "Group";
+        var groupProfile = await profiles.GetAsync(new("musicbrainz", "artist", ArtistId),
+            ["https://upload.wikimedia.org/test/512px-profile.jpg"]);
+        check(groupProfile is { ArtistType: "Group", IsGroupLike: true, IsSoloLike: false }
+            && groupProfile.ImageUrl == "https://upload.wikimedia.org/test/512px-live.jpg",
+            "MusicBrainz Group 类型解析为乐队团体并在排除原图后优先选择高清宽幅横图");
+        handler.ArtistTypeField = "";
+        handler.WikidataInstanceId = "Q215380";
+        var inferredGroup = await profiles.GetAsync(new("musicbrainz", "artist", ArtistId));
+        check(inferredGroup is { ArtistType: "Group", IsGroupLike: true },
+            "MusicBrainz 缺失 type 时沿 Wikidata P31 正确补判为音乐团体");
+        handler.WikidataInstanceId = "";
+
+        // NetEase artist profile + team type inference
+        var netease = await profiles.GetAsync(new("netease", "artist", "12487174"));
+        check(netease is { Name: "HOYO-MiX", ArtistType: "Group", IsGroupLike: true }
+            && netease.ImageUrl == "https://p1.music.126.net/hoyomix-banner.jpg"
+            && ArtworkDiskCache.IsAllowed(new Uri(netease.ImageUrl))
+            && netease.SourceUrl == "https://music.163.com/artist?id=12487174",
+            "网易云艺人资料解析真实头像与团队类型，并保留出处链接");
+
+        // VocaDB artist profile + Producer type inference
+        var vocadb = await profiles.GetAsync(new("vocadb", "artist", "144555"));
+        check(vocadb is { Name: "東京真中", ArtistType: "Person", IsSoloLike: true }
+            && vocadb.ImageUrl == "https://static.vocadb.net/img/Artist/mainOrig/144555-11.jpg"
+            && ArtworkDiskCache.IsAllowed(new Uri(vocadb.ImageUrl))
+            && vocadb.SourceUrl == "https://vocadb.net/Ar/144555",
+            "VocaDB 艺人资料解析 P主类型与官方头像并被磁盘缓存接纳");
+
+        // Multi-source exact name discovery + cross-source exclusion fallback
+        var discoveredNetease = await profiles.DiscoverByNameAsync("HOYO-MiX", null);
+        check(discoveredNetease is { Identity: { Provider: "netease", Value: "12487174" }, Profile.IsGroupLike: true },
+            "无外部 ID 艺人按精确规范化名优先命中网易云并保留团队类型");
+
+        var discoveredVoca = await profiles.DiscoverByNameAsync("東京真中",
+            ["https://p1.music.126.net/manaka.jpg", "https://p1.music.126.net/manaka-sq.jpg"]);
+        check(discoveredVoca is { Identity: { Provider: "vocadb", Value: "144555" }, Profile.ImageUrl: "https://static.vocadb.net/img/Artist/mainOrig/144555-11.jpg" },
+            "排除网易云已有图片后，精确名发现自动切换到 VocaDB 图源");
+
+        var missingDiscovery = await profiles.DiscoverByNameAsync("完全不存在的测试艺人", null);
+        check(missingDiscovery is null, "模糊或未知名称不误绑其他艺人资料");
         var credits = await musicBrainz.GetRecordingCreditsAsync(RecordingId);
         check(credits.Count == 2 && credits.Single(credit => credit.Role == "performer").Name == "测试歌手"
             && credits.Single(credit => credit.Role == "composer").ExternalIds?.Single().Value == ComposerId
@@ -89,29 +145,61 @@ internal static class OnlineArtistProfileChecks
     private sealed class Handler : HttpMessageHandler
     {
         public List<Uri> Requests { get; } = [];
-        public bool MismatchedIdentity, Oversized, NoThumbnail, FailRecording, WithLogo;
+        public bool MismatchedIdentity, Oversized, NoThumbnail, FailRecording, WithLogo, UseLinkedDeezer;
         public string ThumbnailHost = "upload.wikimedia.org";
+        public string ArtistTypeField = "";
+        public string WikidataInstanceId = "";
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var uri = request.RequestUri!; Requests.Add(uri);
             if (FailRecording && uri.AbsolutePath.Contains("/recording/"))
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            string wikidataJson = """{"entities":{"Q123":{"descriptions":{"en":{"value":"English description"},"zh-hans":{"value":"中文简介"}},"claims":{"P18":[{"rank":"deprecated","mainsnak":{"snaktype":"value","datavalue":{"value":"Deprecated.jpg"}}},{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":"Live_concert_stage.jpg"}}},{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":"Singer_portrait.jpg"}}},{"rank":"preferred","mainsnak":{"snaktype":"value","datavalue":{"value":"Preferred.jpg"}}}]}}}}""";
+            string commonsQuery = Uri.UnescapeDataString(uri.Query);
+            string commonsBody = NoThumbnail
+                ? """{"query":{"pages":[{"imageinfo":[{"url":"https://upload.wikimedia.org/huge-original.jpg"}]}]}}"""
+                : commonsQuery.Contains("File:Singer_portrait.jpg")
+                    ? """{"query":{"pages":[{"imageinfo":[{"width":900,"height":1100,"thumburl":"https://THUMBNAIL_HOST/test/512px-portrait.jpg"}]}]}}""".Replace("THUMBNAIL_HOST", ThumbnailHost)
+                    : commonsQuery.Contains("File:Live_concert_stage.jpg")
+                        ? """{"query":{"pages":[{"imageinfo":[{"width":1600,"height":700,"thumburl":"https://THUMBNAIL_HOST/test/512px-live.jpg"}]}]}}""".Replace("THUMBNAIL_HOST", ThumbnailHost)
+                        : """{"query":{"pages":[{"imageinfo":[{"thumburl":"https://THUMBNAIL_HOST/test/512px-profile.jpg","descriptionurl":"https://commons.wikimedia.org/wiki/File:Preferred.jpg"}]}]}}""".Replace("THUMBNAIL_HOST", ThumbnailHost);
             string body = uri.Host switch
             {
-                "www.wikidata.org" => """{"entities":{"Q123":{"descriptions":{"en":{"value":"English description"},"zh-hans":{"value":"中文简介"}},"claims":{"P18":[{"rank":"deprecated","mainsnak":{"snaktype":"value","datavalue":{"value":"Deprecated.jpg"}}},{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":"Normal.jpg"}}},{"rank":"preferred","mainsnak":{"snaktype":"value","datavalue":{"value":"Preferred.jpg"}}}]}}}}""",
-                "commons.wikimedia.org" => NoThumbnail
-                    ? """{"query":{"pages":[{"imageinfo":[{"url":"https://upload.wikimedia.org/huge-original.jpg"}]}]}}"""
-                    : """{"query":{"pages":[{"imageinfo":[{"thumburl":"https://THUMBNAIL_HOST/test/512px-profile.jpg","descriptionurl":"https://commons.wikimedia.org/wiki/File:Preferred.jpg"}]}]}}""".Replace("THUMBNAIL_HOST", ThumbnailHost),
-                "api.deezer.com" => """{"id":42,"name":"测试歌手","picture_big":"https://cdn-images.dzcdn.net/artist/500x500.jpg"}""",
+                "www.wikidata.org" => wikidataJson,
+                "commons.wikimedia.org" => commonsBody,
+                "api.deezer.com" when uri.AbsolutePath.Contains("/search/artist") => """{"data":[]}""",
+                "api.deezer.com" => """{"id":42,"name":"测试歌手","picture_xl":"https://cdn-images.dzcdn.net/artist/1000x1000.jpg","picture_big":"https://cdn-images.dzcdn.net/artist/500x500.jpg"}""",
+                "music.163.com" when uri.AbsolutePath.Contains("/cloudsearch/pc") => Uri.UnescapeDataString(uri.Query).Contains("HOYO-MiX")
+                    ? """{"code":200,"result":{"artists":[{"id":12487174,"name":"HOYO-MiX"}]}}"""
+                    : Uri.UnescapeDataString(uri.Query).Contains("東京真中")
+                        ? """{"code":200,"result":{"artists":[{"id":61230613,"name":"東京真中"}]}}"""
+                        : """{"code":200,"result":{"artists":[]}}""",
+                "music.163.com" when uri.AbsolutePath.Contains("/v1/artist/12487174") => """{"code":200,"artist":{"id":12487174,"name":"HOYO-MiX","briefDesc":"HOYO-MiX，原创音乐团队。","picUrl":"http://p1.music.126.net/hoyomix-banner.jpg","img1v1Url":"http://p1.music.126.net/hoyomix-sq.jpg"}}""",
+                "music.163.com" when uri.AbsolutePath.Contains("/v1/artist/61230613") => """{"code":200,"artist":{"id":61230613,"name":"東京真中","briefDesc":"日本独立音乐人。","picUrl":"https://p1.music.126.net/manaka.jpg","img1v1Url":"https://p1.music.126.net/manaka-sq.jpg"}}""",
+                "vocadb.net" when uri.AbsolutePath.Contains("/api/artists/144555") => """{"id":144555,"name":"東京真中","artistType":"Producer","description":"Vocaloid P","mainPicture":{"urlOriginal":"https://static.vocadb.net/img/Artist/mainOrig/144555-11.jpg","urlThumb":"https://static.vocadb.net/img/Artist/mainThumb/144555-11.jpg"}}""",
+                "vocadb.net" => Uri.UnescapeDataString(uri.Query).Contains("東京真中")
+                    ? """{"items":[{"id":144555,"name":"東京真中","artistType":"Producer","description":"Vocaloid P","mainPicture":{"urlOriginal":"https://static.vocadb.net/img/Artist/mainOrig/144555-11.jpg"}}]}"""
+                    : """{"items":[]}""",
                 _ when uri.AbsolutePath.Contains("/work/") => $$$$"""{"id":"{{{{WorkId}}}}","relations":[{"target-type":"artist","type":"composer","artist":{"id":"{{{{ComposerId}}}}","name":"测试作曲家"}},{"target-type":"artist","type":"composer","artist":{"id":"{{{{ComposerId}}}}","name":"测试作曲家"}},{"target-type":"artist","type":"lyricist","artist":{"id":"{{{{ArtistId}}}}","name":"测试词作者"}}]}""",
                 _ when uri.AbsolutePath.Contains("/recording/") => $$$$"""{"id":"{{{{RecordingId}}}}","artist-credit":[{"name":"测试歌手","artist":{"id":"{{{{ArtistId}}}}","name":"测试歌手"}}],"relations":[{"target-type":"work","type":"performance","work":{"id":"{{{{WorkId}}}}"}},{"target-type":"work","type":"performance","work":{"id":"{{{{WorkId}}}}"}}]}""",
-                _ => $$$$"""{"id":"{{{{(MismatchedIdentity ? ComposerId : ArtistId)}}}}","name":"测试歌手","disambiguation":"简短介绍","relations":[{"target-type":"url","type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q123"}}]}"""
+                _ => UseLinkedDeezer
+                    ? $$$$"""{"id":"{{{{(MismatchedIdentity ? ComposerId : ArtistId)}}}}","name":"测试歌手","disambiguation":"简短介绍","relations":[{"target-type":"url","type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q123"}},{"target-type":"url","type":"streaming","url":{"resource":"https://www.deezer.com/artist/42"}}]}"""
+                    : $$$$"""{"id":"{{{{(MismatchedIdentity ? ComposerId : ArtistId)}}}}","name":"测试歌手","disambiguation":"简短介绍","relations":[{"target-type":"url","type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q123"}}]}"""
             };
-            if (uri.Host == "www.wikidata.org" && WithLogo)
+            if (uri.Host == "www.wikidata.org" && (WithLogo || WikidataInstanceId.Length > 0))
             {
                 var data = System.Text.Json.Nodes.JsonNode.Parse(body)!;
-                data["entities"]!["Q123"]!["claims"]!["P154"] = System.Text.Json.Nodes.JsonNode.Parse("""[{"rank":"preferred","mainsnak":{"snaktype":"value","datavalue":{"value":"Logo.png"}}}]""");
+                if (WithLogo)
+                    data["entities"]!["Q123"]!["claims"]!["P154"] = System.Text.Json.Nodes.JsonNode.Parse("""[{"rank":"preferred","mainsnak":{"snaktype":"value","datavalue":{"value":"Logo.png"}}}]""");
+                if (WikidataInstanceId.Length > 0)
+                    data["entities"]!["Q123"]!["claims"]!["P31"] = System.Text.Json.Nodes.JsonNode.Parse("[{\"rank\":\"normal\",\"mainsnak\":{\"snaktype\":\"value\",\"datavalue\":{\"value\":{\"id\":\"" + WikidataInstanceId + "\"}}}}]");
                 body = data.ToJsonString();
+            }
+            if (uri.Host == "musicbrainz.org" && ArtistTypeField.Length > 0 && uri.AbsolutePath.Contains("/artist/"))
+            {
+                var mb = System.Text.Json.Nodes.JsonNode.Parse(body)!;
+                mb["type"] = ArtistTypeField;
+                body = mb.ToJsonString();
             }
             if (uri.Host == "commons.wikimedia.org" && Uri.UnescapeDataString(uri.Query).Contains("File:Logo.png"))
                 body = body.Replace("512px-profile.jpg", "512px-logo.png");

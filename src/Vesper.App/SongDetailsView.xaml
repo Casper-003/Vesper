@@ -3,7 +3,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="using:Vesper.App"
     Loaded="OnLoaded" Unloaded="OnUnloaded">
   <UserControl.Resources><local:BooleanToVisibilityConverter x:Key="BoolVisibility"/></UserControl.Resources>
-  <Grid x:Name="DetailsLayout" Margin="0,24,0,40" SizeChanged="OnDetailsSizeChanged">
+  <Grid x:Name="DetailsLayout" Margin="28,24,28,0" SizeChanged="OnDetailsSizeChanged">
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
     <Grid x:Name="CoverPanel" HorizontalAlignment="Center">
       <Border x:Name="CoverArt" Width="320" Height="320" VerticalAlignment="Center" CornerRadius="8" Background="{ThemeResource ControlFillColorSecondaryBrush}" PointerEntered="OnPreviewCoverEntered" PointerExited="OnPreviewCoverExited">
@@ -18,10 +18,10 @@
       <Grid VerticalAlignment="Center">
         <Grid.RenderTransform><TranslateTransform x:Name="CoverActionsOffset" Y="204"/></Grid.RenderTransform>
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <Button Width="44" Height="40" Padding="0" Click="OnFavorite" ToolTipService.ToolTip="{Binding FavoriteHint}" AutomationProperties.Name="{Binding FavoriteHint}"><FontIcon Glyph="{Binding FavoriteGlyph}" FontSize="20"/></Button>
-        <Button Grid.Column="2" Width="44" Height="40" Padding="0" Click="OnQueue" IsEnabled="{Binding IsAvailable}" ToolTipService.ToolTip="加入待播" AutomationProperties.Name="加入待播"><FontIcon Glyph="&#xE710;" FontSize="20"/></Button>
+        <Button Width="40" Height="36" Padding="0" Style="{StaticResource SubtleButtonStyle}" CornerRadius="{ThemeResource ControlCornerRadius}" Click="OnFavorite" ToolTipService.ToolTip="{Binding FavoriteHint}" AutomationProperties.Name="{Binding FavoriteHint}"><FontIcon Glyph="{Binding FavoriteGlyph}" FontSize="16"/></Button>
+        <Button Grid.Column="2" Width="40" Height="36" Padding="0" Style="{StaticResource SubtleButtonStyle}" CornerRadius="{ThemeResource ControlCornerRadius}" Click="OnQueue" IsEnabled="{Binding IsAvailable}" ToolTipService.ToolTip="加入待播" AutomationProperties.Name="加入待播"><FontIcon Glyph="&#xE710;" FontSize="16"/></Button>
       </Grid>
-      <TextBlock Text="{Binding UnavailableLabel}" VerticalAlignment="Bottom" Margin="0,0,0,4" TextWrapping="Wrap" Visibility="{Binding IsUnavailable, Converter={StaticResource BoolVisibility}}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+      <TextBlock Text="{Binding UnavailableLabel}" VerticalAlignment="Bottom" Margin="0,0,0,16" TextWrapping="Wrap" Visibility="{Binding IsUnavailable, Converter={StaticResource BoolVisibility}}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
     </Grid>
     <ScrollViewer x:Name="DetailsScroll" Grid.Column="1" Margin="24,0,0,0" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
       <StackPanel Spacing="24" Padding="0,0,12,24">

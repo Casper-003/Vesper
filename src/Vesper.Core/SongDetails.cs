@@ -90,7 +90,14 @@ public sealed record SongDetails(SongMetadata? Local = null, SongMetadata? Onlin
             }
         }
         if (!credits.Any(credit => credit.Role == "performer") && result.Artist.Length > 0)
-            credits.Add(new(result.Artist, ExternalIds: ids.Where(id => id.Kind == "artist").ToArray()));
+        {
+            var performers = ArtistNameSplitter.Split(result.Artist);
+            if (performers.Count <= 1)
+                credits.Add(new(performers.Count == 1 ? performers[0] : result.Artist, ExternalIds: ids.Where(id => id.Kind == "artist").ToArray()));
+            else
+                foreach (string performer in performers)
+                    credits.Add(new(performer));
+        }
         return result with
         {
             AlbumArtist = albumSource?.AlbumArtist ?? "",

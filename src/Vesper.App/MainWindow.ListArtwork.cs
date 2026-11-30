@@ -19,9 +19,10 @@ public sealed partial class MainWindow
     private void ObserveSongRowArtwork(FrameworkElement row)
     {
         if (!row.IsLoaded) { ForgetSongRowArtwork(row); return; }
-        if (artworkRows.TryGetValue(row, out var previous) && ReferenceEquals(previous.Song, row.DataContext)) return;
+        var song = row.DataContext as LibrarySongItem ?? (row.DataContext as SearchResultRow)?.Song;
+        if (artworkRows.TryGetValue(row, out var previous) && ReferenceEquals(previous.Song, song)) return;
         ForgetSongRowArtwork(row);
-        if (row.DataContext is not LibrarySongItem song) return;
+        if (song is null) return;
         PropertyChangedEventHandler handler = (_, args) =>
         {
             if (args.PropertyName is nameof(LibrarySongItem.ArtworkIdentity) or nameof(LibrarySongItem.CoverUrl))

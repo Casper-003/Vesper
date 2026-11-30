@@ -62,10 +62,16 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     }
     public bool CanManage => initialized && !ReadOnly && !ChoosingDirectory && !disposed;
     public bool HasProblem => Problem.Length > 0;
+    public bool ProblemIsTransient { get; private set; }
     public string Problem
     {
         get => problem;
-        private set { problem = value; Notify(); Notify(nameof(HasProblem)); NotifyActivity(); }
+        private set
+        {
+            problem = value;
+            if (problem.Length == 0) ProblemIsTransient = false;
+            Notify(); Notify(nameof(HasProblem)); NotifyActivity();
+        }
     }
     public string Status { get => status; private set { status = value; Notify(); } }
     public bool ShowHomeHint => initialized && !Busy && !ReadOnly && availableCount == 0;
@@ -379,7 +385,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         catch (Exception ex) { ReportProblem($"待播队列保存失败：{ex.Message}"); return false; }
     }
 
-    public void ReportProblem(string message) { Problem = message; Status = "操作未完成"; }
+    public void ReportProblem(string message) { ProblemIsTransient = false; Problem = message; Status = "操作未完成"; }
+    public void ReportNotice(string message) { ProblemIsTransient = true; Problem = message; }
+    public void ClearProblem() { if (Problem.Length == 0) return; ProblemIsTransient = false; Problem = ""; }
 
     public void BeginMetadataRead()
     { metadataReads++; Notify(nameof(HasBackgroundActivity)); Notify(nameof(Idle)); NotifyActivity(); }

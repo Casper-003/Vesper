@@ -21,7 +21,7 @@
     </Style>
   </UserControl.Resources>
   <Grid x:Name="EntityPage" SizeChanged="OnPageSizeChanged">
-    <ListView x:Name="EntitySongs" Margin="24,48,24,12" SelectionMode="None"
+    <ListView x:Name="EntitySongs" Margin="24,48,24,0" Padding="0,0,0,12" SelectionMode="None"
         IsItemClickEnabled="True" ItemClick="OnSongClick" ItemContainerStyle="{StaticResource EntitySongContainerStyle}"
         ScrollViewer.IsScrollInertiaEnabled="True" ScrollViewer.IsDeferredScrollingEnabled="False"
         ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -101,6 +101,24 @@
     </ListView>
     <Grid x:Name="EntityHeroLayer" Height="260" VerticalAlignment="Top" IsHitTestVisible="False">
       <Grid Background="{StaticResource EntityHeroBrush}"/>
+      <Border x:Name="EntityBannerHost" CornerRadius="8,8,0,0" Visibility="Collapsed" IsHitTestVisible="False">
+        <Grid>
+          <Image x:Name="EntityBannerAmbientImage" Stretch="UniformToFill" Visibility="Collapsed"/>
+          <Canvas x:Name="EntityBannerCanvas">
+            <Image x:Name="EntityBannerImage" Stretch="Fill"/>
+          </Canvas>
+          <Border x:Name="EntityBannerScrim">
+            <Border.Background>
+              <LinearGradientBrush x:Name="EntityBannerScrimBrush" StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Color="#24000000" Offset="0.0"/>
+                <GradientStop Color="#0A000000" Offset="0.38"/>
+                <GradientStop Color="#6E000000" Offset="0.72"/>
+                <GradientStop Color="#B8000000" Offset="1.0"/>
+              </LinearGradientBrush>
+            </Border.Background>
+          </Border>
+        </Grid>
+      </Border>
       <Border x:Name="EntityCoverFrame" Width="240" Height="240" Margin="32,24,0,0"
           HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="4"
           Background="{ThemeResource ControlFillColorSecondaryBrush}">
@@ -114,10 +132,30 @@
         <TextBlock x:Name="EntityHeroTitle" Canvas.Left="0" FontSize="56" LineHeight="68"
             FontWeight="Bold" Foreground="White" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"/>
       </Canvas>
+      <TextBlock x:Name="EntityHeroTitleExpanded" FontSize="56" LineHeight="68"
+          FontWeight="Bold" Foreground="White" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"
+          HorizontalAlignment="Left" VerticalAlignment="Top" Opacity="0" IsHitTestVisible="False"/>
+      <TextBlock x:Name="EntityHeroTitleCompact" FontSize="24" LineHeight="29"
+          FontWeight="Bold" Foreground="White" MaxLines="1" TextTrimming="CharacterEllipsis"
+          HorizontalAlignment="Left" VerticalAlignment="Top" Margin="16,11,32,0" Opacity="0" IsHitTestVisible="False"/>
       <TextBlock x:Name="EntitySubtitle" Margin="196,0,32,0" FontSize="14" Foreground="White"
           HorizontalAlignment="Left" TextAlignment="Left" VerticalAlignment="Top"
           TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
     </Grid>
+    <StackPanel x:Name="EntityHeroActions" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top"
+        Margin="0,8,22,0" Visibility="Collapsed">
+      <Button x:Name="RefreshArtistPhotoButton" Width="34" Height="34" Padding="0" Style="{StaticResource SubtleButtonStyle}"
+          Click="OnRefreshArtistPhotoClicked" ToolTipService.ToolTip="刷新头像 / 重新选图" AutomationProperties.Name="刷新艺人头像">
+        <Grid>
+          <Border x:Name="RefreshArtistPhotoBackdrop" Width="34" Height="34" CornerRadius="17"
+              Background="#5C000000" Visibility="Collapsed" IsHitTestVisible="False"/>
+          <FontIcon x:Name="RefreshArtistPhotoGlyph" Glyph="&#xE72C;" FontSize="15"/>
+          <FontIcon x:Name="RefreshArtistPhotoBannerGlyph" Glyph="&#xE72C;" FontSize="15"
+              Foreground="White" Visibility="Collapsed" IsHitTestVisible="False"/>
+          <ProgressRing x:Name="RefreshArtistPhotoRing" Width="16" Height="16" IsActive="False" Visibility="Collapsed"/>
+        </Grid>
+      </Button>
+    </StackPanel>
     <Grid x:Name="EntityScrollRail" Width="16" HorizontalAlignment="Right" Background="Transparent" Visibility="Collapsed">
       <primitives:ScrollBar x:Name="EntityScrollBar" Margin="1,0" Orientation="Vertical"
           IndicatorMode="None" IsTabStop="False" AutomationProperties.Name="详情滚动条"/>

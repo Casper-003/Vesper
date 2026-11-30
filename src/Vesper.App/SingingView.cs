@@ -35,17 +35,20 @@ internal sealed class SingingView : UserControl, IDisposable
     private readonly Image firstFrame = new() { Stretch = Stretch.Uniform, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
     private readonly FoliaLyricsStage lyricsStage = new() { Visibility = Visibility.Collapsed };
     private readonly Grid layout = new() { Background = new SolidColorBrush(Colors.Black) };
-    private readonly Grid toolbar = new() { RowSpacing = 12, Margin = new Thickness(32, 0, 32, 28), VerticalAlignment = VerticalAlignment.Bottom };
-    internal readonly Slider Progress = new SeekSlider { Minimum = 0, Maximum = 1, HorizontalAlignment = HorizontalAlignment.Stretch };
-    private readonly ProgressBar readOnlyProgress = new() { Minimum = 0, Maximum = 1, Height = 4, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock elapsed = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock duration = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
-    internal readonly Button Back = GlassButton("\uE72B", "返回选歌");
-    internal readonly Button Pause = GlassButton("\uE769", "暂停演唱");
-    internal readonly Button Next = GlassButton("\uE893", "切歌");
-    internal readonly Button LyricsButton = GlassButton("\uE90B", "匹配/修改歌词");
-    internal readonly Button MixerButton = GlassButton("\uE9E9", "调音");
-    internal readonly Button ExitButton = GlassButton("\uE8BB", "退出本场");
+    private readonly Border toolbarBackdrop = new() { Height = 160, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
+    private readonly Grid toolbar = new() { RowSpacing = 10, Margin = new Thickness(32, 0, 32, 24), VerticalAlignment = VerticalAlignment.Bottom };
+    internal readonly Slider Progress = new SeekSlider { Minimum = 0, Maximum = 1, HorizontalAlignment = HorizontalAlignment.Stretch, IsThumbToolTipEnabled = true };
+    private readonly ProgressBar readOnlyProgress = new() { Minimum = 0, Maximum = 1, Height = 4, CornerRadius = new CornerRadius(2), VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock elapsed = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF)) };
+    private readonly TextBlock duration = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Foreground = new SolidColorBrush(Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF)) };
+    private readonly TextBlock songTitleText = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Colors.White), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
+    private readonly TextBlock songArtistText = new() { FontSize = 12, Foreground = new SolidColorBrush(Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF)), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1, Visibility = Visibility.Collapsed };
+    internal readonly Button Back = FluentIconButton("\uE72B", "返回选歌");
+    internal readonly Button Pause = PrimaryPlayButton("\uE769", "暂停演唱");
+    internal readonly Button Next = FluentIconButton("\uE893", "切歌");
+    internal readonly Button LyricsButton = FluentIconButton("\uE90B", "匹配/修改歌词");
+    internal readonly Button MixerButton = FluentIconButton("\uE9E9", "调音");
+    internal readonly Button ExitButton = FluentIconButton("\uE8BB", "退出本场");
     internal readonly Button Start = new() { Content = "开始演唱", HorizontalAlignment = HorizontalAlignment.Center, MinWidth = 120 };
     private readonly TextBlock waitingTitle = new() { FontSize = 28, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center };
     private readonly TextBlock waitingText = new() { FontSize = 16, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 560 };
@@ -106,28 +109,52 @@ internal sealed class SingingView : UserControl, IDisposable
         layout.Children.Add(Video); layout.Children.Add(firstFrame); layout.Children.Add(lyricsStage);
         waiting.Children.Add(loading); waiting.Children.Add(waitingTitle); waiting.Children.Add(waitingText); waiting.Children.Add(Start);
         layout.Children.Add(waiting);
+        var backdropGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+        backdropGrad.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x00, 0, 0, 0), Offset = 0.0 });
+        backdropGrad.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x88, 0, 0, 0), Offset = 0.55 });
+        backdropGrad.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xD8, 0, 0, 0), Offset = 1.0 });
+        toolbarBackdrop.Background = backdropGrad;
+        layout.Children.Add(toolbarBackdrop);
+
+        Typography.SetNumeralAlignment(elapsed, FontNumeralAlignment.Tabular);
+        Typography.SetNumeralAlignment(duration, FontNumeralAlignment.Tabular);
         toolbar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         toolbar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var timeline = new Grid { ColumnSpacing = 16 };
-        timeline.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
+        var timeline = new Grid { ColumnSpacing = 12 };
+        timeline.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
         timeline.ColumnDefinitions.Add(new ColumnDefinition());
-        timeline.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
+        timeline.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
         var track = new Grid(); track.Children.Add(readOnlyProgress); track.Children.Add(Progress);
         timeline.Children.Add(elapsed); Grid.SetColumn(track, 1); timeline.Children.Add(track);
         Grid.SetColumn(duration, 2); timeline.Children.Add(duration); toolbar.Children.Add(timeline);
-        var buttons = new Grid();
-        for (int i = 0; i < 3; i++) buttons.ColumnDefinitions.Add(new ColumnDefinition());
-        Back.HorizontalAlignment = HorizontalAlignment.Left; buttons.Children.Add(Back);
-        var central = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 28, HorizontalAlignment = HorizontalAlignment.Center };
+
+        var buttons = new Grid { ColumnSpacing = 16 };
+        buttons.ColumnDefinitions.Add(new ColumnDefinition());
+        buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        buttons.ColumnDefinitions.Add(new ColumnDefinition());
+
+        var songInfoPanel = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        songInfoPanel.Children.Add(songTitleText);
+        songInfoPanel.Children.Add(songArtistText);
+        var leftGroup = new Grid { ColumnSpacing = 10, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+        leftGroup.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        leftGroup.ColumnDefinitions.Add(new ColumnDefinition());
+        leftGroup.Children.Add(Back);
+        Grid.SetColumn(songInfoPanel, 1);
+        leftGroup.Children.Add(songInfoPanel);
+        buttons.Children.Add(leftGroup);
+
+        var central = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         central.Children.Add(Pause); central.Children.Add(Next); Grid.SetColumn(central, 1); buttons.Children.Add(central);
-        var rightTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, VerticalAlignment = VerticalAlignment.Center };
+
+        var rightTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         LyricsButton.Visibility = Visibility.Collapsed;
         rightTools.Children.Add(LyricsButton);
         rightTools.Children.Add(MixerButton);
         var exitSeparator = new Border
         {
-            Width = 1, Height = 24, CornerRadius = new CornerRadius(0.5),
-            Background = toolbarDividerBrush, Margin = new Thickness(16, 0, 16, 0),
+            Width = 1, Height = 20, CornerRadius = new CornerRadius(0.5),
+            Background = toolbarDividerBrush, Margin = new Thickness(10, 0, 10, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
         var rightGroup = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
@@ -187,14 +214,7 @@ internal sealed class SingingView : UserControl, IDisposable
         AutomationProperties.SetName(Progress, "演唱进度");
         AutomationProperties.SetName(readOnlyProgress, "演唱进度，仅显示");
         AutomationProperties.SetName(this, "演唱界面");
-        foreach (var button in new[] { Back, Pause, Next, LyricsButton, MixerButton, ExitButton, Start })
-        {
-            button.Background = Material(); button.BorderThickness = new Thickness(0);
-            foreach (string state in new[] { "ButtonBackground", "ButtonBackgroundPointerOver", "ButtonBackgroundPressed", "ButtonBackgroundDisabled" })
-                button.Resources[state] = Material();
-            foreach (string state in new[] { "ButtonBorderBrush", "ButtonBorderBrushPointerOver", "ButtonBorderBrushPressed", "ButtonBorderBrushDisabled" })
-                button.Resources[state] = new SolidColorBrush(Colors.Transparent);
-        }
+        ConfigureFluentToolbarStyles();
     }
 
     internal void BindMonitoring(MonitoringPanel controller)
@@ -638,6 +658,77 @@ internal sealed class SingingView : UserControl, IDisposable
         }
     }
 
+    private void ConfigureFluentToolbarStyles()
+    {
+        Start.Style = Application.Current.Resources["AccentButtonStyle"] as Style;
+
+        // 无外圈标准 Fluent 透明图标按钮（参考 Windows Media Player 底栏）
+        var subtleNormal = new SolidColorBrush(Colors.Transparent);
+        var subtleHover = new SolidColorBrush(Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF));
+        var subtlePressed = new SolidColorBrush(Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF));
+        var subtleDisabled = new SolidColorBrush(Colors.Transparent);
+        var transparentBrush = new SolidColorBrush(Colors.Transparent);
+
+        foreach (var button in new[] { Back, Next, LyricsButton, MixerButton })
+            ApplyFluentIconButtonResources(button, subtleNormal, subtleHover, subtlePressed, subtleDisabled, transparentBrush);
+
+        ApplyFluentIconButtonResources(
+            ExitButton,
+            subtleNormal,
+            new SolidColorBrush(Color.FromArgb(0x36, 0xE8, 0x11, 0x23)),
+            new SolidColorBrush(Color.FromArgb(0x24, 0xE8, 0x11, 0x23)),
+            subtleDisabled,
+            transparentBrush);
+
+        // 标准 Fluent 圆形主播放/暂停钮
+        var playNormal = new SolidColorBrush(Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF));
+        var playHover = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+        var playPressed = new SolidColorBrush(Color.FromArgb(0xD8, 0xE8, 0xE8, 0xEC));
+        var playDisabled = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
+        var playForeground = new SolidColorBrush(Color.FromArgb(0xFF, 0x14, 0x16, 0x1A));
+        var playDisabledFg = new SolidColorBrush(Color.FromArgb(0x70, 0x14, 0x16, 0x1A));
+
+        Pause.Background = playNormal;
+        Pause.Foreground = playForeground;
+        Pause.BorderThickness = new Thickness(0);
+        Pause.Resources["ButtonBackground"] = playNormal;
+        Pause.Resources["ButtonBackgroundPointerOver"] = playHover;
+        Pause.Resources["ButtonBackgroundPressed"] = playPressed;
+        Pause.Resources["ButtonBackgroundDisabled"] = playDisabled;
+        Pause.Resources["ButtonForeground"] = playForeground;
+        Pause.Resources["ButtonForegroundPointerOver"] = playForeground;
+        Pause.Resources["ButtonForegroundPressed"] = playForeground;
+        Pause.Resources["ButtonForegroundDisabled"] = playDisabledFg;
+        Pause.Resources["ButtonBorderBrush"] = transparentBrush;
+        Pause.Resources["ButtonBorderBrushPointerOver"] = transparentBrush;
+        Pause.Resources["ButtonBorderBrushPressed"] = transparentBrush;
+        Pause.Resources["ButtonBorderBrushDisabled"] = transparentBrush;
+
+        Progress.Resources["SliderTrackFill"] = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
+        Progress.Resources["SliderTrackFillPointerOver"] = new SolidColorBrush(Color.FromArgb(0x58, 0xFF, 0xFF, 0xFF));
+        Progress.Resources["SliderTrackFillPressed"] = new SolidColorBrush(Color.FromArgb(0x58, 0xFF, 0xFF, 0xFF));
+    }
+
+    private static void ApplyFluentIconButtonResources(
+        Button button,
+        Brush normal,
+        Brush hover,
+        Brush pressed,
+        Brush disabled,
+        Brush border)
+    {
+        button.Background = normal;
+        button.BorderThickness = new Thickness(0);
+        button.Resources["ButtonBackground"] = normal;
+        button.Resources["ButtonBackgroundPointerOver"] = hover;
+        button.Resources["ButtonBackgroundPressed"] = pressed;
+        button.Resources["ButtonBackgroundDisabled"] = disabled;
+        button.Resources["ButtonBorderBrush"] = border;
+        button.Resources["ButtonBorderBrushPointerOver"] = border;
+        button.Resources["ButtonBorderBrushPressed"] = border;
+        button.Resources["ButtonBorderBrushDisabled"] = border;
+    }
+
     internal static AcrylicBrush CreateGlassMaterial() => Material();
 
     private static AcrylicBrush Material() => new()
@@ -646,19 +737,36 @@ internal sealed class SingingView : UserControl, IDisposable
         TintLuminosityOpacity = .5, AlwaysUseFallback = false,
         FallbackColor = Windows.UI.Color.FromArgb(255, 48, 48, 52)
     };
-    private static Button GlassButton(string glyph, string name)
+    private static Button FluentIconButton(string glyph, string name)
     {
-        var button = new Button { Width = 52, Height = 52, Padding = new Thickness(0), CornerRadius = new CornerRadius(26),
-            Content = new FontIcon { Glyph = glyph, FontSize = 21 } };
+        var button = new Button { Width = 38, Height = 38, Padding = new Thickness(0), CornerRadius = new CornerRadius(6),
+            Content = new FontIcon { Glyph = glyph, FontSize = 16 } };
         AutomationProperties.SetName(button, name); ToolTipService.SetToolTip(button, name);
         return button;
     }
-    public void Interact() { lastInteraction = Environment.TickCount64; toolbar.Visibility = Visibility.Visible; lyricsStage.SetChromeVisible(true); }
+    private static Button PrimaryPlayButton(string glyph, string name)
+    {
+        var button = new Button { Width = 44, Height = 44, Padding = new Thickness(0), CornerRadius = new CornerRadius(22),
+            Content = new FontIcon { Glyph = glyph, FontSize = 18 } };
+        AutomationProperties.SetName(button, name); ToolTipService.SetToolTip(button, name);
+        return button;
+    }
+    public void Interact() { lastInteraction = Environment.TickCount64; toolbar.Visibility = Visibility.Visible; toolbarBackdrop.Visibility = Visibility.Visible; lyricsStage.SetChromeVisible(true); }
     private void RefreshVisibility()
     {
         bool visible = !active || pinned || dragging || keyboardInControls || mixerOpen || Environment.TickCount64 - lastInteraction < 3000;
-        toolbar.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        var vis = visible ? Visibility.Visible : Visibility.Collapsed;
+        toolbar.Visibility = vis;
+        toolbarBackdrop.Visibility = vis;
         lyricsStage.SetChromeVisible(visible);
+    }
+    internal void UpdateSongInfo(string title, string artist)
+    {
+        songTitleText.Text = title;
+        songTitleText.Visibility = string.IsNullOrWhiteSpace(title) ? Visibility.Collapsed : Visibility.Visible;
+        bool hasArtist = !string.IsNullOrWhiteSpace(artist) && !string.Equals(artist, "未知艺人", StringComparison.Ordinal);
+        songArtistText.Text = hasArtist ? artist : "";
+        songArtistText.Visibility = hasArtist ? Visibility.Visible : Visibility.Collapsed;
     }
     public void SetActive(bool value)
     {
@@ -703,7 +811,7 @@ internal sealed class SingingView : UserControl, IDisposable
         string label = paused ? "继续演唱" : "暂停演唱";
         if (pauseLabel != label)
         {
-            pauseLabel = label; Pause.Content = new FontIcon { Glyph = paused ? "\uE768" : "\uE769", FontSize = 21 };
+            pauseLabel = label; Pause.Content = new FontIcon { Glyph = paused ? "\uE768" : "\uE769", FontSize = 18 };
             AutomationProperties.SetName(Pause, label); ToolTipService.SetToolTip(Pause, label);
         }
         waiting.Visibility = !hasSong || preparing && !ready ? Visibility.Visible : Visibility.Collapsed;

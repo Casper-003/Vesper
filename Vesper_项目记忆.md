@@ -1,22 +1,21 @@
 # Vesper 接续摘要
 
-更新：2026-11-30。默认只补读本摘要；规则查相关模块，详细证据按需查 [验证记录](docs/验证记录.md)。
+更新：2026-11-30。默认只补读本摘要；规则按需查相关模块，当前总路线图见 [M09](docs/modules/M09.md)，显式问题清单见 [问题汇总](docs/问题汇总.md)。
 
 ## 当前状态
 
-- Windows 家庭 KTV，C# / .NET / WinUI 3 / MVVM / Fluent；不改用 MD3 或 Flutter。目标优先打通“本地找歌 → 排队 → 全屏真好唱”。
-- 已接入：导航历史、搜索框即时切页、外侧贴右“左括号”式右侧双栏、本地视频演唱与无 MV `folia-major` WebView2 全屏歌词舞台、歌曲详情前台预览、曲库/扫描/收藏/联网资料与歌词、搜索与后台索引、队列整理/持久化、艺人/专辑页。
-- 本轮完成（`homepage-rebuild`：2026-11-26 壳与大横栏重构＋2026-11-29 首页原生列表＋2026-11-30 **M09 Phase 1 & Phase 2**）：①真 Mica 无外框壳与透明消融 `0.382` 大横栏、首页上划落位 `16:9` 播放入口＋左 Win11 原生 2 组 6 条列表＋右吸顶待播；②**O1.1** 全屏底栏磨砂「调音」按钮与原生亚克力实时调音 Flyout（BGM/MIC/静音/耳返/33ms 试麦电平，打开时暂停底栏自动隐藏）；③**O1.2** 非首页右侧收起窄条常态低对比度图标与待播数量角标（悬停 120ms 交叉淡入 `<` 与 220ms 预览）；④**O1.3** 移除设置页 `LinkRightPanelsSwitch`，右侧双栏默认固定联动；⑤**O2.1** 首页可点击 `AudioStatusBar` 直达设置页「音频诊断与进阶」并重构 `MonitoringPanel` 去除重复日常表单；⑥**O2.2–O2.3** 固定首页骨架＋空库顶部「添加歌曲文件夹」一键引导条。上述均已通过 Debug x64 零警告零错误构建、`Vesper.Core.Checks` 与隔离 UI 检查（尚未人工实机验收）。
-- 未接入（下一里程碑）：[M09](docs/modules/M09.md) **Phase 3** KTV 核心音频 DSP 与统一软件混音管线（O3.1 原/伴唱切换、O3.2 实时人声混响、O3.3 伴奏实时升降调、O3.4 统一 float32 软件混音器）及 **Phase 4** WASAPI 独占混音／ASIO 与发布验收。
+- Windows 家庭 KTV，C# / .NET / WinUI 3 / MVVM / Fluent；目标打通“本地找歌 → 排队 → 全屏真好唱”。
+- 已接入：真 Mica 无外框壳与 `0.382` 透明消融大横栏、首页上划落位 `16:9` 舞台（矢量 Vesper Logo 空态）＋左 Win11 原生 2 组 6 条列表＋右吸顶待播＋空库顶部导歌引导、非首页左括号式右侧双栏（常态弱提示角标＋固定联动）、导航历史、搜索即时切页、详情前台预览、曲库/扫描/收藏/联网资料与多源歌词、本地视频演唱与 `folia-major` 全屏歌词舞台＋底栏实时调音 Flyout。
+- **2026-11-30 完成并验证**：①重构 9 层像素对齐 `Vesper.ico` 与双态 `VesperMono.ico`，接入 `SetTaskbarIcon(256)`/`SetTitleBarIcon` 修复清晰度；②完成 [M09](docs/modules/M09.md) **Phase 3（O3.1–O3.4）全量实现**（Mica 四角圆角画布、紧凑顶栏、全站爱心/Fluent 按钮、系统托盘驻留、Fluent 播控栏、`FoliaFluidBackground` 5 层渐变）；③完成 **艺人详情大横栏平铺＋离线人物识别自适应排版、多源扩展与搜索页图片补齐**——团体走无小圆头像大横栏（`FaceDetector`＋显著性智能缩放与左右羽化＋低分辨盒式模糊背景延展，单人保留小圆头像，未知按宽高比兜底）；打开艺人页优先按需刷新（v3）；接入网易云（`netease`）与 VocaDB（`vocadb`）图源及按精确名多源发现；新增 `ArtistNameSplitter` 拆分多艺人同时保护 `AC/DC` 等斜杠乐队；补齐搜索页艺人/专辑/歌曲封面；底部 `InfoBar` 支持手动关闭且瞬态提示 4.5s 自动消失——Debug x64 0w/0e、`Core.Checks` 443/443、`ARTWORK`(17/17)/`COLOR`(31/31)/`PAGE`(25/25) 全过（`SEARCH` 22/23，留 1 项 11-16 旧 `SearchEntryChecks` 断言未改写）。
+- 未接入（下一里程碑）：[M09](docs/modules/M09.md) **Phase 4**（原/伴唱切换、实时人声混响、伴奏升降调与统一 float32 软件混音管线）→ **Phase 5**（后端收敛、遗留缺口评估与首发打包验收）。
 
 ## 从这里接续
 
-- 当前位于 `homepage-rebuild` 分支（本地已合入 M09 Phase 1–2 与文档更新，**未推送远端**）：待用户实机目视与真机音频验收（真 Mica 壳、首页大横栏落位与原生列表、空库引导、右侧窄条弱提示、首页状态栏直达设置诊断、全屏实时调音 Flyout）并确认推送；验收后推进 **M09 Phase 3**（KTV 音频 DSP 与统一软件混音管线）。
-- 已接入 M02 页面准备后展示、固定专辑封面、# 曲序／多盘；快速跨行高亮迟钝继续搁置，勿默认追修。
+- 当前位于 `homepage-rebuild` 分支（本阶段代码修改、单元测试与文档/归档整理**已提交并推送至 `origin/homepage-rebuild`**）：待用户实机视觉/音频验收；下一步按 [M09](docs/modules/M09.md) 推进 **Phase 4**（O4.1–O4.4 KTV 音频内核）。
+- 明确暂缓 / 搁置：M06 手机点歌（首版不做）、一级导航「创作」、快速跨行高亮迟钝、整库 B 站 MV 自动爬虫。
 
 ## 规则入口
 
-- [M01 主界面](docs/modules/M01.md)：`32px` 标题栏、无外框真 Mica 壳、左括号式贴右双栏（常态弱提示与固定联动）、首页 `0.382` 大横栏＋上划落位 `16:9` 舞台＋左原生列表＋空库引导＋右吸顶待播。
-- [M02 曲库与搜索](docs/modules/M02.md)、[M03 队列](docs/modules/M03.md)：默认暂停整库 B 站 MV 爬虫；搜索无预选模式，同查歌曲/艺人/专辑。
-- [M04 演唱](docs/modules/M04.md)、[M05 预览](docs/modules/M05.md)、[M07 歌词](docs/modules/M07.md)、[M08 音频控制](docs/modules/M08.md)：详情前台预览、Folia 全屏舞台、全屏实时调音 Flyout、首页／设置音频解耦与 WASAPI 共享返听。
-- [M09 优化措施](docs/modules/M09.md)：Phase 0–2 已实现并经自动检查（待实机验收），Phase 3–4 路线图；详见 [模块索引](docs/模块划分.md) 与 [开发与调试](docs/开发与调试.md)。
+- [M01 主界面](docs/modules/M01.md)、[M02 曲库与搜索](docs/modules/M02.md)、[M03 队列](docs/modules/M03.md)、[M04 演唱](docs/modules/M04.md)
+- [M05 预览](docs/modules/M05.md)、[M07 歌词](docs/modules/M07.md)、[M08 音频控制](docs/modules/M08.md)、[M09 开发计划](docs/modules/M09.md)
+- 按需工具文档：[问题汇总](docs/问题汇总.md)、[开发与调试](docs/开发与调试.md)、[验证记录](docs/验证记录.md)（`docs/archive/` 与 `third_party/` 默认不读）

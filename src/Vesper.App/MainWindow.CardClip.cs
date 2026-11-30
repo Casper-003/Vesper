@@ -19,7 +19,7 @@ public sealed partial class MainWindow
         if (browserCardHostClipGeometry is null)
         {
             browserCardHostClipGeometry = visual.Compositor.CreateRoundedRectangleGeometry();
-            browserCardHostClipGeometry.CornerRadius = Vector2.Zero;
+            browserCardHostClipGeometry.CornerRadius = new Vector2(8f);
             browserCardHostGeometricClip = visual.Compositor.CreateGeometricClip(browserCardHostClipGeometry);
         }
         visual.Clip = browserCardHostGeometricClip;
@@ -45,7 +45,7 @@ public sealed partial class MainWindow
         if (browserContentClipGeometry is null)
         {
             browserContentClipGeometry = visual.Compositor.CreateRoundedRectangleGeometry();
-            browserContentClipGeometry.CornerRadius = Vector2.Zero;
+            browserContentClipGeometry.CornerRadius = new Vector2(8f);
             browserContentGeometricClip = visual.Compositor.CreateGeometricClip(browserContentClipGeometry);
         }
         visual.Clip = browserContentGeometricClip;

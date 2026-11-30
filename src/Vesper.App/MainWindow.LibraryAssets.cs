@@ -124,12 +124,25 @@ public sealed partial class MainWindow
         }
     }
 
+    private static MusicExternalId DiscoveredArtistKey(string artistId) => new("vesper", "artist", artistId);
+
+    private CachedArtistProfile[] GetAllCachedArtistProfiles(CatalogArtist artist) =>
+        artist.ExternalIds.Append(DiscoveredArtistKey(artist.Id))
+            .Select(viewModel.GetCachedArtistProfile)
+            .OfType<CachedArtistProfile>()
+            .OrderByDescending(cached => cached.CheckedAt)
+            .ThenByDescending(cached => cached.ImageLookupVersion)
+            .ToArray();
+
     private object? GetArtistImage(CatalogArtist artist, bool preferLogo = false) => GetArtistImage(artist, preferLogo, out _);
 
     private object? GetArtistImage(CatalogArtist artist, bool preferLogo, out bool isLogo)
     {
         isLogo = false;
-        var profiles = artist.ExternalIds.Select(viewModel.GetCachedArtistProfile).Select(value => value?.Profile).OfType<ArtistProfile>().ToArray();
+        var profiles = GetAllCachedArtistProfiles(artist)
+            .Select(cached => cached.Profile)
+            .OfType<ArtistProfile>()
+            .ToArray();
         var candidates = (preferLogo ? profiles.Select(profile => (Url: profile.LogoUrl, Logo: true)) : [])
             .Concat(profiles.Select(profile => (Url: profile.ImageUrl, Logo: false)));
         bool requested = false;
@@ -165,12 +178,21 @@ public sealed partial class MainWindow
             if (closed || artistImages.ContainsKey(path)) return;
             if (!await Task.Run(() => File.Exists(path) && new FileInfo(path).Length is > 0 and <= ArtworkDiskCache.MaximumBytes)) return;
             byte[] bytes = await File.ReadAllBytesAsync(path, metadataCancellation.Token);
-            uint swatch = await ReadArtworkSwatchAsync(bytes, metadataCancellation.Token);
-            var image = new BitmapImage { DecodePixelWidth = 600, DecodePixelHeight = 600 };
+            var analysis = await AnalyzeArtistArtworkAsync(bytes, metadataCancellation.Token);
+            var image = new BitmapImage();
+            if (analysis.PixelWidth >= analysis.PixelHeight && analysis.PixelWidth > 1600) image.DecodePixelWidth = 1600;
+            else if (analysis.PixelHeight > 1600) image.DecodePixelHeight = 1600;
             using var source = new MemoryStream(bytes).AsRandomAccessStream();
             await image.SetSourceAsync(source);
             if (closed) return;
-            RememberArtworkSwatch(image, swatch);
+            var ambient = analysis.AmbientBgra is { Length: > 0 }
+                ? CreateWriteableBitmap(analysis.AmbientBgra, analysis.AmbientWidth, analysis.AmbientHeight)
+                : null;
+            var feathered = analysis.FeatheredBgra is { Length: > 0 }
+                ? CreateWriteableBitmap(analysis.FeatheredBgra, analysis.FeatheredWidth, analysis.FeatheredHeight)
+                : null;
+            RememberArtworkSwatch(image, analysis.Swatch, analysis.PixelWidth, analysis.PixelHeight,
+                analysis.Subject, ambient, feathered);
             if (artistImages.Count >= 8) artistImages.Remove(artistImages.Keys.First());
             artistImages[path] = image;
             artistImageRetries.Remove(path);

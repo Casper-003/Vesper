@@ -112,7 +112,7 @@ public sealed partial class MainWindow
                     failures.Add("Hovering an expanded card must fade in its top-left collapse button.");
                 OnSingingShellExited(SingingShell, null!);
                 OnQueueShellExited(QueueShell, null!);
-                var headingTitle = QueueHeading.Children.OfType<TextBlock>().First(tb => tb.Text == "待播曲目");
+                var headingTitle = QueueHeading.Children.OfType<TextBlock>().First(tb => tb.Text == "List");
                 Point titleCenter = headingTitle.TransformToVisual(QueueHeading).TransformPoint(new Point(headingTitle.ActualWidth / 2, headingTitle.ActualHeight / 2));
                 if (Math.Abs(titleCenter.X - QueueHeading.ActualWidth / 2) > 1
                     || SingingPreviewStage.ActualWidth <= 100 || SingingStagePlayButton.ActualWidth != 56
@@ -171,13 +171,13 @@ public sealed partial class MainWindow
             await CheckQueueRemoveClickAsync(failures);
             SetQueueOpen(false); transitions++; await Task.Delay(280);
             double browserClosedWidth = BrowserCard.ActualWidth;
-            double singingBeforeSplit = SingingShell.ActualHeight;
-            SetRightSplitRatio(0.52, save: false); Root.UpdateLayout();
-            if (Math.Abs(SingingShell.ActualHeight / Math.Max(1, QueueSidebarSlot.ActualHeight - 4) - 0.52) > .03
-                || SingingShell.ActualHeight <= singingBeforeSplit)
-                failures.Add("Dragging the vertical split ratio must resize the upper and lower right panels.");
-            SetRightSplitRatio(0.382, save: false); Root.UpdateLayout();
             OnSingingRailToggle(SingingOpenButton, new RoutedEventArgs()); await Task.Delay(280); Root.UpdateLayout();
+            double stageRatio = SingingPreviewStage.ActualHeight > 0
+                ? SingingPreviewStage.ActualWidth / SingingPreviewStage.ActualHeight : 0;
+            if (Math.Abs(stageRatio - 16.0 / 9.0) > 0.08)
+                failures.Add($"Fixed singing preview stage must keep 16:9 ratio, got {SingingPreviewStage.ActualWidth:F1}x{SingingPreviewStage.ActualHeight:F1} ({stageRatio:F3}).");
+            if (browserContentClipGeometry is null || browserContentClipGeometry.CornerRadius != new System.Numerics.Vector2(8))
+                failures.Add("Browser content clip must maintain 8px corner radius.");
             if (!singingPanelOpen || !queuePanelOpen || BrowserCard.ActualWidth >= browserClosedWidth - 100
                 || SingingCollapseButton.CornerRadius.TopLeft > 6)
                 failures.Add("Right panels must always open linked together, squeeze the browser card, and use a square collapse button.");

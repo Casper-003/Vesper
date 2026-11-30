@@ -173,7 +173,7 @@
         <Thickness x:Key="NavigationViewContentGridBorderThickness">0</Thickness>
         <Thickness x:Key="NavigationViewMinimalContentGridBorderThickness">0</Thickness>
         <Thickness x:Key="TopNavigationViewContentGridBorderThickness">0</Thickness>
-        <CornerRadius x:Key="NavigationViewContentGridCornerRadius">8</CornerRadius>
+        <CornerRadius x:Key="NavigationViewContentGridCornerRadius">0</CornerRadius>
         <Thickness x:Key="NavigationViewContentMargin">0,0,0,4</Thickness>
       </NavigationView.Resources>
       <NavigationView.AutoSuggestBox>
@@ -184,7 +184,9 @@
       </NavigationView.AutoSuggestBox>
       <NavigationView.MenuItems>
         <NavigationViewItem x:Name="HomeItem" Content="首页" Tag="首页" Icon="Home"/>
-        <NavigationViewItem Content="收藏" Tag="收藏" Icon="Favorite"/>
+        <NavigationViewItem Content="收藏" Tag="收藏">
+          <NavigationViewItem.Icon><FontIcon Glyph="&#xEB51;"/></NavigationViewItem.Icon>
+        </NavigationViewItem>
         <NavigationViewItem Content="曲库" Tag="曲库" Icon="Library"/>
         <NavigationViewItem Content="创作" Tag="创作" Icon="Edit" Visibility="Collapsed"/>
       </NavigationView.MenuItems>
@@ -198,35 +200,32 @@
       <Border x:Name="BrowserCardChrome" Style="{StaticResource ShellCardStyle}" Visibility="Collapsed" IsHitTestVisible="False"/>
       <Canvas x:Name="BrowserPeekChromeLayer" IsHitTestVisible="False"/>
       <Grid x:Name="BrowserContentClip" Margin="0" Loaded="OnBrowserContentClipLoaded" SizeChanged="OnBrowserContentClipSizeChanged">
-      <Grid x:Name="PageArea" Margin="0" Padding="28,24" Background="Transparent">
-        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-        <Grid x:Name="PageHeading" ColumnSpacing="20" MinHeight="36">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <TextBlock x:Name="PageTitle" Text="首页" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center"/>
-        </Grid>
-        <Grid x:Name="OverviewBackdrop" Grid.Row="1" VerticalAlignment="Top" Visibility="Collapsed"
+      <Grid x:Name="PageArea" Margin="0" Padding="0" Background="Transparent">
+        <Grid x:Name="OverviewBackdrop" VerticalAlignment="Top" Visibility="Collapsed"
             IsHitTestVisible="False" Background="{StaticResource OverviewNeutralBrush}"/>
-        <Frame x:Name="ContentFrame" Grid.Row="1" Navigated="OnFrameNavigated">
+        <Frame x:Name="ContentFrame" Navigated="OnFrameNavigated">
           <Frame.ContentTransitions><TransitionCollection><NavigationThemeTransition/></TransitionCollection></Frame.ContentTransitions>
         </Frame>
-        <Grid x:Name="PageLoading" Grid.Row="1" Canvas.ZIndex="20" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+        <Grid x:Name="PageLoading" Canvas.ZIndex="20" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
           <StackPanel MaxWidth="360" Margin="32" HorizontalAlignment="Stretch" VerticalAlignment="Center" Spacing="14">
             <TextBlock x:Name="PageLoadingLabel" Text="正在准备曲库…" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap"/>
             <ProgressBar x:Name="PageLoadingBar" IsIndeterminate="True" AutomationProperties.Name="页面准备进度"/>
             <TextBlock x:Name="PageLoadingCount" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
           </StackPanel>
         </Grid>
-        <Grid x:Name="PageStorage" Grid.Row="1" Visibility="Collapsed">
+        <Grid x:Name="PageStorage" Visibility="Collapsed">
         <Grid x:Name="HomePage">
           <local:HomeContent x:Name="HomeSections" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
         </Grid>
         <Grid x:Name="CreationPage" Visibility="Collapsed" SizeChanged="OnOverviewSizeChanged">
-          <ListView x:Name="CreationOverview" Margin="24,48,24,12" SelectionMode="None" ScrollViewer.IsScrollInertiaEnabled="True" ScrollViewer.IsDeferredScrollingEnabled="False" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" Loaded="OnOverviewLoaded">
+          <ListView x:Name="CreationOverview" Margin="24,48,24,0" Padding="0,0,0,12" SelectionMode="None" ScrollViewer.IsScrollInertiaEnabled="True" ScrollViewer.IsDeferredScrollingEnabled="False" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" Loaded="OnOverviewLoaded">
             <ListView.Header><Grid x:Name="CreationHeaderSpace" Height="280"/></ListView.Header>
           </ListView>
           <Grid x:Name="CreationHeroLayer" Height="260" VerticalAlignment="Top" IsHitTestVisible="False">
             <Grid Background="{StaticResource OverviewNeutralBrush}"/>
             <Canvas x:Name="CreationTitleMotion" Margin="32,0,0,0"><TextBlock x:Name="CreationTitleBold" Canvas.Left="0" Text="Create" FontSize="96" LineHeight="116" FontWeight="Bold" Foreground="White"/></Canvas>
+            <TextBlock x:Name="CreationTitleExpanded" Text="Create" FontSize="96" LineHeight="116" FontWeight="Bold" Foreground="White" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="32,0,0,0" Opacity="0" IsHitTestVisible="False"/>
+            <TextBlock x:Name="CreationTitleCompact" Text="Create" FontSize="24" LineHeight="29" FontWeight="Bold" Foreground="White" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="16,11,32,0" MaxLines="1" TextTrimming="CharacterEllipsis" Opacity="0" IsHitTestVisible="False"/>
           </Grid>
           <ScrollViewer x:Name="CreationEmptyState" Margin="24,284,24,24" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
             <StackPanel MaxWidth="320" Spacing="8" Margin="0,12" HorizontalAlignment="Left">
@@ -239,8 +238,8 @@
             <primitives:ScrollBar x:Name="CreationScrollBar" Margin="1,0" Orientation="Vertical" IndicatorMode="None" IsTabStop="False" AutomationProperties.Name="创作滚动条"/>
           </Grid>
         </Grid>
-        <Grid x:Name="LibraryPage" Grid.Row="1" Visibility="Collapsed" SizeChanged="OnOverviewSizeChanged">
-            <ListView x:Name="LibrarySongs" Margin="24,48,24,12" ItemsSource="{Binding Results}" SelectionMode="None" ScrollViewer.IsScrollInertiaEnabled="True" ScrollViewer.IsDeferredScrollingEnabled="False" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" IsItemClickEnabled="True" ItemClick="OnOpenSong" Loaded="OnOverviewLoaded" ContainerContentChanging="OnOverviewContainerChanging" ItemContainerStyle="{StaticResource SongRowStyle}" ItemTemplate="{StaticResource SongRowTemplate}">
+        <Grid x:Name="LibraryPage" Visibility="Collapsed" SizeChanged="OnOverviewSizeChanged">
+            <ListView x:Name="LibrarySongs" Margin="24,48,24,0" Padding="0,0,0,12" ItemsSource="{Binding Results}" SelectionMode="None" ScrollViewer.IsScrollInertiaEnabled="True" ScrollViewer.IsDeferredScrollingEnabled="False" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" IsItemClickEnabled="True" ItemClick="OnOpenSong" Loaded="OnOverviewLoaded" ContainerContentChanging="OnOverviewContainerChanging" ItemContainerStyle="{StaticResource SongRowStyle}" ItemTemplate="{StaticResource SongRowTemplate}">
               <ListView.ItemContainerTransitions><TransitionCollection/></ListView.ItemContainerTransitions>
             <ListView.Header>
                 <Grid x:Name="LibraryHeaderSpace" Height="280"/>
@@ -249,6 +248,8 @@
             <Grid x:Name="LibraryHeroLayer" Height="260" VerticalAlignment="Top" IsHitTestVisible="False">
               <Grid x:Name="LibraryHeroArtwork" Background="{StaticResource OverviewNeutralBrush}"/>
               <Canvas x:Name="LibraryTitleMotion" Margin="32,0,0,0"><TextBlock x:Name="LibraryTitleBold" Canvas.Left="0" Text="Library" FontSize="96" LineHeight="116" FontWeight="Bold" Foreground="White"/></Canvas>
+              <TextBlock x:Name="LibraryTitleExpanded" Text="Library" FontSize="96" LineHeight="116" FontWeight="Bold" Foreground="White" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="32,0,0,0" Opacity="0" IsHitTestVisible="False"/>
+              <TextBlock x:Name="LibraryTitleCompact" Text="Library" FontSize="24" LineHeight="29" FontWeight="Bold" Foreground="White" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="16,11,32,0" MaxLines="1" TextTrimming="CharacterEllipsis" Opacity="0" IsHitTestVisible="False"/>
             </Grid>
           <StackPanel x:Name="LibraryActions" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16,6,16,0" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
             <Button x:Name="AddFolderButton" Click="OnAddFolder" IsEnabled="{Binding CanManage}" Style="{StaticResource ToolbarIconStyle}" ToolTipService.ToolTip="添加目录" AutomationProperties.Name="添加歌曲文件夹">
@@ -305,7 +306,7 @@
             </Grid>
         </Grid>
         <Grid x:Name="FavoritesPage" Visibility="Collapsed" SizeChanged="OnOverviewSizeChanged">
-          <ListView x:Name="FavoriteSongs" Margin="24,48,24,12" ItemsSource="{Binding FavoriteResults}" SelectionMode="None" ScrollViewer.IsScrollInertiaEnabled="True" ScrollViewer.IsDeferredScrollingEnabled="False" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" IsItemClickEnabled="True" ItemClick="OnOpenSong" Loaded="OnOverviewLoaded" ContainerContentChanging="OnOverviewContainerChanging" ItemContainerStyle="{StaticResource SongRowStyle}" ItemTemplate="{StaticResource SongRowTemplate}">
+          <ListView x:Name="FavoriteSongs" Margin="24,48,24,0" Padding="0,0,0,12" ItemsSource="{Binding FavoriteResults}" SelectionMode="None" ScrollViewer.IsScrollInertiaEnabled="True" ScrollViewer.IsDeferredScrollingEnabled="False" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" IsItemClickEnabled="True" ItemClick="OnOpenSong" Loaded="OnOverviewLoaded" ContainerContentChanging="OnOverviewContainerChanging" ItemContainerStyle="{StaticResource SongRowStyle}" ItemTemplate="{StaticResource SongRowTemplate}">
             <ListView.ItemContainerTransitions><TransitionCollection/></ListView.ItemContainerTransitions>
             <ListView.Header>
               <Grid x:Name="FavoriteHeaderSpace" Height="280"/>
@@ -314,6 +315,8 @@
           <Grid x:Name="FavoriteHeroLayer" Height="260" VerticalAlignment="Top" IsHitTestVisible="False">
             <Grid x:Name="FavoriteHeroArtwork" Background="{StaticResource OverviewNeutralBrush}"/>
             <Canvas x:Name="FavoriteTitleMotion" Margin="32,0,0,0"><TextBlock x:Name="FavoriteTitleBold" Canvas.Left="0" Text="Favourites" FontSize="96" LineHeight="116" FontWeight="Bold" Foreground="White"/></Canvas>
+            <TextBlock x:Name="FavoriteTitleExpanded" Text="Favourites" FontSize="96" LineHeight="116" FontWeight="Bold" Foreground="White" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="32,0,0,0" Opacity="0" IsHitTestVisible="False"/>
+            <TextBlock x:Name="FavoriteTitleCompact" Text="Favourites" FontSize="24" LineHeight="29" FontWeight="Bold" Foreground="White" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="16,11,32,0" MaxLines="1" TextTrimming="CharacterEllipsis" Opacity="0" IsHitTestVisible="False"/>
           </Grid>
           <ScrollViewer x:Name="FavoriteEmptyState" Margin="24,284,24,24" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" Visibility="{Binding HasNoFavorites, Converter={StaticResource BoolVisibility}}">
             <StackPanel MaxWidth="320" Spacing="8" Margin="0,12" HorizontalAlignment="Left">
@@ -326,8 +329,9 @@
             <primitives:ScrollBar x:Name="FavoriteScrollBar" Margin="1,0" Orientation="Vertical" IndicatorMode="None" IsTabStop="False" AutomationProperties.Name="收藏滚动条"/>
           </Grid>
         </Grid>
-        <ScrollViewer x:Name="AppearancePanel" Grid.Row="1" Margin="0,28,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
-        <StackPanel x:Name="AppearanceContent" Spacing="12" Padding="0,0,24,32">
+        <ScrollViewer x:Name="AppearancePanel" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+        <StackPanel x:Name="AppearanceContent" Spacing="12" Padding="28,24,28,32">
+          <TextBlock Text="设置" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,16"/>
           <TextBlock Text="强调色" Style="{StaticResource SubtitleTextBlockStyle}"/>
           <RadioButton x:Name="VesperAccent" Content="Vesper（Miku 蓝）" GroupName="Accent" Checked="OnAccentChanged"/>
           <RadioButton x:Name="SystemAccent" Content="跟随 Windows 系统强调色" GroupName="Accent" Checked="OnAccentChanged"/>
@@ -336,6 +340,9 @@
           <TextBlock Text="隐藏后仍保留歌曲记录与收藏；重新连接歌曲目录并刷新后即可恢复。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
           <TextBlock Text="演唱" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
           <ToggleSwitch x:Name="SeekDuringSingingSwitch" Header="允许拖动演唱进度" OnContent="可拖动定位" OffContent="仅显示进度" IsOn="True" Toggled="OnSingingSeekPreferenceChanged"/>
+          <TextBlock Text="窗口与后台" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
+          <ToggleSwitch x:Name="CloseToTraySwitch" Header="关闭窗口时最小化到系统托盘" OnContent="最小化到托盘" OffContent="直接退出" IsOn="True" Toggled="OnCloseToTrayPreferenceChanged"/>
+          <TextBlock Text="防止 K 歌或待播期间误点关闭；退入后台后继续播放与耳返，可从系统托盘图标恢复或彻底退出。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
           <TextBlock x:Name="AudioDiagnosticsHeading" Text="音频诊断与进阶" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
           <Grid HorizontalAlignment="Stretch">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="560"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -378,22 +385,23 @@
         </StackPanel>
         </ScrollViewer>
         </Grid>
-        <StackPanel x:Name="SongFeedbackPanel" Grid.Row="1" VerticalAlignment="Bottom" Spacing="8" Visibility="Collapsed">
+        <StackPanel x:Name="SongFeedbackPanel" VerticalAlignment="Bottom" Margin="24,0,24,12" Spacing="8" Visibility="Collapsed">
           <StackPanel x:Name="LibraryFeedback" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
             <TextBlock Text="{Binding Status}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Status}"/>
           </StackPanel>
-          <InfoBar IsOpen="{Binding HasProblem}" IsClosable="False" Severity="Warning" Message="{Binding Problem}"/>
+          <InfoBar x:Name="ProblemNotice" IsOpen="{Binding HasProblem}" IsClosable="True"
+              CloseButtonClick="OnProblemNoticeClosed" Severity="Warning" Message="{Binding Problem}"/>
         </StackPanel>
-        <InfoBar x:Name="PreferenceNotice" Grid.Row="1" VerticalAlignment="Bottom" Severity="Warning" IsOpen="False" Message="界面偏好未能保存，下次启动可能恢复默认。"/>
+        <InfoBar x:Name="PreferenceNotice" VerticalAlignment="Bottom" Margin="24,0,24,12" Severity="Warning" IsOpen="False" Message="界面偏好未能保存，下次启动可能恢复默认。"/>
       </Grid>
       </Grid>
       </Grid>
       </Grid>
       <Grid x:Name="QueueSidebarSlot" Grid.Column="1" SizeChanged="OnQueueSidebarSizeChanged">
       <Grid.RowDefinitions>
-        <RowDefinition x:Name="SingingShellRow" Height="0.382*"/>
+        <RowDefinition x:Name="SingingShellRow" Height="238"/>
         <RowDefinition Height="4"/>
-        <RowDefinition x:Name="QueueShellRow" Height="0.618*"/>
+        <RowDefinition x:Name="QueueShellRow" Height="*"/>
       </Grid.RowDefinitions>
       <Grid x:Name="SingingShell" Grid.Row="0" Margin="4,0,0,0" HorizontalAlignment="Right" PointerEntered="OnSingingShellEntered" PointerExited="OnSingingShellExited">
       <Grid x:Name="SingingShellHover" IsHitTestVisible="False">
@@ -444,7 +452,6 @@
       </Grid>
       </Grid>
       </Grid>
-      <local:RightSidebarSplitterGrip x:Name="RightSidebarSplitter" Grid.Row="1" Margin="4,-1,0,-1" Height="6" HorizontalAlignment="Stretch" VerticalAlignment="Center" Canvas.ZIndex="5" Background="Transparent" PointerPressed="OnRightSplitterPressed" PointerMoved="OnRightSplitterMoved" PointerReleased="OnRightSplitterReleased" PointerCanceled="OnRightSplitterCanceled" PointerCaptureLost="OnRightSplitterCaptureLost" ToolTipService.ToolTip="调整比例"/>
       <Grid x:Name="QueueShell" Grid.Row="2" Margin="4,0,0,0" HorizontalAlignment="Right" PointerEntered="OnQueueShellEntered" PointerExited="OnQueueShellExited">
       <Grid x:Name="QueueShellHover" IsHitTestVisible="False">
         <Border x:Name="QueueShellChrome" Style="{StaticResource RightDockShellStyle}"/>
@@ -456,7 +463,7 @@
           <Grid Padding="12,12,0,12" RowSpacing="12">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
             <Grid x:Name="QueueHeading" Margin="0,0,12,0" MinHeight="32">
-              <TextBlock Text="待播曲目" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <TextBlock Text="List" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <TextBlock x:Name="QueueHeadingCount" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
               <Button x:Name="QueueCollapseButton" Width="32" Height="32" Padding="0" HorizontalAlignment="Left" VerticalAlignment="Center" Opacity="0" Click="OnQueueToggle" GotFocus="OnRightPanelCollapseFocusChanged" LostFocus="OnRightPanelCollapseFocusChanged" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="收起" AutomationProperties.Name="收起待播曲目"><FontIcon Glyph="&#xE76C;" FontSize="14"/></Button>
             </Grid>
@@ -467,10 +474,9 @@
             <Grid Grid.Row="2">
               <ListView x:Name="QueueSongs" Padding="0,0,12,0" SelectionMode="None" HorizontalContentAlignment="Stretch" ItemContainerStyle="{StaticResource SongRowStyle}" ItemTemplate="{StaticResource QueueRowTemplate}" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled" PointerMoved="OnQueueDragPointerMoved" PointerReleased="OnQueueDragPointerReleased" PointerCanceled="OnQueueDragPointerCanceled" PointerCaptureLost="OnQueueDragPointerCaptureLost"><ListView.ItemContainerTransitions><TransitionCollection/></ListView.ItemContainerTransitions></ListView>
               <ScrollViewer x:Name="QueueEmpty" Margin="12,12,24,12" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
-                <StackPanel MaxWidth="280" Spacing="8" Margin="0,12" HorizontalAlignment="Left">
-                  <FontIcon Glyph="&#xE8EF;" FontSize="36" Margin="0,0,0,8" HorizontalAlignment="Left" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                  <TextBlock x:Name="QueueEmptyTitle" Text="暂无待播" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Left"/>
-                  <TextBlock Text="点击歌曲旁的 ＋ 点歌" FontSize="14" TextWrapping="Wrap" TextAlignment="Left" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <StackPanel MaxWidth="280" Spacing="6" Margin="0,12" HorizontalAlignment="Left">
+                  <TextBlock x:Name="QueueEmptyTitle" Text="暂无待播" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Left"/>
+                  <TextBlock Text="点击歌曲旁的 ＋ 点歌" FontSize="13.5" TextWrapping="Wrap" TextAlignment="Left" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                 </StackPanel>
               </ScrollViewer>
             </Grid>

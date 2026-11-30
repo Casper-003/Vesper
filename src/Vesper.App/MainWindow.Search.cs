@@ -212,6 +212,46 @@ public sealed partial class MainWindow
             viewModel.ActivityGlyph), activityClock.Elapsed);
     }
 
+    internal (object? Image, bool IsLogo) GetSearchArtistImage(string artistId)
+    {
+        if (closed) return (null, false);
+        var artist = viewModel.GetCatalogSnapshot().Artists.FirstOrDefault(value => value.Id == artistId);
+        if (artist is null) return (null, false);
+        EnsureCurrentArtistProfileRefresh(artist);
+        var image = GetArtistImage(artist, preferLogo: true, out bool isLogo);
+        return (image, isLogo);
+    }
+
+    internal object? GetSearchAlbumImage(string albumId)
+    {
+        if (closed) return null;
+        var catalog = viewModel.GetCatalogSnapshot();
+        var album = catalog.Albums.FirstOrDefault(value => value.Id == albumId);
+        return album is null ? null : GetAlbumImage(album, catalog.GetAlbumTracks(albumId));
+    }
+
+    internal void OnSearchSongContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.ItemContainer.ContentTemplateRoot is FrameworkElement root)
+        {
+            if (args.InRecycleQueue) ForgetSongRowArtwork(root);
+            else
+            {
+                ObserveSongRowArtwork(root);
+                QueueVisibleRowMetadata(root);
+            }
+        }
+        else if (!args.InRecycleQueue && args.Phase == 0)
+        {
+            args.RegisterUpdateCallback(1, (list, next) => OnSearchSongContainerChanging(list, next));
+        }
+    }
+
+    internal void OnSearchScrollChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (!closed && !e.IsIntermediate) QueueCurrentVisibleArtwork();
+    }
+
     internal void RetrySearch()
     {
         _ = viewModel.EnsureSearchIndexAsync();
@@ -235,7 +275,7 @@ public sealed partial class MainWindow
             await QueueSongAsync(item);
             return;
         }
-        viewModel.ReportProblem("该演唱版本的文件不可用，请刷新曲库后重试。");
+        viewModel.ReportNotice("该演唱版本的文件不可用，请刷新曲库后重试。");
     }
 
     private void CloseSearchPresentation()

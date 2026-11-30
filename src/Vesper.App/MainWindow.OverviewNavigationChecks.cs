@@ -62,8 +62,6 @@ public sealed partial class MainWindow
                 // The fixture intentionally has no business EntityId: production
                 // catalog refresh must not replace its isolated synthetic rows.
                 // Supply only the normal overview shell geometry for this route.
-                PageHeading.Visibility = Visibility.Collapsed;
-                PageArea.Padding = new Thickness(0);
                 Root.UpdateLayout();
                 ConfigureOverview(fixture.SongList);
             }

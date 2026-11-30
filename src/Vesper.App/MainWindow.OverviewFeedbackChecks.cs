@@ -16,10 +16,10 @@ public sealed partial class MainWindow
         viewer.ChangeView(null, 0, null, true);
         await Task.Delay(80);
         if (BrowserCardChrome.Visibility != Visibility.Collapsed
-            || browserContentClipGeometry is null || browserContentClipGeometry.CornerRadius != System.Numerics.Vector2.Zero
+            || browserContentClipGeometry is null || browserContentClipGeometry.CornerRadius != new System.Numerics.Vector2(8)
             || Math.Abs(browserContentClipGeometry.Size.X - BrowserCard.ActualWidth) > .5
             || !BrowserContentClip.Margin.Equals(new Thickness(0)))
-            failures.Add("Borderless Mica browser content must keep a zero-corner clip matching BrowserCard width.");
+            failures.Add("Borderless Mica browser content must keep an 8px rounded-corner clip matching BrowserCard width.");
         if (LibraryHeroArtwork.Margin.Right != 0 || Math.Abs(LibraryHeroArtwork.ActualWidth - LibraryPage.ActualWidth) > .5
             || LibraryScrollRail.Visibility != Visibility.Visible
             || Math.Abs(LibraryScrollBar.Maximum - viewer.ScrollableHeight) > 1
@@ -72,11 +72,14 @@ public sealed partial class MainWindow
         void CheckGaps()
         {
             Rect singing = SingingChromeBounds(), shell = ChromeBounds(false), browser = ChromeBounds(true);
-            double[] innerGaps = [Root.ActualHeight - shell.Bottom, shell.Top - singing.Bottom, singing.Left - browser.Right, shell.Left - browser.Right];
+            double[] verticalGaps = [Root.ActualHeight - shell.Bottom, shell.Top - singing.Bottom];
+            double[] horizontalGaps = [singing.Left - browser.Right, shell.Left - browser.Right];
             double[] rightOffsets = [Root.ActualWidth - singing.Right, Root.ActualWidth - shell.Right];
-            gapSamples.Add([.. innerGaps, .. rightOffsets]);
-            if (innerGaps.Any(gap => Math.Abs(gap - 4) > .6) || rightOffsets.Any(offset => Math.Abs(offset) > .6))
-                failures.Add($"Dock gaps must stay 4 units inside and flush on right edge: inner={string.Join(",", innerGaps.Select(gap => gap.ToString("F2")))}, right={string.Join(",", rightOffsets.Select(o => o.ToString("F2")))}.");
+            gapSamples.Add([.. verticalGaps, .. horizontalGaps, .. rightOffsets]);
+            if (verticalGaps.Any(gap => Math.Abs(gap - 4) > .6)
+                || horizontalGaps.Any(gap => Math.Abs(gap - 4) > .6)
+                || rightOffsets.Any(offset => Math.Abs(offset) > .6))
+                failures.Add($"Dock gaps must stay 4 units vertically, 4 units horizontally and flush on right edge: vertical={string.Join(",", verticalGaps.Select(gap => gap.ToString("F2")))}, horizontal={string.Join(",", horizontalGaps.Select(gap => gap.ToString("F2")))}, right={string.Join(",", rightOffsets.Select(o => o.ToString("F2")))}.");
         }
         CheckGaps();
         AnimateQueueRailHint(true); await Task.Delay(60); Root.UpdateLayout(); CheckGaps();

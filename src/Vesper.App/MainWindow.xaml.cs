@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
@@ -28,6 +29,9 @@ public sealed partial class MainWindow : Window
     private int themeSignals, themeRepaints;
     private readonly DispatcherTimer audioPreferenceSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private (double Bgm, double Vocal) savedAudioPrefs;
+    private nint taskbarIconHandle;
+    private nint titleBarIconHandle;
+    private bool windowActive = true;
 
     public MainWindow()
     {
@@ -53,8 +57,7 @@ public sealed partial class MainWindow : Window
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
         SetTitleBar(AppTitleBar);
         InitializeBrowserCardTransition();
-        string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Vesper.ico");
-        if (File.Exists(iconPath)) AppWindow.SetIcon(iconPath);
+        ApplyWindowIcons();
         InitializePreview();
         InitializeSinging(preferences);
         monitoring = new MonitoringPanel(preferences, () => viewModel.Queue.Current is not null || preview.SongId is not null
@@ -90,7 +93,9 @@ public sealed partial class MainWindow : Window
         if (Navigation.SettingsItem is NavigationViewItem settingsItem) settingsItem.Content = "设置";
         VesperAccent.IsChecked = !preferences.SystemAccent;
         SystemAccent.IsChecked = preferences.SystemAccent;
+        CloseToTraySwitch.IsOn = preferences.CloseToTray;
         ready = true;
+        InitializeTrayIcon();
         Navigation.RegisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, (_, _) =>
         {
             if (!ready) return;
@@ -99,8 +104,14 @@ public sealed partial class MainWindow : Window
             SavePreferences();
         });
         systemUi.ColorValuesChanged += OnSystemColorsChanged;
-        Closed += (_, _) => { closed = true; ResetBrowserCardTransition(); responsivenessTrace?.Dispose(); systemUi.ColorValuesChanged -= OnSystemColorsChanged; CloseSearchPresentation(); CloseQueuePresentation(); CloseOverviewScrollbars(); CloseLibraryPresentation(); };
-        Activated += (_, _) => ApplyTheme();
+        Closed += (_, _) => { closed = true; DisposeTrayIcon(); DisposeWindowIcons(); ResetBrowserCardTransition(); responsivenessTrace?.Dispose(); systemUi.ColorValuesChanged -= OnSystemColorsChanged; CloseSearchPresentation(); CloseQueuePresentation(); CloseOverviewScrollbars(); CloseLibraryPresentation(); };
+        Activated += (_, args) =>
+        {
+            windowActive = args.WindowActivationState != WindowActivationState.Deactivated;
+            if (windowActive) ApplyTheme();
+            UpdateHomeConsoleActiveState();
+            UpdateSingingPreviewFluidActive();
+        };
         NavigateShell(new ShellNavigationRequest("首页", this));
         PageLoading.Visibility = Visibility.Visible;
     }
@@ -220,6 +231,7 @@ public sealed partial class MainWindow : Window
         if (closed) return;
         SyncPlaybackVolumes();
         UpdateSettingsAudioDiagnostics();
+        UpdateTrayIconState();
         var current = (monitoring.BgmVolume, monitoring.VocalVolume);
         if (ready && current != savedAudioPrefs)
         {
@@ -287,8 +299,8 @@ public sealed partial class MainWindow : Window
             savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume);
             File.WriteAllText(temporary, JsonSerializer.Serialize(new ShellPreferences(Navigation.IsPaneOpen,
                 SystemAccent.IsChecked == true, viewModel.HideUnavailable, SeekDuringSingingSwitch.IsOn,
-                LinkRightPanels: true, rightSplitRatio,
-                monitoring.BgmVolume, monitoring.VocalVolume, HomeBentoOrder: null)));
+                LinkRightPanels: true, 0.382,
+                monitoring.BgmVolume, monitoring.VocalVolume, HomeBentoOrder: null, CloseToTraySwitch.IsOn)));
             File.Move(temporary, preferencesPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -324,10 +336,6 @@ public sealed partial class MainWindow : Window
                 : Navigation.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(item => (string)item.Tag == page);
         }
         finally { changingSelection = false; }
-        PageTitle.Text = request.SongId is not null ? "歌曲详情" : page;
-        bool overview = request.EntityId is not null || request.SongId is null && page is ("首页" or "曲库" or "收藏" or "创作");
-        PageHeading.Visibility = overview ? Visibility.Collapsed : Visibility.Visible;
-        PageArea.Padding = overview ? new Thickness(0) : new Thickness(28, 24, 28, 24);
         LibraryActions.Visibility = page == "曲库" ? Visibility.Visible : Visibility.Collapsed;
         SongFeedbackPanel.Visibility = page is "曲库" or "收藏" or "搜索" || request.SongId is not null || request.EntityId is not null ? Visibility.Visible : Visibility.Collapsed;
         BackButton.IsEnabled = ContentFrame.CanGoBack;
@@ -395,4 +403,58 @@ public sealed partial class MainWindow : Window
             && (AppWindow.Size.Width < width || AppWindow.Size.Height < height))
             AppWindow.Resize(new SizeInt32(Math.Max(AppWindow.Size.Width, width), Math.Max(AppWindow.Size.Height, height)));
     }
+
+    private void ApplyWindowIcons()
+    {
+        string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Vesper.ico");
+        if (!File.Exists(iconPath)) return;
+
+        const uint ImageIcon = 1u;
+        const uint LrLoadFromFile = 0x0010u;
+        const int SmCxSmIcon = 49;
+
+        nint hwnd = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
+        uint dpi = hwnd != 0 ? GetDpiForWindow(hwnd) : 96u;
+        if (dpi == 0) dpi = 96u;
+        int smallSize = Math.Max(16, GetSystemMetricsForDpi(SmCxSmIcon, dpi));
+
+        DisposeWindowIcons();
+        taskbarIconHandle = LoadImageW(0, iconPath, ImageIcon, 256, 256, LrLoadFromFile);
+        if (taskbarIconHandle != 0)
+            AppWindow.SetTaskbarIcon(Win32Interop.GetIconIdFromIcon(taskbarIconHandle));
+
+        titleBarIconHandle = LoadImageW(0, iconPath, ImageIcon, smallSize, smallSize, LrLoadFromFile);
+        if (titleBarIconHandle != 0)
+            AppWindow.SetTitleBarIcon(Win32Interop.GetIconIdFromIcon(titleBarIconHandle));
+
+        if (taskbarIconHandle == 0 && titleBarIconHandle == 0)
+            AppWindow.SetIcon(iconPath);
+    }
+
+    private void DisposeWindowIcons()
+    {
+        if (taskbarIconHandle != 0)
+        {
+            DestroyIcon(taskbarIconHandle);
+            taskbarIconHandle = 0;
+        }
+        if (titleBarIconHandle != 0)
+        {
+            DestroyIcon(titleBarIconHandle);
+            titleBarIconHandle = 0;
+        }
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern nint LoadImageW(nint hInst, string name, uint type, int cx, int cy, uint fuLoad);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyIcon(nint hIcon);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetricsForDpi(int nIndex, uint dpi);
 }
