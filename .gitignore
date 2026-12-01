@@ -6,6 +6,8 @@
 *.suo
 TestResults/
 AppPackages/
+dist/
+publish/
 
 # 本机配置和凭据
 .env

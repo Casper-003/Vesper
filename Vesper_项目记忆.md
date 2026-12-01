@@ -11,7 +11,7 @@
 
 ## 从这里接续
 
-- 当前位于 `homepage-rebuild` 分支（本阶段代码修改、单元测试与文档/归档整理**已提交并推送至 `origin/homepage-rebuild`**）：待用户实机视觉/音频验收；下一步按 [M09](docs/modules/M09.md) 推进 **Phase 4**（O4.1–O4.4 KTV 音频内核）。
+- 当前位于 `main`（已合并 `homepage-rebuild`）：已完成 GitHub 预发布版（`v0.1.0-beta.1`）`win-x64` 与 `win-arm64` 双架构本地打包配置（版本号与设置页显示、曲库路径定型为 `%LocalAppData%\Vesper\library.json` 并保留旧 `Prototype` 自动迁移、`PRIVACY.md`、`scripts/package-github.ps1` 与 Draft Release workflow），已完成验证并同步至 `origin/main`（本地 `dist/` 双架构便携包待手动上传 GitHub Release）；下一步推进实机验收或 [M09](docs/modules/M09.md) **Phase 4**（O4.1–O4.4 KTV 音频内核）。
 - 明确暂缓 / 搁置：M06 手机点歌（首版不做）、一级导航「创作」、快速跨行高亮迟钝、整库 B 站 MV 自动爬虫。
 
 ## 规则入口

@@ -112,8 +112,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public MainViewModel(string? storePath = null, ScanLibrary? scanner = null, TimeProvider? timeProvider = null,
         BuildSearchIndex? searchIndexBuilder = null)
     {
-        Store = new(storePath ?? Path.Combine(Environment.GetFolderPath(
-            Environment.SpecialFolder.LocalApplicationData), "Vesper", "Prototype", "library.json"));
+        Store = new(storePath ?? LibraryStore.ResolveDefaultPath());
         this.scanner = scanner ?? ((directories, previous, cache, progress, token) =>
             LibraryScanner.ScanAsync(directories, previous, token, cache, progress));
         clock = timeProvider ?? TimeProvider.System;

@@ -26,6 +26,31 @@ public sealed class LibraryState
 
 public sealed class LibraryStore(string path)
 {
+    public static string ResolveDefaultPath(string? localAppDataRoot = null)
+    {
+        string baseDir = localAppDataRoot ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string target = Path.Combine(baseDir, "Vesper", "library.json");
+        string legacy = Path.Combine(baseDir, "Vesper", "Prototype", "library.json");
+        if (!File.Exists(target) && File.Exists(legacy))
+        {
+            string temp = target + ".migrating";
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(legacy, temp, overwrite: true);
+                File.Move(temp, target, overwrite: false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (File.Exists(target)) return target;
+                try { if (File.Exists(temp)) File.Delete(temp); }
+                catch (Exception cleanupEx) when (cleanupEx is IOException or UnauthorizedAccessException) { }
+                return legacy;
+            }
+        }
+        return target;
+    }
+
     private readonly SemaphoreSlim saveLock = new(1, 1);
     public async Task<LibraryState> LoadAsync()
     {

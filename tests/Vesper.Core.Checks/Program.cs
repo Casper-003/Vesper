@@ -169,6 +169,34 @@ try
     Check(!activity.Flush(TimeSpan.FromMilliseconds(1999)) && activity.Idle
         && activity.Flush(TimeSpan.FromSeconds(2)) && activity.IsBusy,
         "包括就绪在内的每个已展示状态均至少保留一秒");
+
+    string freshLocalAppData = Path.Combine(root, "local-fresh");
+    string expectedFreshTarget = Path.Combine(freshLocalAppData, "Vesper", "library.json");
+    Check(LibraryStore.ResolveDefaultPath(freshLocalAppData) == expectedFreshTarget && !File.Exists(expectedFreshTarget),
+        "全新安装解析默认曲库路径至 Vesper\\library.json");
+
+    string migrateLocalAppData = Path.Combine(root, "local-migrate");
+    string legacyLibraryPath = Path.Combine(migrateLocalAppData, "Vesper", "Prototype", "library.json");
+    string migratedTargetPath = Path.Combine(migrateLocalAppData, "Vesper", "library.json");
+    Directory.CreateDirectory(Path.GetDirectoryName(legacyLibraryPath)!);
+    await new LibraryStore(legacyLibraryPath).SaveAsync(new LibraryState { Directories = [first], Songs = [song] });
+    string resolvedMigratedPath = LibraryStore.ResolveDefaultPath(migrateLocalAppData);
+    LibraryState migratedState = await new LibraryStore(resolvedMigratedPath).LoadAsync();
+    Check(resolvedMigratedPath == migratedTargetPath && File.Exists(migratedTargetPath)
+        && File.Exists(legacyLibraryPath) && migratedState.Songs.Any(s => s.Id == song.Id),
+        "首次启动从旧 Prototype 路径安全迁移曲库并保留原文件备份");
+
+    string existingLocalAppData = Path.Combine(root, "local-existing");
+    string existingLegacyPath = Path.Combine(existingLocalAppData, "Vesper", "Prototype", "library.json");
+    string existingTargetPath = Path.Combine(existingLocalAppData, "Vesper", "library.json");
+    Directory.CreateDirectory(Path.GetDirectoryName(existingLegacyPath)!);
+    await new LibraryStore(existingLegacyPath).SaveAsync(new LibraryState { Directories = [first], Songs = [song] });
+    await new LibraryStore(existingTargetPath).SaveAsync(new LibraryState { Directories = [second], Songs = [next] });
+    string resolvedExistingPath = LibraryStore.ResolveDefaultPath(existingLocalAppData);
+    LibraryState existingState = await new LibraryStore(resolvedExistingPath).LoadAsync();
+    Check(resolvedExistingPath == existingTargetPath && existingState.Songs.Single().Id == next.Id,
+        "新路径已存在曲库时不回退或覆盖为旧 Prototype 记录");
+
     Console.WriteLine($"{count} checks passed.");
 }
 finally

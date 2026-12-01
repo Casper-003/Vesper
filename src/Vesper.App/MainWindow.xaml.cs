@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.UI;
@@ -45,6 +46,7 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         { canSave = false; }
         InitializeComponent();
+        AppVersionText.Text = $"当前版本：{GetAppDisplayVersion()}";
         if (Environment.GetEnvironmentVariable("VESPER_PERF_TRACE_PATH") is { Length: > 0 } tracePath)
             responsivenessTrace = new(DispatcherQueue, tracePath, GetOverviewDiagnostics);
         PageArea.DataContext = viewModel;
@@ -443,6 +445,22 @@ public sealed partial class MainWindow : Window
             DestroyIcon(titleBarIconHandle);
             titleBarIconHandle = 0;
         }
+    }
+
+    private static string GetAppDisplayVersion()
+    {
+        Assembly assembly = typeof(MainWindow).Assembly;
+        string? raw = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(raw))
+        {
+            int plus = raw.IndexOf('+');
+            if (plus > 0) raw = raw[..plus];
+        }
+        else
+        {
+            raw = assembly.GetName().Version?.ToString(3) ?? "0.1.0";
+        }
+        return raw.StartsWith('v') || raw.StartsWith('V') ? raw : "v" + raw;
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]

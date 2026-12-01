@@ -5,9 +5,13 @@
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>Vesper.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Platforms>x64</Platforms>
-    <PlatformTarget>x64</PlatformTarget>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Platforms>x64;ARM64</Platforms>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <Platform Condition="('$(Platform)' == '' or '$(Platform)' == 'AnyCPU') and '$(RuntimeIdentifier)' == 'win-arm64'">ARM64</Platform>
+    <Platform Condition="'$(Platform)' == '' or '$(Platform)' == 'AnyCPU'">x64</Platform>
+    <PlatformTarget>$(Platform)</PlatformTarget>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and '$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <UseWinUI>true</UseWinUI>
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
@@ -15,6 +19,16 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <ApplicationIcon>Assets\Vesper.ico</ApplicationIcon>
+    <VersionPrefix>0.1.0</VersionPrefix>
+    <VersionSuffix>beta.1</VersionSuffix>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Product>Vesper</Product>
+    <Authors>Casper-003</Authors>
+    <Company>Casper-003</Company>
+    <Copyright>Copyright (c) 2026 Casper</Copyright>
+    <Description>面向 Windows 的本地家庭 KTV 软件</Description>
+    <RepositoryUrl>https://github.com/Casper-003/Vesper</RepositoryUrl>
+    <PackageLicenseExpression>AGPL-3.0-or-later</PackageLicenseExpression>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
@@ -24,11 +38,25 @@
   <ItemGroup>
     <Content Remove="Assets\FoliaStage\**;Assets\Vesper.ico;Assets\VesperMono.ico;Assets\VesperLogo.svg;Assets\VesperLogo.png" />
     <None Remove="Assets\FoliaStage\**;Assets\Vesper.ico;Assets\VesperMono.ico;Assets\VesperLogo.svg;Assets\VesperLogo.png" />
-    <None Include="Assets\FoliaStage\**" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Assets\Vesper.ico" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Assets\VesperMono.ico" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Assets\FoliaStage\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="Assets\Vesper.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="Assets\VesperMono.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="Assets\VesperLogo.svg" />
     <None Include="Assets\VesperLogo.png" />
-    <None Update="ThirdParty\folia-major.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="ThirdParty\folia-major.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\..\LICENSE" Link="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="AddUnpackagedWinUiOutputsToPublish"
+          AfterTargets="ComputeResolvedFilesToPublishList"
+          Condition="'$(WindowsPackageType)' == 'None' and '$(EnableMsixTooling)' != 'true'">
+    <ItemGroup>
+      <_UnpackagedWinUiPublishFiles Include="$(TargetDir)**\*.xbf" />
+      <_UnpackagedWinUiPublishFiles Include="$(TargetDir)$(TargetName).pri"
+                                    Condition="Exists('$(TargetDir)$(TargetName).pri')" />
+      <ResolvedFileToPublish Include="@(_UnpackagedWinUiPublishFiles)">
+        <RelativePath>%(RecursiveDir)%(Filename)%(Extension)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
 </Project>
