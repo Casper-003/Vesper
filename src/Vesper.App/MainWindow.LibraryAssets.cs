@@ -8,6 +8,8 @@ public sealed partial class MainWindow
 {
     private ArtistProfileClient? artistProfileClient;
     private readonly Dictionary<string, BitmapImage> artistImages = [];
+    private readonly LinkedList<string> artistImageLru = new();
+    private const int ArtistImageCacheCapacity = 48;
     private readonly Dictionary<string, Task> artistImageLoads = [];
     private readonly Dictionary<string, DateTimeOffset> artistImageRetries = [];
 
@@ -40,7 +42,48 @@ public sealed partial class MainWindow
         var metadata = input.Details.Effective("");
         try
         {
-            // The online lane is serial; share foreground limits without creating tasks per image.
+            // 1. Prioritize album cover + 128px thumbnail and wake any visible row immediately.
+            if (metadata.CoverUrl.Length > 0)
+            {
+                string cover = metadata.CoverUrl;
+                if (cover.EndsWith("/front-500", StringComparison.Ordinal))
+                {
+                    var thumbUri = NormalizeThumbnailUri(new Uri(cover));
+                    try
+                    {
+                        string cachedPath = await artworkCache.GetAsync(new Uri(cover[..^3] + "1200"),
+                            ArtworkDownloadPriority.Background, deadline.Token).ConfigureAwait(false);
+                        await EnsureDiskThumbnailFromFileAsync(cachedPath, artworkCache.GetThumbnailCachePath(thumbUri), deadline.Token).ConfigureAwait(false);
+                        coverReady = true;
+                    }
+                    catch (Exception) when (!token.IsCancellationRequested)
+                    {
+                        coverReady = await CacheCoverWithThumbnailAsync(cover);
+                    }
+                }
+                else coverReady = await CacheCoverWithThumbnailAsync(cover);
+
+                if (coverReady)
+                {
+                    await DispatchEnrichmentAsync(() =>
+                    {
+                        if (Current()) QueueVisibleArtworkForSong(ticket.SongId);
+                        return Task.CompletedTask;
+                    }).ConfigureAwait(false);
+                }
+            }
+
+            // 2. Fetch performer artist profiles and portraits/logos.
+            var handledArtists = new HashSet<MusicExternalId>();
+            var primaryIdentities = metadata.ArtistCredits.SelectMany(credit => credit.ExternalIds ?? [])
+                .Concat(metadata.ExternalIds.Where(id => id.Kind == "artist")).Where(id => id.Kind == "artist").Distinct().ToArray();
+            foreach (var identity in primaryIdentities)
+            {
+                handledArtists.Add(identity);
+                await SyncArtistIdentityAsync(identity);
+            }
+
+            // 3. Fetch MusicBrainz recording credits (composers/lyricists) and any new artist profiles.
             if (due && (creditsCheckedAt is null || now - creditsCheckedAt >= TimeSpan.FromDays(30))
                 && metadata.ExternalIds.FirstOrDefault(id => id.Provider == "musicbrainz" && id.Kind == "recording") is { } recording)
             {
@@ -52,41 +95,10 @@ public sealed partial class MainWindow
                 }
                 catch (Exception) when (!token.IsCancellationRequested) { failed = true; }
             }
-            var identities = metadata.ArtistCredits.Concat(credits).SelectMany(credit => credit.ExternalIds ?? [])
-                .Concat(metadata.ExternalIds.Where(id => id.Kind == "artist")).Where(id => id.Kind == "artist").Distinct().ToArray();
-            foreach (var identity in identities)
-            {
-                token.ThrowIfCancellationRequested();
-                var saved = viewModel.GetCachedArtistProfile(identity);
-                if (saved is null || saved.ShouldRefresh(now))
-                {
-                    try
-                    {
-                        var profile = await artistProfileClient!.GetAsync(identity, deadline.Token).ConfigureAwait(false);
-                        saved = new(identity, profile, now) { ImageLookupVersion = CachedArtistProfile.CurrentImageLookupVersion };
-                    }
-                    catch (Exception) when (!token.IsCancellationRequested)
-                    { saved = new(identity, saved?.Profile, now, Unavailable: true)
-                        { ImageLookupVersion = CachedArtistProfile.CurrentImageLookupVersion }; }
-                    profiles.Add(saved);
-                }
-                failed |= saved.Unavailable;
-                if (saved.Profile?.ImageUrl is { Length: > 0 } image)
-                    artistArtworkReady |= await CacheImageAsync(image);
-                if (saved.Profile?.LogoUrl is { Length: > 0 } logo)
-                    artistArtworkReady |= await CacheImageAsync(logo);
-            }
-            if (metadata.CoverUrl.Length > 0)
-            {
-                string cover = metadata.CoverUrl;
-                if (cover.EndsWith("/front-500", StringComparison.Ordinal))
-                {
-                    try
-                    { await artworkCache.GetAsync(new Uri(cover[..^3] + "1200"), deadline.Token).ConfigureAwait(false); coverReady = true; }
-                    catch (Exception) when (!token.IsCancellationRequested) { coverReady = await CacheImageAsync(cover); }
-                }
-                else coverReady = await CacheImageAsync(cover);
-            }
+            var creditIdentities = credits.SelectMany(credit => credit.ExternalIds ?? [])
+                .Where(id => id.Kind == "artist" && handledArtists.Add(id)).Distinct().ToArray();
+            foreach (var identity in creditIdentities)
+                await SyncArtistIdentityAsync(identity);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { failed = true; }
         token.ThrowIfCancellationRequested();
@@ -113,10 +125,50 @@ public sealed partial class MainWindow
             }).ConfigureAwait(false);
         return failed || missingArtwork || writeNeeded && !published ? LibraryEnrichmentOutcome.Retry : LibraryEnrichmentOutcome.Completed;
 
+        async Task SyncArtistIdentityAsync(MusicExternalId identity)
+        {
+            token.ThrowIfCancellationRequested();
+            var saved = viewModel.GetCachedArtistProfile(identity);
+            if (saved is null || saved.ShouldRefresh(now))
+            {
+                try
+                {
+                    var profile = await artistProfileClient!.GetAsync(identity, deadline.Token).ConfigureAwait(false);
+                    saved = new(identity, profile, now) { ImageLookupVersion = CachedArtistProfile.CurrentImageLookupVersion };
+                }
+                catch (Exception) when (!token.IsCancellationRequested)
+                {
+                    saved = new(identity, saved?.Profile, now, Unavailable: true)
+                    { ImageLookupVersion = CachedArtistProfile.CurrentImageLookupVersion };
+                }
+                profiles.Add(saved);
+            }
+            failed |= saved.Unavailable;
+            if (saved.Profile?.ImageUrl is { Length: > 0 } image)
+                artistArtworkReady |= await CacheImageAsync(image);
+            if (saved.Profile?.LogoUrl is { Length: > 0 } logo)
+                artistArtworkReady |= await CacheImageAsync(logo);
+        }
+
+        async Task<bool> CacheCoverWithThumbnailAsync(string value)
+        {
+            if (!Uri.TryCreate(value, UriKind.Absolute, out var url) || !ArtworkDiskCache.IsAllowed(url)) return false;
+            try
+            {
+                string cachedPath = await artworkCache.GetAsync(url, ArtworkDownloadPriority.Background, deadline.Token).ConfigureAwait(false);
+                await EnsureDiskThumbnailFromFileAsync(cachedPath, artworkCache.GetThumbnailCachePath(NormalizeThumbnailUri(url)), deadline.Token).ConfigureAwait(false);
+                return true;
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Gone)
+            { missingArtwork = true; }
+            catch (Exception) when (!token.IsCancellationRequested) { failed = true; }
+            return false;
+        }
+
         async Task<bool> CacheImageAsync(string value)
         {
             if (!Uri.TryCreate(value, UriKind.Absolute, out var url) || !ArtworkDiskCache.IsAllowed(url)) return false;
-            try { await artworkCache.GetAsync(url, deadline.Token).ConfigureAwait(false); return true; }
+            try { await artworkCache.GetAsync(url, ArtworkDownloadPriority.Background, deadline.Token).ConfigureAwait(false); return true; }
             catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Gone)
             { missingArtwork = true; }
             catch (Exception) when (!token.IsCancellationRequested) { failed = true; }
@@ -150,7 +202,7 @@ public sealed partial class MainWindow
         {
             if (!Uri.TryCreate(candidate.Url, UriKind.Absolute, out var url) || !ArtworkDiskCache.IsAllowed(url)) continue;
             string path = artworkCache.GetCachePath(url);
-            if (artistImages.TryGetValue(path, out var image)) { isLogo = candidate.Logo; return image; }
+            if (artistImages.TryGetValue(path, out var image)) { TouchArtistImage(path); isLogo = candidate.Logo; return image; }
             if (!requested && (!artistImageRetries.TryGetValue(path, out var retry) || retry <= DateTimeOffset.UtcNow) && File.Exists(path))
             { requested = true; _ = LoadArtistImageAsync(path); }
         }
@@ -173,12 +225,12 @@ public sealed partial class MainWindow
         bool entered = false;
         try
         {
-            // Only a visible entity asks for a bitmap. Background synchronization never decodes.
-            await coverSlots.WaitAsync(metadataCancellation.Token); entered = true;
-            if (closed || artistImages.ContainsKey(path)) return;
             if (!await Task.Run(() => File.Exists(path) && new FileInfo(path).Length is > 0 and <= ArtworkDiskCache.MaximumBytes)) return;
             byte[] bytes = await File.ReadAllBytesAsync(path, metadataCancellation.Token);
-            var analysis = await AnalyzeArtistArtworkAsync(bytes, metadataCancellation.Token);
+            // Only a visible entity asks for a bitmap. Background synchronization never decodes.
+            await highResArtworkSlots.WaitAsync(metadataCancellation.Token); entered = true;
+            if (closed || artistImages.ContainsKey(path)) return;
+            var analysis = await AnalyzeArtistArtworkAsync(bytes, path + ".analysis.v1.json", metadataCancellation.Token);
             var image = new BitmapImage();
             if (analysis.PixelWidth >= analysis.PixelHeight && analysis.PixelWidth > 1600) image.DecodePixelWidth = 1600;
             else if (analysis.PixelHeight > 1600) image.DecodePixelHeight = 1600;
@@ -193,8 +245,7 @@ public sealed partial class MainWindow
                 : null;
             RememberArtworkSwatch(image, analysis.Swatch, analysis.PixelWidth, analysis.PixelHeight,
                 analysis.Subject, ambient, feathered);
-            if (artistImages.Count >= 8) artistImages.Remove(artistImages.Keys.First());
-            artistImages[path] = image;
+            RememberArtistImage(path, image);
             artistImageRetries.Remove(path);
             RequestEntityRefresh();
         }
@@ -206,7 +257,30 @@ public sealed partial class MainWindow
         }
         finally
         {
-            if (entered) coverSlots.Release();
+            if (entered) highResArtworkSlots.Release();
         }
+    }
+
+    private void TouchArtistImage(string path)
+    {
+        if (artistImageLru.Remove(path)) artistImageLru.AddLast(path);
+    }
+
+    private void RememberArtistImage(string path, BitmapImage image)
+    {
+        artistImages[path] = image;
+        artistImageLru.Remove(path);
+        artistImageLru.AddLast(path);
+        while (artistImageLru.Count > ArtistImageCacheCapacity && artistImageLru.First is { } oldest)
+        {
+            artistImageLru.RemoveFirst();
+            artistImages.Remove(oldest.Value);
+        }
+    }
+
+    private void RemoveArtistImage(string path)
+    {
+        artistImages.Remove(path);
+        artistImageLru.Remove(path);
     }
 }

@@ -47,7 +47,6 @@ public sealed partial class MainWindow
 
     private void OnSearchCompositionStarted(TextBox sender, TextCompositionStartedEventArgs args)
     {
-        if (pagePreparationCancellation is not null) CancelPagePreparation();
         composingSearch = true;
         pendingSearch = searchRequests.BeginEdit();
         scheduledSearch = null;
@@ -87,7 +86,6 @@ public sealed partial class MainWindow
     private void OnGlobalSearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
         if (!ready || closed || restoringSearchText || args.Reason == AutoSuggestionBoxTextChangeReason.ProgrammaticChange) return;
-        if (pagePreparationCancellation is not null) CancelPagePreparation();
         if (composingSearch) { pendingSearch = searchRequests.BeginEdit(); scheduledSearch = null; return; }
         ScheduleSearch(sender.Text);
     }
@@ -193,7 +191,7 @@ public sealed partial class MainWindow
         if (closed) return;
         RequestLibraryActivityStatus();
         if (!viewModel.IsSearchIndexBuilding) RequestEntityRefresh();
-        if (composingSearch || !pagePreparationTask.IsCompleted || (ContentFrame.Content as ShellPage)?.PageKey != "搜索"
+        if (composingSearch || (ContentFrame.Content as ShellPage)?.PageKey != "搜索"
             || string.IsNullOrWhiteSpace(searchText)) return;
         if (SearchResults.IsInteracting) { deferredSearchRefresh = true; return; }
         // Building notifications do not cancel a usable old snapshot query. A new publication does.
@@ -249,7 +247,7 @@ public sealed partial class MainWindow
 
     internal void OnSearchScrollChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
-        if (!closed && !e.IsIntermediate) QueueCurrentVisibleArtwork();
+        if (!closed) SweepViewportArtwork(searchResults?.SongsList);
     }
 
     internal void RetrySearch()

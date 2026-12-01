@@ -281,7 +281,7 @@ public sealed partial class MainWindow
                 AppendMenuW(menu, canPlayPause ? MfString : (MfString | MfGrayed), MenuCmdTogglePlay, playPauseText);
                 AppendMenuW(menu, canMonitor ? MfString : (MfString | MfGrayed), MenuCmdToggleMonitoring, monitorText);
                 AppendMenuW(menu, MfSeparator, 0, null);
-                AppendMenuW(menu, MfString, MenuCmdExit, "彻底退出");
+                AppendMenuW(menu, MfString, MenuCmdExit, "退出");
 
                 GetCursorPos(out var cursor);
                 SetForegroundWindow(trayHwnd);

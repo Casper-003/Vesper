@@ -26,10 +26,11 @@ public sealed partial class MainWindow
     private readonly Dictionary<ListView, OverviewMotion> overviewMotions = [];
     private bool stripeRefreshQueued;
     private bool overviewScrolling;
-    private readonly DispatcherTimer overviewIdleTimer = new() { Interval = TimeSpan.FromMilliseconds(175) };
-    private readonly DispatcherTimer metadataRowsTimer = new() { Interval = TimeSpan.FromMilliseconds(160) };
+    private bool viewportSweepQueued;
+    private readonly DispatcherTimer overviewScrollSettleTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
+    private readonly DispatcherTimer overviewSweepTimer = new() { Interval = TimeSpan.FromMilliseconds(48) };
     private long lastOverviewScroll;
-    private readonly HashSet<FrameworkElement> pendingMetadataRows = [];
+    private string[] lastPrioritizedViewportIds = [];
     private readonly SongRowHoverGroup songHoverGroup = new();
     private object GetOverviewDiagnostics()
     {
@@ -40,11 +41,24 @@ public sealed partial class MainWindow
         {
             Page = favorite ? "Favorites" : "Library", TotalRows = list.Items.Count,
             RealizedRows = panel?.Children.Count ?? 0, FirstVisibleIndex = panel?.FirstVisibleIndex, LastVisibleIndex = panel?.LastVisibleIndex,
-            Scrolling = overviewScrolling, PendingMetadataRows = pendingMetadataRows.Count,
+            Scrolling = overviewScrolling, ActiveThumbnailLoads = listCoverLoads.Count,
             ActiveMetadataReads = metadataTasks.Values.Count(task => !task.IsCompleted),
-            viewModel.LastFilterMilliseconds, viewModel.LastCollectionMoves
-            , ThemeSignals = themeSignals, ThemeRepaints = themeRepaints
+            viewModel.LastFilterMilliseconds, viewModel.LastCollectionMoves,
+            ThemeSignals = themeSignals, ThemeRepaints = themeRepaints
         };
+    }
+
+    private static bool SkipAutoRowArtworkChecks() =>
+        Environment.GetEnvironmentVariable("VESPER_RUNTIME_CHECK_PATH") is { Length: > 0 }
+        || Environment.GetEnvironmentVariable("VESPER_SEARCH_CHECK_PATH") is { Length: > 0 };
+
+    private ListView? ActiveOverviewSongList()
+    {
+        var key = (ContentFrame.Content as ShellPage)?.PageKey;
+        return key == "曲库" ? LibrarySongs
+            : key == "收藏" ? FavoriteSongs
+            : key == "搜索" ? searchResults?.SongsList
+            : key is not null && pageContent.GetValueOrDefault(key) is EntityDetailsView entity ? entity.SongList : null;
     }
 
     private void OnOverviewViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
@@ -52,51 +66,198 @@ public sealed partial class MainWindow
         if (closed) return;
         UpdateOverviewScrollbarView(sender, e);
         lastOverviewScroll = Stopwatch.GetTimestamp();
-        if (overviewScrolling) return;
-        overviewScrolling = true;
-        metadataRowsTimer.Stop();
-        viewModel.SetPresentationScrolling(true);
-        overviewIdleTimer.Start();
+        if (!e.IsIntermediate)
+        {
+            overviewScrollSettleTimer.Stop();
+            overviewSweepTimer.Stop();
+            overviewScrolling = false;
+            OnOverviewScrollbarIdle();
+            viewModel.SetPresentationScrolling(false);
+            SweepViewportArtwork(OverviewScrollbarFor(sender)?.List);
+            return;
+        }
+        if (!overviewScrolling)
+        {
+            overviewScrolling = true;
+            viewModel.SetPresentationScrolling(true);
+        }
+        overviewScrollSettleTimer.Start();
+        if (!overviewSweepTimer.IsEnabled)
+        {
+            SweepViewportArtwork(OverviewScrollbarFor(sender)?.List);
+            overviewSweepTimer.Start();
+        }
     }
-    private void OnOverviewIdle(object? sender, object e)
+
+    private void OnOverviewScrollSettled(object? sender, object e)
     {
-        if (Stopwatch.GetElapsedTime(lastOverviewScroll).TotalMilliseconds < 350) return;
-        overviewIdleTimer.Stop();
+        if (Stopwatch.GetElapsedTime(lastOverviewScroll).TotalMilliseconds < 120) return;
+        overviewScrollSettleTimer.Stop();
+        overviewSweepTimer.Stop();
         overviewScrolling = false;
         if (closed) return;
         OnOverviewScrollbarIdle();
         viewModel.SetPresentationScrolling(false);
-        QueueCurrentVisibleArtwork();
-        if (pendingMetadataRows.Count > 0) metadataRowsTimer.Start();
+        SweepViewportArtwork();
     }
+
+    private void OnOverviewSweepTick(object? sender, object e)
+    {
+        overviewSweepTimer.Stop();
+        if (closed) return;
+        SweepViewportArtwork();
+        if (overviewScrolling) overviewSweepTimer.Start();
+    }
+
     private void QueueVisibleRowMetadata(FrameworkElement row)
     {
-        if (Environment.GetEnvironmentVariable("VESPER_RUNTIME_CHECK_PATH") is { Length: > 0 }
-            || Environment.GetEnvironmentVariable("VESPER_SEARCH_CHECK_PATH") is { Length: > 0 }) return;
+        if (closed || SkipAutoRowArtworkChecks()) return;
         var song = row.DataContext as LibrarySongItem ?? (row.DataContext as SearchResultRow)?.Song;
-        if (song is null || song.MetadataLoaded && song.ListCover is not null) return;
-        if (closed) return;
-        pendingMetadataRows.Add(row);
-        if (!overviewScrolling && !metadataRowsTimer.IsEnabled) metadataRowsTimer.Start();
+        if (song is null) return;
+        if (song.ListCover is not null) ResetRowCoverAnimation(row);
+        if (!song.MetadataLoaded && song.MetadataRetryAfter <= DateTimeOffset.UtcNow)
+            _ = LoadSongMetadataAsync(song, visibleOnly: true);
+        if (song.ListCover is null && !TryAssignCachedThumbnail(song))
+            _ = LoadListCoverAsync(song);
+        ScheduleViewportArtworkSweep();
     }
-    private void OnMetadataRowsReady(object? sender, object e)
+
+    private void ScheduleViewportArtworkSweep()
     {
-        metadataRowsTimer.Stop();
-        if (closed || overviewScrolling) return;
-        var rows = pendingMetadataRows.ToArray();
-        pendingMetadataRows.Clear();
-        foreach (var row in rows)
-            if (row.IsLoaded
-                && (row.DataContext as LibrarySongItem ?? (row.DataContext as SearchResultRow)?.Song) is { } song
-                && IsSongVisible(song))
-                _ = LoadVisibleRowPresentationAsync(song);
+        if (closed || viewportSweepQueued || SkipAutoRowArtworkChecks()) return;
+        viewportSweepQueued = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            viewportSweepQueued = false;
+            if (!closed) SweepViewportArtwork();
+        });
     }
+
+    private void SweepViewportArtwork(ListView? explicitList = null)
+    {
+        if (closed || SkipAutoRowArtworkChecks()) return;
+        var list = explicitList ?? ActiveOverviewSongList();
+        if (list is null || list.Items.Count == 0)
+        {
+            TrimListCoverCache();
+            return;
+        }
+        if (!TryGetViewportBounds(list, out int first, out int last, out int windowStart, out int windowEnd))
+        {
+            TrimListCoverCache();
+            return;
+        }
+
+        var visibleSongs = new List<LibrarySongItem>();
+        var prefetchSongs = new List<LibrarySongItem>();
+        var activeKeys = new HashSet<string>(StringComparer.Ordinal);
+        var priorityIds = new List<string>();
+
+        static LibrarySongItem? SongAt(ListView target, int index) => target.Items[index] switch
+        {
+            LibrarySongItem s => s,
+            EntitySongRow row => row.Song,
+            SearchResultRow searchRow => searchRow.Song,
+            _ => null
+        };
+
+        void CollectIndex(int index, bool visible)
+        {
+            if (SongAt(list, index) is not { } song) return;
+            if (visible) visibleSongs.Add(song);
+            else prefetchSongs.Add(song);
+            if (TryGetNormalizedThumbnailKey(song, out string thumbKey, out _, out _))
+                activeKeys.Add(thumbKey);
+            if (!song.MetadataLoaded || song.CoverUrl.Length == 0 || !HasCachedThumbnailOnDisk(song))
+                priorityIds.Add(song.Song.Id);
+        }
+
+        for (int index = first; index <= last; index++) CollectIndex(index, visible: true);
+        for (int index = last + 1; index <= windowEnd; index++) CollectIndex(index, visible: false);
+        for (int index = first - 1; index >= windowStart; index--) CollectIndex(index, visible: false);
+
+        CancelOffscreenListCoverLoads(activeKeys);
+
+        if (priorityIds.Count > 0 && !priorityIds.SequenceEqual(lastPrioritizedViewportIds))
+        {
+            lastPrioritizedViewportIds = priorityIds.ToArray();
+            libraryEnrichment?.PrioritizeSongs(lastPrioritizedViewportIds);
+        }
+
+        foreach (var song in visibleSongs)
+        {
+            if (!song.MetadataLoaded && song.MetadataRetryAfter <= DateTimeOffset.UtcNow)
+                _ = LoadSongMetadataAsync(song, visibleOnly: true);
+            if (song.ListCover is null)
+            {
+                if (!TryAssignCachedThumbnail(song)) _ = LoadListCoverAsync(song);
+            }
+            else TouchCachedThumbnail(song);
+        }
+
+        foreach (var song in prefetchSongs)
+        {
+            if (song.ListCover is null)
+            {
+                if (!TryAssignCachedThumbnail(song)) _ = LoadListCoverAsync(song, allowOffscreenPrefetch: true);
+            }
+            else TouchCachedThumbnail(song);
+        }
+
+        TrimListCoverCache();
+    }
+
+    private static bool TryGetViewportBounds(ListView list, out int first, out int last, out int windowStart, out int windowEnd)
+    {
+        int count = list.Items.Count;
+        if (count == 0 || list.ItemsPanelRoot is not ItemsStackPanel panel)
+        {
+            first = last = windowStart = windowEnd = -1;
+            return false;
+        }
+        first = panel.FirstVisibleIndex;
+        last = panel.LastVisibleIndex;
+        if (first < 0 || last < first)
+        {
+            first = 0;
+            last = Math.Min(count - 1, 15);
+        }
+        else
+        {
+            first = Math.Clamp(first, 0, count - 1);
+            last = Math.Clamp(last, first, count - 1);
+        }
+        int visibleCount = Math.Max(8, last - first + 1);
+        int aboveCount = Math.Clamp(visibleCount, 6, 16);
+        int belowCount = Math.Clamp((int)Math.Ceiling(visibleCount * 1.5), 8, 20);
+        windowStart = Math.Max(0, first - aboveCount);
+        windowEnd = Math.Min(count - 1, last + belowCount);
+        return true;
+    }
+
+    private bool IsSongInActiveWindow(LibrarySongItem song)
+    {
+        if (IsSongVisible(song)) return true;
+        var list = ActiveOverviewSongList();
+        if (list is null || !TryGetViewportBounds(list, out _, out _, out int windowStart, out int windowEnd))
+            return false;
+        for (int index = windowStart; index <= windowEnd; index++)
+        {
+            var item = list.Items[index] switch
+            {
+                LibrarySongItem s => s,
+                EntitySongRow row => row.Song,
+                SearchResultRow searchRow => searchRow.Song,
+                _ => null
+            };
+            if (ReferenceEquals(item, song)) return true;
+        }
+        return false;
+    }
+
     private bool IsSongVisible(LibrarySongItem song)
     {
-        var key = (ContentFrame.Content as ShellPage)?.PageKey;
-        var list = key == "曲库" ? LibrarySongs : key == "收藏" ? FavoriteSongs
-            : key == "搜索" ? searchResults?.SongsList
-            : key is not null && pageContent.GetValueOrDefault(key) is EntityDetailsView entity ? entity.SongList : null;
+        var list = ActiveOverviewSongList();
         if (list?.ItemsPanelRoot is not ItemsStackPanel panel) return false;
         for (int index = Math.Max(0, panel.FirstVisibleIndex); index <= panel.LastVisibleIndex; index++)
             if (list.ContainerFromIndex(index) is ListViewItem container
@@ -136,13 +297,11 @@ public sealed partial class MainWindow
             LibraryHeaderSpace, LibraryScrollRail, LibraryScrollBar);
     }
 
-    private async void OnOverviewLoaded(object sender, RoutedEventArgs e)
+    private void OnOverviewLoaded(object sender, RoutedEventArgs e)
     {
         if (sender is not ListView list) return;
         ConfigureOverview(list, rebind: true);
-        var song = ReferenceEquals(list, FavoriteSongs) ? viewModel.LatestFavorite
-            : ReferenceEquals(list, LibrarySongs) ? viewModel.LibraryHero : null;
-        if (song is not null) await LoadDetailsAsync(song);
+        SweepViewportArtwork(list);
     }
     private void OnOverviewSizeChanged(object sender, SizeChangedEventArgs e) =>
         ConfigureOverview(ReferenceEquals(sender, CreationPage) ? CreationOverview

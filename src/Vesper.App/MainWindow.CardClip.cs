@@ -45,7 +45,7 @@ public sealed partial class MainWindow
         if (browserContentClipGeometry is null)
         {
             browserContentClipGeometry = visual.Compositor.CreateRoundedRectangleGeometry();
-            browserContentClipGeometry.CornerRadius = new Vector2(8f);
+            browserContentClipGeometry.CornerRadius = new Vector2(7f);
             browserContentGeometricClip = visual.Compositor.CreateGeometricClip(browserContentClipGeometry);
         }
         visual.Clip = browserContentGeometricClip;

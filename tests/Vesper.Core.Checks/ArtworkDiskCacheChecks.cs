@@ -37,6 +37,7 @@ internal static class ArtworkDiskCacheChecks
         check(requests == 2 && new FileInfo(path).Length == 4, "空的旧图片缓存会重新下载，不永久保留损坏占位");
 
         await CheckConcurrencyAsync(root, check);
+        await CheckPriorityAndThumbnailsAsync(root, check);
         await CheckFailuresAsync(root, check);
         await CheckMissingCacheAsync(root, check);
     }
@@ -46,13 +47,13 @@ internal static class ArtworkDiskCacheChecks
     private static async Task CheckConcurrencyAsync(string root, Action<bool, string> check)
     {
         int started = 0, active = 0, maximum = 0, maximumBuffer = 0;
-        var twoStarted = Signal(); var release = Signal();
+        var fourStarted = Signal(); var release = Signal();
         using var client = new HttpClient(new Handler((_, _) =>
         {
             int count = Interlocked.Increment(ref active);
             int seen;
             do { seen = maximum; } while (count > seen && Interlocked.CompareExchange(ref maximum, count, seen) != seen);
-            if (Interlocked.Increment(ref started) == 2) twoStarted.TrySetResult();
+            if (Interlocked.Increment(ref started) == 4) fourStarted.TrySetResult();
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StreamContent(new GeneratedStream(48 * 1024, release.Task,
@@ -60,19 +61,104 @@ internal static class ArtworkDiskCacheChecks
             });
         }));
         var cache = new ArtworkDiskCache(client, Path.Combine(root, "artwork-concurrency"));
-        // Select different stripes so the first two requests can use both stream slots.
-        var urls = Enumerable.Range(0, 100).Select(i => new Uri("https://coverartarchive.org/release/bounded-" + i + "/front-500"))
+        // Select different stripes so the first four requests can use all foreground stream slots.
+        var urls = Enumerable.Range(0, 200).Select(i => new Uri("https://coverartarchive.org/release/bounded-" + i + "/front-500"))
             .GroupBy(uri => Convert.ToByte(Path.GetFileName(cache.GetCachePath(uri))[..2], 16) % 16)
             .Take(8).Select(group => group.First()).ToArray();
         var tasks = urls.Select(uri => cache.GetAsync(uri)).ToArray();
-        await twoStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await fourStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var duplicate = cache.GetAsync(urls[0]);
-        check(started == 2 && active == 2, "图片缓存同时仅有两条网络流，其他图片等待而不创建额外响应缓冲");
+        check(started == 4 && active == 4, "图片缓存前台最多4路并发，其他图片等待而不创建额外响应缓冲");
         release.TrySetResult();
         await Task.WhenAll(tasks.Append(duplicate)).WaitAsync(TimeSpan.FromSeconds(5));
-        check(maximum == 2 && active == 0 && started == urls.Length && maximumBuffer <= 16384
+        check(maximum == 4 && active == 0 && started == urls.Length && maximumBuffer <= 16384
             && await duplicate == await tasks[0],
-            "图片下载始终保持最多两路和16KiB读取块，同URL并发请求合并且不保留已完成任务");
+            "图片下载始终保持前台最多四路和16KiB读取块，同URL并发请求合并且不保留已完成任务");
+    }
+
+    private static async Task CheckPriorityAndThumbnailsAsync(string root, Action<bool, string> check)
+    {
+        string dir = Path.Combine(root, "artwork-priority");
+        var probeCache = new ArtworkDiskCache(new HttpClient(), dir);
+        var distinctUrls = Enumerable.Range(0, 200)
+            .Select(i => new Uri($"https://coverartarchive.org/release/prio-{i}/front-500"))
+            .GroupBy(uri => Convert.ToByte(Path.GetFileName(probeCache.GetCachePath(uri))[..2], 16) % 16)
+            .Take(5)
+            .Select(group => group.First())
+            .ToArray();
+        var names = new[] { "bg1", "bg2", "bg3", "fg1", "fg2" };
+        var urlMap = names.Zip(distinctUrls).ToDictionary(pair => pair.First, pair => pair.Second, StringComparer.Ordinal);
+        var keyByPath = names.ToDictionary(name => urlMap[name].AbsolutePath, name => name, StringComparer.Ordinal);
+
+        var order = new List<string>();
+        var gates = names.ToDictionary(name => name, _ => Signal(), StringComparer.Ordinal);
+        var startedSignals = names.ToDictionary(name => name, _ => Signal(), StringComparer.Ordinal);
+        using var client = new HttpClient(new Handler((request, _) =>
+        {
+            string key = keyByPath[request.RequestUri!.AbsolutePath];
+            lock (order) order.Add(key);
+            startedSignals[key].TrySetResult();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new GeneratedStream(8, gates[key].Task))
+            });
+        }));
+        var cache = new ArtworkDiskCache(client, dir);
+
+        var bg1 = cache.GetAsync(urlMap["bg1"], ArtworkDownloadPriority.Background);
+        var bg2 = cache.GetAsync(urlMap["bg2"], ArtworkDownloadPriority.Background);
+        Task? bg3 = null, fg1 = null, fg2 = null;
+        try
+        {
+            await Task.WhenAll(startedSignals["bg1"].Task, startedSignals["bg2"].Task).WaitAsync(TimeSpan.FromSeconds(5));
+
+            bg3 = cache.GetAsync(urlMap["bg3"], ArtworkDownloadPriority.Background);
+            await Task.Delay(25);
+            bool bg3HeldAt2 = !startedSignals["bg3"].Task.IsCompleted;
+
+            fg1 = cache.GetAsync(urlMap["fg1"], ArtworkDownloadPriority.Foreground);
+            fg2 = cache.GetAsync(urlMap["fg2"], ArtworkDownloadPriority.Foreground);
+            await Task.WhenAll(startedSignals["fg1"].Task, startedSignals["fg2"].Task).WaitAsync(TimeSpan.FromSeconds(5));
+            bool fgPreempted = bg3HeldAt2 && !startedSignals["bg3"].Task.IsCompleted;
+
+            gates["bg1"].TrySetResult();
+            gates["bg2"].TrySetResult();
+            await Task.WhenAll(bg1, bg2).WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(25);
+            bool bg3StillWaitingForFg = !startedSignals["bg3"].Task.IsCompleted;
+
+            gates["fg1"].TrySetResult();
+            gates["fg2"].TrySetResult();
+            await Task.WhenAll(fg1, fg2).WaitAsync(TimeSpan.FromSeconds(5));
+            await startedSignals["bg3"].Task.WaitAsync(TimeSpan.FromSeconds(5));
+            gates["bg3"].TrySetResult();
+            await bg3.WaitAsync(TimeSpan.FromSeconds(5));
+
+            check(fgPreempted && bg3StillWaitingForFg && order.Last() == "bg3",
+                "后台预热最多2路且遇前台下载立即让路，待全部前台请求完成后再恢复后台队列");
+        }
+        finally
+        {
+            foreach (var gate in gates.Values) gate.TrySetResult();
+            await Task.WhenAll(new[] { bg1, bg2, bg3, fg1, fg2 }.OfType<Task>());
+        }
+
+        Uri thumbUrl = urlMap["bg1"];
+        string thumbPath = cache.GetThumbnailCachePath(thumbUrl);
+        await cache.WriteFileAtomicallyAsync(thumbPath, [9, 8, 7]);
+        check(cache.TryGetCachedThumbnailPath(thumbUrl, out string resolvedThumb) && resolvedThumb == thumbPath
+            && (await File.ReadAllBytesAsync(resolvedThumb)).SequenceEqual(new byte[] { 9, 8, 7 }),
+            "轻缩略图磁盘路径可原子写入并命中复用");
+
+        string localA = cache.GetLocalThumbnailCachePath("C:\\Music\\track.flac", 1024, 100);
+        string localB = cache.GetLocalThumbnailCachePath("C:\\Music\\track.flac", 1024, 200);
+        await cache.WriteFileAtomicallyAsync(localA, [1, 2]);
+        await cache.WriteLocalThumbnailMissingMarkerAsync("C:\\Music\\track.flac", 2048, 300);
+        check(localA != localB
+            && cache.TryGetCachedLocalThumbnailPath("c:\\music\\track.flac", 1024, 100, out _)
+            && !cache.TryGetCachedLocalThumbnailPath("C:\\Music\\track.flac", 1024, 200, out _)
+            && cache.HasLocalThumbnailMissingMarker("C:\\Music\\track.flac", 2048, 300),
+            "本地内嵌缩略图按路径长度与修改时间键隔离，源文件变化自动失效并支持无封面负缓存标记");
     }
 
     private static async Task CheckFailuresAsync(string root, Action<bool, string> check)

@@ -123,7 +123,7 @@ public sealed partial class MainWindow
                 return false;
             await artworkCache.GetAsync(uri, deadline.Token);
             string cachePath = artworkCache.GetCachePath(uri);
-            artistImages.Remove(cachePath);
+            RemoveArtistImage(cachePath);
             artistImageRetries.Remove(cachePath);
             updatedProfiles.Add(new(targetId, profile, now)
             {

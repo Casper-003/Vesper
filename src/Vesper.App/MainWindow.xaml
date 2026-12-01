@@ -16,9 +16,17 @@
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
       </Style>
+      <Style x:Key="BrowserCanvasStyle" TargetType="Border">
+        <Setter Property="CornerRadius" Value="8"/>
+        <Setter Property="Background" Value="{ThemeResource BrowserCanvasBackgroundBrush}"/>
+        <Setter Property="BackgroundSizing" Value="InnerBorderEdge"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+      </Style>
       <Style x:Key="RightDockShellStyle" TargetType="Border">
         <Setter Property="CornerRadius" Value="8,0,0,8"/>
-        <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
+        <Setter Property="Background" Value="{ThemeResource RightDockBackgroundBrush}"/>
+        <Setter Property="BackgroundSizing" Value="InnerBorderEdge"/>
         <Setter Property="BorderThickness" Value="1,1,0,1"/>
         <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
       </Style>
@@ -157,6 +165,7 @@
       </DataTemplate>
     </Grid.Resources>
     <Grid.RowDefinitions><RowDefinition Height="32"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <Border x:Name="SolidBackdropLayer" Grid.RowSpan="2" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
     <Grid x:Name="AppTitleBar" Background="Transparent">
       <StackPanel x:Name="HistoryArea" Orientation="Horizontal" HorizontalAlignment="Left">
         <Button x:Name="BackButton" IsEnabled="False" Click="OnBack" Style="{StaticResource HistoryButtonStyle}" ToolTipService.ToolTip="后退" AutomationProperties.Name="后退"/>
@@ -196,21 +205,21 @@
       <Grid x:Name="BrowserCards" SizeChanged="OnQueueLayoutChanged">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <Grid x:Name="BrowserCardHost" Loaded="OnBrowserCardHostLoaded" SizeChanged="OnBrowserCardHostSizeChanged">
-      <Grid x:Name="BrowserCard">
-      <Border x:Name="BrowserCardChrome" Style="{StaticResource ShellCardStyle}" Visibility="Collapsed" IsHitTestVisible="False"/>
+      <Border x:Name="BrowserCardChrome" Style="{StaticResource BrowserCanvasStyle}" IsHitTestVisible="False"/>
       <Canvas x:Name="BrowserPeekChromeLayer" IsHitTestVisible="False"/>
-      <Grid x:Name="BrowserContentClip" Margin="0" Loaded="OnBrowserContentClipLoaded" SizeChanged="OnBrowserContentClipSizeChanged">
+      <Grid x:Name="BrowserContentClip" Margin="1" Loaded="OnBrowserContentClipLoaded" SizeChanged="OnBrowserContentClipSizeChanged">
+      <Grid x:Name="BrowserCard">
       <Grid x:Name="PageArea" Margin="0" Padding="0" Background="Transparent">
         <Grid x:Name="OverviewBackdrop" VerticalAlignment="Top" Visibility="Collapsed"
             IsHitTestVisible="False" Background="{StaticResource OverviewNeutralBrush}"/>
         <Frame x:Name="ContentFrame" Navigated="OnFrameNavigated">
           <Frame.ContentTransitions><TransitionCollection><NavigationThemeTransition/></TransitionCollection></Frame.ContentTransitions>
         </Frame>
-        <Grid x:Name="PageLoading" Canvas.ZIndex="20" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+        <Grid x:Name="PageLoading" Canvas.ZIndex="20" Visibility="Collapsed" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
           <StackPanel MaxWidth="360" Margin="32" HorizontalAlignment="Stretch" VerticalAlignment="Center" Spacing="14">
-            <TextBlock x:Name="PageLoadingLabel" Text="正在准备曲库…" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap"/>
-            <ProgressBar x:Name="PageLoadingBar" IsIndeterminate="True" AutomationProperties.Name="页面准备进度"/>
-            <TextBlock x:Name="PageLoadingCount" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <TextBlock x:Name="PageLoadingLabel" Text="正在读取曲库…" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <ProgressBar x:Name="PageLoadingBar" IsIndeterminate="True" AutomationProperties.Name="启动加载进度"/>
+            <TextBlock x:Name="PageLoadingCount" Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
           </StackPanel>
         </Grid>
         <Grid x:Name="PageStorage" Visibility="Collapsed">
@@ -335,14 +344,21 @@
           <TextBlock Text="强调色" Style="{StaticResource SubtitleTextBlockStyle}"/>
           <RadioButton x:Name="VesperAccent" Content="Vesper（Miku 蓝）" GroupName="Accent" Checked="OnAccentChanged"/>
           <RadioButton x:Name="SystemAccent" Content="跟随 Windows 系统强调色" GroupName="Accent" Checked="OnAccentChanged"/>
+          <TextBlock Text="窗口材质" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
+          <RadioButton x:Name="BackdropAuto" Content="自动（推荐）" GroupName="WindowBackdrop" Checked="OnBackdropChanged"/>
+          <RadioButton x:Name="BackdropAcrylic" Content="Acrylic（亚克力）" GroupName="WindowBackdrop" Checked="OnBackdropChanged"/>
+          <RadioButton x:Name="BackdropSolid" Content="纯色" GroupName="WindowBackdrop" Checked="OnBackdropChanged"/>
+          <TextBlock Text="自动模式在 Windows 11 优先使用 Mica Alt，在 Windows 10 自动回退系统亚克力；系统关闭透明效果时自动使用纯色。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
           <TextBlock Text="曲库" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
           <ToggleSwitch x:Name="HideUnavailableSwitch" Header="隐藏不可用歌曲" OnContent="" OffContent="" IsOn="{Binding HideUnavailable, Mode=TwoWay}" Toggled="OnLibraryPreferenceChanged"/>
           <TextBlock Text="隐藏后仍保留歌曲记录与收藏；重新连接歌曲目录并刷新后即可恢复。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
           <TextBlock Text="演唱" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
           <ToggleSwitch x:Name="SeekDuringSingingSwitch" Header="允许拖动演唱进度" OnContent="可拖动定位" OffContent="仅显示进度" IsOn="True" Toggled="OnSingingSeekPreferenceChanged"/>
+          <ToggleSwitch x:Name="LinkRightPanelsSwitch" Header="右侧演唱入口与待播队列联动" OnContent="同时展开" OffContent="单独展开" IsOn="False" Toggled="OnRightPanelModeChanged"/>
+          <TextBlock Text="单独展开时，单开任一卡片将以磨砂浮层覆盖右侧；展开演唱小窗后可点击右上角图钉将其持续固定。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
           <TextBlock Text="窗口与后台" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
           <ToggleSwitch x:Name="CloseToTraySwitch" Header="关闭窗口时最小化到系统托盘" OnContent="最小化到托盘" OffContent="直接退出" IsOn="True" Toggled="OnCloseToTrayPreferenceChanged"/>
-          <TextBlock Text="防止 K 歌或待播期间误点关闭；退入后台后继续播放与耳返，可从系统托盘图标恢复或彻底退出。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
+          <TextBlock Text="防止 K 歌或待播期间误点关闭；退入后台后继续播放与耳返，可从系统托盘图标恢复或退出。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
           <TextBlock x:Name="AudioDiagnosticsHeading" Text="音频诊断与进阶" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
           <Grid HorizontalAlignment="Stretch">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="560"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -442,6 +458,9 @@
                 </Button>
                 <Button x:Name="SingingCollapseButton" Width="32" Height="32" Margin="6" Padding="0" CornerRadius="{ThemeResource ControlCornerRadius}" BorderThickness="0" HorizontalAlignment="Left" VerticalAlignment="Top" Opacity="0" Click="OnSingingRailToggle" GotFocus="OnRightPanelCollapseFocusChanged" LostFocus="OnRightPanelCollapseFocusChanged" ToolTipService.ToolTip="收起" AutomationProperties.Name="收起演唱入口">
                   <FontIcon Glyph="&#xE76C;" FontSize="14" Foreground="White"/>
+                </Button>
+                <Button x:Name="SingingPinButton" Width="32" Height="32" Margin="6" Padding="0" CornerRadius="{ThemeResource ControlCornerRadius}" BorderThickness="0" HorizontalAlignment="Right" VerticalAlignment="Top" Opacity="0" Click="OnSingingPinToggle" GotFocus="OnRightPanelCollapseFocusChanged" LostFocus="OnRightPanelCollapseFocusChanged" ToolTipService.ToolTip="固定小窗" AutomationProperties.Name="固定演唱小窗">
+                  <FontIcon x:Name="SingingPinGlyph" Glyph="&#xE718;" FontSize="14" Foreground="White"/>
                 </Button>
               </Grid>
             </Border>

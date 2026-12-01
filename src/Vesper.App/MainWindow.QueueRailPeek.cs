@@ -12,15 +12,15 @@ public sealed partial class MainWindow
 {
     private sealed record QueuePeekChrome(ShapeVisual Visual, CompositionRoundedRectangleGeometry FillGeometry,
         CompositionRoundedRectangleGeometry StrokeGeometry, CompositionColorBrush FillBrush, CompositionColorBrush StrokeBrush);
-    private QueuePeekChrome? singingPanelPeekChrome, queuePanelPeekChrome;
+    private QueuePeekChrome? browserPanelPeekChrome, singingPanelPeekChrome, queuePanelPeekChrome;
     private CompositionPropertySet? queueRailPeekState;
     private ExpressionAnimation? singingPeekContentTranslation, queuePeekContentTranslation;
     private bool queuePeekContentTranslationRunning, queueRailPeekActive, queueRailPeekTarget;
     private int queueRailPeekRevision;
     private float queueRailPeekAmount;
-    private Vector2 singingPeekPanelSize, queuePeekPanelSize, queuePeekContentSize;
-    private float singingPeekPanelFillInset, queuePeekPanelFillInset;
-    private double singingPeekPanelOpacity, queuePeekPanelOpacity;
+    private Vector2 browserPeekPanelSize, singingPeekPanelSize, queuePeekPanelSize, queuePeekContentSize;
+    private float browserPeekPanelFillInset, singingPeekPanelFillInset, queuePeekPanelFillInset;
+    private double browserPeekPanelOpacity, singingPeekPanelOpacity, queuePeekPanelOpacity;
 
     private void InitializeQueueRailPeek()
     {
@@ -89,35 +89,46 @@ public sealed partial class MainWindow
     private bool PrepareQueueRailPeek()
     {
         ResetBrowserCardTransition();
-        if (browserContentClipGeometry is null || SingingShellChrome.ActualWidth <= 8 || QueueShellChrome.ActualWidth <= 8) return false;
-        if (!TryQueuePeekBrushColor(SingingShellChrome.Background, out var singingFill)
+        if (browserContentClipGeometry is null || BrowserCardChrome.ActualWidth <= 8
+            || SingingShellChrome.ActualWidth <= 8 || QueueShellChrome.ActualWidth <= 8) return false;
+        if (!TryQueuePeekBrushColor(BrowserCardChrome.Background, out var browserFill)
+            || !TryQueuePeekBrushColor(BrowserCardChrome.BorderBrush, out var browserStroke)
+            || !TryQueuePeekBrushColor(SingingShellChrome.Background, out var singingFill)
             || !TryQueuePeekBrushColor(SingingShellChrome.BorderBrush, out var singingStroke)
             || !TryQueuePeekBrushColor(QueueShellChrome.Background, out var queueFill)
             || !TryQueuePeekBrushColor(QueueShellChrome.BorderBrush, out var queueStroke)) return false;
         var compositor = ElementCompositionPreview.GetElementVisual(Root).Compositor;
         queueRailPeekState ??= compositor.CreatePropertySet();
+        browserPanelPeekChrome ??= CreateBrowserPeekChrome(compositor, BrowserPeekChromeLayer);
         singingPanelPeekChrome ??= CreateQueuePeekChrome(compositor, SingingPeekChromeLayer);
         queuePanelPeekChrome ??= CreateQueuePeekChrome(compositor, QueuePeekChromeLayer);
+        browserPeekPanelSize = new((float)BrowserCardChrome.ActualWidth, (float)BrowserCardChrome.ActualHeight);
         singingPeekPanelSize = new((float)SingingShellChrome.ActualWidth, (float)SingingShellChrome.ActualHeight);
         queuePeekPanelSize = new((float)QueueShellChrome.ActualWidth, (float)QueueShellChrome.ActualHeight);
         queuePeekContentSize = new((float)BrowserContentClip.ActualWidth, (float)BrowserContentClip.ActualHeight);
+        browserPeekPanelFillInset = BrowserCardChrome.BackgroundSizing == BackgroundSizing.InnerBorderEdge ? 1 : 0;
         singingPeekPanelFillInset = SingingShellChrome.BackgroundSizing == BackgroundSizing.InnerBorderEdge ? 1 : 0;
         queuePeekPanelFillInset = QueueShellChrome.BackgroundSizing == BackgroundSizing.InnerBorderEdge ? 1 : 0;
+        browserPeekPanelOpacity = BrowserCardChrome.Opacity;
         singingPeekPanelOpacity = SingingShellChrome.Opacity;
         queuePeekPanelOpacity = QueueShellChrome.Opacity;
         queueRailPeekState.InsertScalar("Amount", 0);
+        queueRailPeekState.InsertVector2("BrowserSize", browserPeekPanelSize);
         queueRailPeekState.InsertVector2("SingingSize", singingPeekPanelSize);
         queueRailPeekState.InsertVector2("PanelSize", queuePeekPanelSize);
         queueRailPeekState.InsertVector2("ContentSize", queuePeekContentSize);
+        browserPanelPeekChrome.FillBrush.Color = browserFill; browserPanelPeekChrome.StrokeBrush.Color = browserStroke;
         singingPanelPeekChrome.FillBrush.Color = singingFill; singingPanelPeekChrome.StrokeBrush.Color = singingStroke;
         queuePanelPeekChrome.FillBrush.Color = queueFill; queuePanelPeekChrome.StrokeBrush.Color = queueStroke;
+        browserPanelPeekChrome.Visual.Size = browserPeekPanelSize;
         singingPanelPeekChrome.Visual.Size = singingPeekPanelSize + new Vector2(4, 0);
         queuePanelPeekChrome.Visual.Size = queuePeekPanelSize + new Vector2(4, 0);
         queueRailPeekActive = true;
         MaterializeQueueRailPeek(0);
+        browserPanelPeekChrome.Visual.Opacity = (float)browserPeekPanelOpacity;
         singingPanelPeekChrome.Visual.Opacity = (float)singingPeekPanelOpacity;
         queuePanelPeekChrome.Visual.Opacity = (float)queuePeekPanelOpacity;
-        SingingShellChrome.Opacity = QueueShellChrome.Opacity = 0;
+        BrowserCardChrome.Opacity = SingingShellChrome.Opacity = QueueShellChrome.Opacity = 0;
         return true;
     }
 
@@ -131,6 +142,21 @@ public sealed partial class MainWindow
         }
         color = default;
         return brush is null;
+    }
+
+    private static QueuePeekChrome CreateBrowserPeekChrome(Compositor compositor, UIElement layer)
+    {
+        var fillGeometry = compositor.CreateRoundedRectangleGeometry();
+        var strokeGeometry = compositor.CreateRoundedRectangleGeometry();
+        strokeGeometry.CornerRadius = new Vector2(7.5f);
+        var fill = compositor.CreateColorBrush();
+        var stroke = compositor.CreateColorBrush();
+        var fillShape = compositor.CreateSpriteShape(fillGeometry); fillShape.FillBrush = fill;
+        var strokeShape = compositor.CreateSpriteShape(strokeGeometry); strokeShape.StrokeBrush = stroke; strokeShape.StrokeThickness = 1;
+        var visual = compositor.CreateShapeVisual();
+        visual.Shapes.Add(fillShape); visual.Shapes.Add(strokeShape); visual.Opacity = 0;
+        ElementCompositionPreview.SetElementChildVisual(layer, visual);
+        return new(visual, fillGeometry, strokeGeometry, fill, stroke);
     }
 
     private static QueuePeekChrome CreateQueuePeekChrome(Compositor compositor, UIElement layer)
@@ -165,6 +191,7 @@ public sealed partial class MainWindow
 
     private void BindQueuePeekExpressions()
     {
+        BindBrowserPeekChrome(browserPanelPeekChrome!, browserPeekPanelFillInset);
         BindQueuePeekChrome(singingPanelPeekChrome!, "SingingSize", singingPeekPanelFillInset);
         BindQueuePeekChrome(queuePanelPeekChrome!, "PanelSize", queuePeekPanelFillInset);
         browserContentClipGeometry!.StartAnimation("Size", QueuePeekExpression("Vector2(Max(0, hint.ContentSize.X - hint.Amount), hint.ContentSize.Y)"));
@@ -175,6 +202,18 @@ public sealed partial class MainWindow
         queuePeekContentTranslation.Target = "Translation";
         QueueToggleContent.StartAnimation(queuePeekContentTranslation);
         queuePeekContentTranslationRunning = true;
+    }
+
+    private void BindBrowserPeekChrome(QueuePeekChrome chrome, float fillInset)
+    {
+        foreach (var (geometry, inset) in new[] { (chrome.FillGeometry, fillInset), (chrome.StrokeGeometry, .5f) })
+        {
+            geometry.CornerRadius = new Vector2(8 - inset);
+            geometry.Offset = new Vector2(inset, inset);
+            var size = QueuePeekExpression("Vector2(Max(0, hint.BrowserSize.X - hint.Amount - inset * 2), Max(0, hint.BrowserSize.Y - inset * 2))");
+            size.SetScalarParameter("inset", inset);
+            geometry.StartAnimation("Size", size);
+        }
     }
 
     private void BindQueuePeekChrome(QueuePeekChrome chrome, string size, float fillInset)
@@ -193,6 +232,7 @@ public sealed partial class MainWindow
     private void MaterializeQueueRailPeek(float amount)
     {
         queueRailPeekAmount = amount;
+        SetBrowserPeekChrome(browserPanelPeekChrome!, browserPeekPanelSize, amount, browserPeekPanelFillInset);
         SetQueuePeekChrome(singingPanelPeekChrome!, singingPeekPanelSize, amount, singingPeekPanelFillInset);
         SetQueuePeekChrome(queuePanelPeekChrome!, queuePeekPanelSize, amount, queuePeekPanelFillInset);
         if (browserContentClipGeometry is not null)
@@ -207,6 +247,18 @@ public sealed partial class MainWindow
             SingingToggleContent.StopAnimation(singingPeekContentTranslation!);
             QueueToggleContent.StopAnimation(queuePeekContentTranslation!);
             queuePeekContentTranslationRunning = false;
+        }
+    }
+
+    private static void SetBrowserPeekChrome(QueuePeekChrome chrome, Vector2 size, float amount, float fillInset)
+    {
+        float width = size.X - amount;
+        foreach (var (geometry, inset) in new[] { (chrome.FillGeometry, fillInset), (chrome.StrokeGeometry, .5f) })
+        {
+            geometry.CornerRadius = new Vector2(8 - inset);
+            geometry.Size = new Vector2(Math.Max(0, width - inset * 2), Math.Max(0, size.Y - inset * 2));
+            geometry.Offset = new Vector2(inset, inset);
+            geometry.StopAnimation("Size");
         }
     }
 
@@ -231,7 +283,8 @@ public sealed partial class MainWindow
         if (queueRailPeekActive)
         {
             MaterializeQueueRailPeek(0);
-            singingPanelPeekChrome!.Visual.Opacity = queuePanelPeekChrome!.Visual.Opacity = 0;
+            browserPanelPeekChrome!.Visual.Opacity = singingPanelPeekChrome!.Visual.Opacity = queuePanelPeekChrome!.Visual.Opacity = 0;
+            BrowserCardChrome.Opacity = browserPeekPanelOpacity;
             SingingShellChrome.Opacity = singingPeekPanelOpacity;
             QueueShellChrome.Opacity = queuePeekPanelOpacity;
             queueRailPeekActive = false;

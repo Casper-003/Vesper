@@ -122,7 +122,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         Queue.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(PlaybackQueue.Current)) OnQueueChanged(); };
     }
 
-    public async Task InitializeAsync()
+    public Task InitializeAsync() => InitializeAsync(deferBackgroundScan: false);
+
+    public async Task InitializeAsync(bool deferBackgroundScan)
     {
         if (initialized || disposed) return;
         Busy = true;
@@ -160,7 +162,15 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             RebuildDirectories(); Filter();
             LibrarySourcesChanged?.Invoke(this, EventArgs.Empty);
             AnnounceSearchIndexBuild(indexStarted);
-            await RefreshAsync();
+            if (deferBackgroundScan)
+            {
+                Busy = false;
+                if (Library.Directories.Count > 0) _ = RefreshAsync();
+            }
+            else
+            {
+                await RefreshAsync();
+            }
         }
         catch (Exception ex)
         {

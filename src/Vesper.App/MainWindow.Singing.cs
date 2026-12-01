@@ -80,7 +80,7 @@ public sealed partial class MainWindow
         previewFluid.StageCornerRadius = 6;
         SingingPreviewColorWash.Children.Add(previewFluid);
         SingingPreviewColorWash.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(240) };
-        foreach (Button button in new[] { SingingStagePlayButton, SingingCollapseButton })
+        foreach (Button button in new[] { SingingStagePlayButton, SingingCollapseButton, SingingPinButton })
         {
             button.Background = SingingView.CreateGlassMaterial();
             foreach (string state in new[] { "ButtonBackground", "ButtonBackgroundPointerOver", "ButtonBackgroundPressed", "ButtonBackgroundDisabled" })

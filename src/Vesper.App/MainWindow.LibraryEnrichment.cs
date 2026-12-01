@@ -46,6 +46,11 @@ public sealed partial class MainWindow
             var read = await Task.Run(() => ReadFileMetadataAsync(song, token), token);
             token.ThrowIfCancellationRequested();
             if (read.Path is null) return null;
+            if (!IsVideoFile(read.Path))
+            {
+                try { await EnsureLocalEmbeddedThumbnailAsync(read.Path, token).ConfigureAwait(false); }
+                catch (Exception) when (!token.IsCancellationRequested) { }
+            }
             if (read.Metadata is not null) return new(read.Path, read.Metadata, read.Resolution);
             // Some media have no Windows property handler. A readable file can
             // still be identified from its filename; do not trap it in the local lane.

@@ -38,13 +38,13 @@ internal sealed class PreviewTransport : UserControl
         TintOpacity = .58,
         FallbackColor = theme == ElementTheme.Light ? Windows.UI.Color.FromArgb(255, 235, 235, 238) : Windows.UI.Color.FromArgb(255, 40, 40, 44)
     };
-    internal static AcrylicBrush FrostedPanel(ElementTheme theme) => new()
+    internal static AcrylicBrush FrostedPanel(ElementTheme theme, bool alwaysUseFallback = false) => new()
     {
-        TintColor = theme == ElementTheme.Dark ? Windows.UI.Color.FromArgb(255, 32, 32, 36) : Windows.UI.Color.FromArgb(255, 248, 248, 250),
-        TintOpacity = .72,
-        TintLuminosityOpacity = .72,
-        AlwaysUseFallback = false,
-        FallbackColor = theme == ElementTheme.Dark ? Windows.UI.Color.FromArgb(255, 40, 40, 44) : Windows.UI.Color.FromArgb(255, 238, 238, 242)
+        TintColor = theme == ElementTheme.Dark ? Windows.UI.Color.FromArgb(255, 0x2A, 0x2A, 0x30) : Windows.UI.Color.FromArgb(255, 0xF8, 0xF8, 0xFC),
+        TintOpacity = theme == ElementTheme.Dark ? .42 : .46,
+        TintLuminosityOpacity = theme == ElementTheme.Dark ? .64 : .68,
+        AlwaysUseFallback = alwaysUseFallback,
+        FallbackColor = theme == ElementTheme.Dark ? Windows.UI.Color.FromArgb(255, 0x2E, 0x2E, 0x33) : Windows.UI.Color.FromArgb(255, 0xFF, 0xFF, 0xFF)
     };
     internal static Button PrimaryIcon(string glyph, string label)
     {

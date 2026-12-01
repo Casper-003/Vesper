@@ -187,21 +187,23 @@ public sealed partial class MainWindow
                 "A late cover URL hydrates the existing native row, without revisiting or opening details.");
             await CheckPixel(late, 40, 90, 210, "Late cover update");
 
-            // Hold the two real decode/download permits, queue one URL, then
-            // change its identity before it is allowed to start reading bytes.
+            // Hold the 6 thumbnail decode permits, switch to an uncached URL so the
+            // prior thumbnail clears immediately, queue a read, then switch to green.
             int held = 0;
             try
             {
-                await coverSlots.WaitAsync(); held++;
-                await coverSlots.WaitAsync(); held++;
+                var previousBlue = late.ListCover;
+                for (int i = 0; i < 6; i++) { await localThumbDecodeSlots.WaitAsync(); held++; }
                 await PublishCover(late, orange);
+                Check(late.ListCover is null, "Changing cover identity clears the previously displayed thumbnail immediately.");
                 var stale = LoadListCoverAsync(late);
                 await PublishCover(late, green);
-                Check(late.ListCover is null, "Changing cover identity clears the previously displayed thumbnail immediately.");
-                coverSlots.Release(held); held = 0;
+                Check(!ReferenceEquals(late.ListCover, previousBlue),
+                    "Switching cover identity again never restores the obsolete thumbnail.");
+                localThumbDecodeSlots.Release(held); held = 0;
                 await stale.WaitAsync(TimeSpan.FromSeconds(5));
             }
-            finally { if (held > 0) coverSlots.Release(held); }
+            finally { if (held > 0) localThumbDecodeSlots.Release(held); }
             await WaitFor(() => Bound(late), "The current cover did not replace a stale waiting URL.");
             await CheckPixel(late, 34, 180, 80, "Replacement cover after stale queued read");
 
@@ -212,18 +214,18 @@ public sealed partial class MainWindow
             held = 0;
             try
             {
-                await coverSlots.WaitAsync(); held++;
-                await coverSlots.WaitAsync(); held++;
-                offscreen.Thumbnail = null;
+                for (int i = 0; i < 6; i++) { await localThumbDecodeSlots.WaitAsync(); held++; }
+                // Use an unshared URL so bottom rows sharing `green` cannot satisfy `offscreen`.
+                await PublishCover(offscreen, orange);
                 var pending = LoadListCoverAsync(offscreen);
                 scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
                 await WaitFor(() => !IsSongVisible(offscreen) && IsSongVisible(viewModel.Results[^1]),
                     "Scrolling did not move the queued artwork row outside the visible range.");
-                coverSlots.Release(held); held = 0;
+                localThumbDecodeSlots.Release(held); held = 0;
                 await pending.WaitAsync(TimeSpan.FromSeconds(5));
                 Check(offscreen.ListCover is null, "A row that scrolls away while waiting does not decode or publish an offscreen bitmap.");
             }
-            finally { if (held > 0) coverSlots.Release(held); }
+            finally { if (held > 0) localThumbDecodeSlots.Release(held); }
             var last = viewModel.Results[^1];
             await WaitFor(() => Bound(last), "The newly visible end of the library did not load its covers.");
             var visible = viewModel.Results.Where(IsSongVisible).ToArray();
@@ -231,6 +233,11 @@ public sealed partial class MainWindow
             reusedSurfaces = visible.Select(Surface).OfType<SongRowSurface>().Count(initialSurfaces.Contains);
             Check(visible.All(song => Bound(song) && ReferenceEquals(RowImage(song)?.Source, song.ListCover)),
                 "After scrolling, every visible native row binds its current song's cover rather than a recycled song's image.");
+            Check(ReferenceEquals(last.Thumbnail, viewModel.Results[^2].Thumbnail),
+                "Songs sharing the same normalized CoverUrl reuse the exact same shared 128px BitmapImage instance.");
+            Check(artworkCache.TryGetCachedThumbnailPath(green, out string generatedThumbPath)
+                && new FileInfo(generatedThumbPath).Length > 0,
+                "Decoding a remote cover persists a 128px disk thumbnail alongside the source image cache.");
             var pixelCandidates = visible.Where(song => SampleGeometry(song).Inside).ToArray();
             var pixelTarget = pixelCandidates.OrderByDescending(song => Surface(song) is { } surface && initialSurfaces.Contains(surface))
                 .ThenBy(song => Math.Abs(SampleGeometry(song).Center.Y
@@ -238,12 +245,21 @@ public sealed partial class MainWindow
                 .FirstOrDefault() ?? throw new InvalidOperationException("No fully visible recycled cover exists for the rendered pixel assertion.");
             await CheckPixel(pixelTarget, 34, 180, 80, "Cover on newly visible recycled row");
             Check(unvisited.ListCover is null && viewModel.Results.Count(song => song.ListCover is not null) < state.Songs.Count / 2,
-                "Scrolling and cached artwork arrival hydrate visible rows rather than allocating bitmaps for the whole library.");
+                "Scrolling and cached artwork arrival hydrate visible rows and adjacent prefetch without allocating bitmaps for the whole library.");
+
+            var queueSong = viewModel.FindSong("artwork-runtime-050")!;
+            viewModel.Queue.Add(queueSong.Song);
+            SetQueueOpen(true);
+            await WaitFor(() => queueSong.Thumbnail is BitmapImage,
+                "Pending queue row did not hydrate its 128px thumbnail.");
+            Check(queueSong.Cover is null && ReferenceEquals(queueSong.Thumbnail, last.Thumbnail),
+                "Queue rows use the shared 128px thumbnail channel without allocating a 1200px full cover.");
+
             Check(viewModel.Results.All(song => song.Cover is null) && automaticLookup is null && libraryEnrichment is null
                 && videoLookups.Count == 0 && pageContent.Values.All(page => page is not SongDetailsView),
                 "The cover checks opened no song-details page, online lookup, background enrichment or full-size cover path.");
             diagnostics.Add(new { RealizedArtworkRows = artworkRows.Count, DecodedListCovers = viewModel.Results.Count(song => song.ListCover is not null),
-                CachedThumbnails = listCoverCache.Count, ReusedSurfaces = reusedSurfaces });
+                CachedThumbnails = sharedThumbnailLru.Count, ReusedSurfaces = reusedSurfaces });
         }
         catch (Exception ex) { failures.Add(ex.ToString()); }
         finally

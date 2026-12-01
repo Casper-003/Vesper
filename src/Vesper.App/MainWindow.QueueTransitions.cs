@@ -28,7 +28,7 @@ public sealed partial class MainWindow
             QueueShellRow.Height = new GridLength(1, GridUnitType.Star);
     }
 
-    private void CloseRightPanels() => SetRightPanelsOpen(false, false);
+    private void CloseRightPanels(bool respectPin = true) => SetRightPanelsOpen(respectPin && singingPanelPinned, false);
 
     private void SetQueueOpen(bool open) => SetRightPanelsOpen(open, open);
 
@@ -138,11 +138,12 @@ public sealed partial class MainWindow
     private void RefreshRightPanelChrome(bool singingActive = false, bool queueActive = false)
     {
         bool overlayMode = Grid.GetColumnSpan(BrowserCardHost) == 2;
+        bool solid = CurrentBackdropMode == "Solid";
         if (overlayMode && (singingPanelOpen || singingActive))
-            SingingShellChrome.Background = PreviewTransport.FrostedPanel(Root.ActualTheme);
+            SingingShellChrome.Background = PreviewTransport.FrostedPanel(Root.ActualTheme, alwaysUseFallback: solid);
         else SingingShellChrome.ClearValue(Border.BackgroundProperty);
         if (overlayMode && (queuePanelOpen || queueActive))
-            QueueShellChrome.Background = PreviewTransport.FrostedPanel(Root.ActualTheme);
+            QueueShellChrome.Background = PreviewTransport.FrostedPanel(Root.ActualTheme, alwaysUseFallback: solid);
         else QueueShellChrome.ClearValue(Border.BackgroundProperty);
     }
 

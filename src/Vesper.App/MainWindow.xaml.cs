@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.UI;
+using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -55,7 +56,11 @@ public sealed partial class MainWindow : Window
         InitializeQueuePresentation(preferences);
         InitializeSearchPresentation();
         viewModel.HideUnavailable = preferences.HideUnavailable;
-        SystemBackdrop = new MicaBackdrop();
+        string backdropMode = NormalizeBackdropMode(preferences.WindowBackdrop);
+        BackdropAuto.IsChecked = backdropMode == "Auto";
+        BackdropAcrylic.IsChecked = backdropMode == "Acrylic";
+        BackdropSolid.IsChecked = backdropMode == "Solid";
+        ApplyWindowBackdrop(backdropMode);
         ExtendsContentIntoTitleBar = true;
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
         SetTitleBar(AppTitleBar);
@@ -116,7 +121,6 @@ public sealed partial class MainWindow : Window
             UpdateSingingPreviewFluidActive();
         };
         NavigateShell(new ShellNavigationRequest("首页", this));
-        PageLoading.Visibility = Visibility.Visible;
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -164,20 +168,21 @@ public sealed partial class MainWindow : Window
         if (!libraryInitialized)
         {
             libraryInitialized = true;
-            long startupRevision = pagePreparationRevision;
-            SetPagePreparationProgress(0, 0, "正在准备曲库…");
-            PageLoading.Visibility = Visibility.Visible;
+            BeginStartupLoadingHint();
             try
             {
-                await viewModel.InitializeAsync();
-                if (!closed && (ContentFrame.Content as ShellPage)?.PageKey == "首页") await PrepareHomeResourcesAsync(metadataCancellation.Token);
+                await viewModel.InitializeAsync(deferBackgroundScan: true);
             }
             finally
             {
+                EndStartupLoadingHint();
                 libraryPrepared.TrySetResult();
-                if (startupRevision == pagePreparationRevision) PageLoading.Visibility = Visibility.Collapsed;
             }
-            if (!closed) StartLibraryEnrichment();
+            if (!closed)
+            {
+                StartLibraryEnrichment();
+                StartStartupArtworkWarmup();
+            }
             if (!closed && Environment.GetEnvironmentVariable("VESPER_PREVIEW_PAGE") is "曲库" or "收藏" &&
                 Navigation.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(item =>
                     (string)item.Tag == Environment.GetEnvironmentVariable("VESPER_PREVIEW_PAGE")) is { } previewItem)
@@ -206,15 +211,51 @@ public sealed partial class MainWindow : Window
             AppWindow.TitleBar.ButtonForegroundColor = dark ? Colors.White : Colors.Black;
             AppWindow.TitleBar.ButtonInactiveForegroundColor = dark ? Colors.Gray : Colors.DimGray;
             ApplyOverviewTheme(dark);
+            RefreshRightPanelChrome();
         }
         if (Navigation.Resources["NavigationViewSelectionIndicatorForeground"] is SolidColorBrush accentBrush)
             accentBrush.Color = accent;
         else Navigation.Resources["NavigationViewSelectionIndicatorForeground"] = new SolidColorBrush(accent);
         themeApplied = true; appliedDark = dark; appliedAccent = accent;
+        RefreshSingingPinVisual();
     }
 
     private void OnAccentChanged(object sender, RoutedEventArgs e)
     { if (ready) { ApplyTheme(); SavePreferences(); } }
+
+    private string CurrentBackdropMode => BackdropAcrylic.IsChecked == true ? "Acrylic"
+        : BackdropSolid.IsChecked == true ? "Solid" : "Auto";
+
+    private static string NormalizeBackdropMode(string? mode) => mode switch
+    {
+        "Acrylic" => "Acrylic",
+        "Solid" => "Solid",
+        _ => "Auto"
+    };
+
+    private void ApplyWindowBackdrop(string? mode)
+    {
+        SystemBackdrop? backdrop = NormalizeBackdropMode(mode) switch
+        {
+            "Auto" => MicaController.IsSupported()
+                ? new MicaBackdrop { Kind = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621) ? MicaKind.BaseAlt : MicaKind.Base }
+                : DesktopAcrylicController.IsSupported()
+                    ? new VesperAcrylicBackdrop()
+                    : null,
+            "Acrylic" => DesktopAcrylicController.IsSupported() ? new VesperAcrylicBackdrop() : null,
+            _ => null
+        };
+        SystemBackdrop = backdrop;
+        SolidBackdropLayer.Visibility = backdrop is null ? Visibility.Visible : Visibility.Collapsed;
+        RefreshRightPanelChrome();
+    }
+
+    private void OnBackdropChanged(object sender, RoutedEventArgs e)
+    {
+        if (!ready) return;
+        ApplyWindowBackdrop(CurrentBackdropMode);
+        SavePreferences();
+    }
 
     private double appliedBgmVolume = double.NaN;
 
@@ -302,8 +343,9 @@ public sealed partial class MainWindow : Window
             savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume);
             File.WriteAllText(temporary, JsonSerializer.Serialize(new ShellPreferences(Navigation.IsPaneOpen,
                 SystemAccent.IsChecked == true, viewModel.HideUnavailable, SeekDuringSingingSwitch.IsOn,
-                LinkRightPanels: true, 0.382,
-                monitoring.BgmVolume, monitoring.VocalVolume, HomeBentoOrder: null, CloseToTraySwitch.IsOn)));
+                LinkRightPanels: LinkRightPanelsSwitch.IsOn, 0.382,
+                monitoring.BgmVolume, monitoring.VocalVolume, HomeBentoOrder: null, CloseToTraySwitch.IsOn,
+                WindowBackdrop: CurrentBackdropMode, RightPanelsLinked: LinkRightPanelsSwitch.IsOn, PinSingingCard: singingPanelPinned)));
             File.Move(temporary, preferencesPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -328,7 +370,6 @@ public sealed partial class MainWindow : Window
     {
         if (e.Parameter is not ShellNavigationRequest request) return;
         string page = request.Key;
-        BrowserCardChrome.Visibility = Visibility.Collapsed;
         bool showQueue = request.SongId is not null || (page != "创作" && page != "首页");
         SetQueueSidebarVisible(showQueue);
         if (showQueue) CloseRightPanels();

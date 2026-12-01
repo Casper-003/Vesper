@@ -5,19 +5,161 @@ using System.Net;
 
 namespace Vesper.Core;
 
+public enum ArtworkDownloadPriority
+{
+    Foreground,
+    Background
+}
+
 /// <summary>
 /// Stores encoded artwork without retaining image bytes or decoded bitmaps in memory.
 /// Share one instance between foreground artwork and background prefetching.
 /// </summary>
-public sealed class ArtworkDiskCache(HttpClient client, string directory, TimeProvider? timeProvider = null)
+public sealed class ArtworkDiskCache(HttpClient client, string directory, TimeProvider? timeProvider = null,
+    int foregroundConcurrency = 4, int backgroundConcurrency = 2)
 {
     public const long MaximumBytes = 8 * 1024 * 1024;
     private const int BufferSize = 16 * 1024;
-    private readonly SemaphoreSlim downloads = new(2, 2);
+    private readonly DownloadGate downloadGate = new(foregroundConcurrency, backgroundConcurrency);
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
     // A fixed number of locks coalesces identical URLs without growing a task/key cache
     // for every image in a large library. Collisions only delay another download.
     private readonly SemaphoreSlim[] stripes = Enumerable.Range(0, 16).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    private sealed class DownloadGate
+    {
+        private sealed class Waiter(ArtworkDownloadPriority priority)
+        {
+            public ArtworkDownloadPriority Priority { get; } = priority;
+            public TaskCompletionSource Tcs { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public bool Completed;
+        }
+
+        private readonly object gate = new();
+        private readonly int foregroundLimit;
+        private readonly int backgroundLimit;
+        private readonly Queue<Waiter> foregroundWaiters = new();
+        private readonly Queue<Waiter> backgroundWaiters = new();
+        private int activeForeground;
+        private int activeBackground;
+
+        public DownloadGate(int foregroundLimit, int backgroundLimit)
+        {
+            if (foregroundLimit <= 0) throw new ArgumentOutOfRangeException(nameof(foregroundLimit));
+            if (backgroundLimit <= 0) throw new ArgumentOutOfRangeException(nameof(backgroundLimit));
+            this.foregroundLimit = foregroundLimit;
+            this.backgroundLimit = backgroundLimit;
+        }
+
+        public async Task WaitAsync(ArtworkDownloadPriority priority, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            Waiter? waiter = null;
+            lock (gate)
+            {
+                if (priority == ArtworkDownloadPriority.Foreground)
+                {
+                    if (activeForeground + activeBackground < foregroundLimit)
+                    {
+                        activeForeground++;
+                        return;
+                    }
+                    waiter = new(priority);
+                    foregroundWaiters.Enqueue(waiter);
+                }
+                else
+                {
+                    PruneCompletedLocked(foregroundWaiters);
+                    if (activeForeground == 0 && foregroundWaiters.Count == 0 && activeBackground < backgroundLimit)
+                    {
+                        activeBackground++;
+                        return;
+                    }
+                    waiter = new(priority);
+                    backgroundWaiters.Enqueue(waiter);
+                }
+            }
+
+            CancellationTokenRegistration registration = default;
+            if (token.CanBeCanceled)
+            {
+                registration = token.Register(static state =>
+                {
+                    var (self, target, ct) = ((DownloadGate, Waiter, CancellationToken))state!;
+                    self.CancelWaiter(target, ct);
+                }, (this, waiter, token));
+            }
+            try
+            {
+                await waiter.Tcs.Task.ConfigureAwait(false);
+            }
+            finally
+            {
+                await registration.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+
+        public void Release(ArtworkDownloadPriority priority)
+        {
+            List<TaskCompletionSource>? toWake = null;
+            lock (gate)
+            {
+                if (priority == ArtworkDownloadPriority.Foreground) activeForeground--;
+                else activeBackground--;
+                toWake = PumpLocked();
+            }
+            WakeWaiters(toWake);
+        }
+
+        private void CancelWaiter(Waiter waiter, CancellationToken token)
+        {
+            List<TaskCompletionSource>? toWake = null;
+            bool shouldCancel;
+            lock (gate)
+            {
+                shouldCancel = !waiter.Completed;
+                if (shouldCancel)
+                {
+                    waiter.Completed = true;
+                    toWake = PumpLocked();
+                }
+            }
+            if (shouldCancel) waiter.Tcs.TrySetCanceled(token);
+            WakeWaiters(toWake);
+        }
+
+        private static void PruneCompletedLocked(Queue<Waiter> queue)
+        {
+            while (queue.TryPeek(out var head) && head.Completed) queue.Dequeue();
+        }
+
+        private List<TaskCompletionSource>? PumpLocked()
+        {
+            List<TaskCompletionSource>? toWake = null;
+            while (activeForeground + activeBackground < foregroundLimit && foregroundWaiters.TryDequeue(out var fg))
+            {
+                if (fg.Completed) continue;
+                fg.Completed = true;
+                activeForeground++;
+                (toWake ??= []).Add(fg.Tcs);
+            }
+            PruneCompletedLocked(foregroundWaiters);
+            while (activeForeground == 0 && foregroundWaiters.Count == 0 && activeBackground < backgroundLimit && backgroundWaiters.TryDequeue(out var bg))
+            {
+                if (bg.Completed) continue;
+                bg.Completed = true;
+                activeBackground++;
+                (toWake ??= []).Add(bg.Tcs);
+            }
+            return toWake;
+        }
+
+        private static void WakeWaiters(List<TaskCompletionSource>? toWake)
+        {
+            if (toWake is null) return;
+            foreach (var tcs in toWake) tcs.TrySetResult();
+        }
+    }
 
     public static bool IsAllowed(Uri url)
     {
@@ -39,29 +181,114 @@ public sealed class ArtworkDiskCache(HttpClient client, string directory, TimePr
         return Path.Combine(directory, key + ".image");
     }
 
-    public async Task<string> GetAsync(Uri url, CancellationToken token = default)
+    public string GetThumbnailCachePath(Uri url)
+    {
+        if (!IsAllowed(url)) throw new ArgumentException("Unsupported artwork URL.", nameof(url));
+        string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url.AbsoluteUri)));
+        return Path.Combine(directory, "thumbs", key + ".thumb128.jpg");
+    }
+
+    public string GetLocalThumbnailCachePath(string filePath, long fileLength, long modifiedUtcTicks)
+    {
+        string raw = $"{filePath.ToUpperInvariant()}|{fileLength}|{modifiedUtcTicks}";
+        string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
+        return Path.Combine(directory, "thumbs", "local-" + key + ".thumb128.jpg");
+    }
+
+    public string GetLocalThumbnailMissingPath(string filePath, long fileLength, long modifiedUtcTicks)
+        => GetLocalThumbnailCachePath(filePath, fileLength, modifiedUtcTicks) + ".none";
+
+    public static bool IsCachedPath(string path) => IsCached(path);
+
+    public bool TryGetCachedThumbnailPath(Uri url, out string path)
+    {
+        path = GetThumbnailCachePath(url);
+        return IsCached(path);
+    }
+
+    public bool TryGetCachedLocalThumbnailPath(string filePath, long fileLength, long modifiedUtcTicks, out string path)
+    {
+        path = GetLocalThumbnailCachePath(filePath, fileLength, modifiedUtcTicks);
+        return IsCached(path);
+    }
+
+    public bool HasLocalThumbnailMissingMarker(string filePath, long fileLength, long modifiedUtcTicks)
+    {
+        string path = GetLocalThumbnailMissingPath(filePath, fileLength, modifiedUtcTicks);
+        try { return File.Exists(path); }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    public async Task WriteFileAtomicallyAsync(string targetPath, byte[] bytes, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        string? parent = Path.GetDirectoryName(targetPath);
+        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+        string temporary = targetPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                await output.WriteAsync(bytes, token).ConfigureAwait(false);
+                await output.FlushAsync(token).ConfigureAwait(false);
+            }
+            token.ThrowIfCancellationRequested();
+            File.Move(temporary, targetPath, overwrite: true);
+            DeleteBestEffort(targetPath + ".none");
+        }
+        finally
+        {
+            DeleteBestEffort(temporary);
+        }
+    }
+
+    public async Task WriteLocalThumbnailMissingMarkerAsync(string filePath, long fileLength, long modifiedUtcTicks, CancellationToken token = default)
+    {
+        string missing = GetLocalThumbnailMissingPath(filePath, fileLength, modifiedUtcTicks);
+        string? parent = Path.GetDirectoryName(missing);
+        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+        string temporary = missing + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await File.WriteAllTextAsync(temporary, "none", token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            File.Move(temporary, missing, overwrite: true);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        finally { DeleteBestEffort(temporary); }
+    }
+
+    public Task<string> GetAsync(Uri url, CancellationToken token = default)
+        => GetAsync(url, ArtworkDownloadPriority.Foreground, token);
+
+    public async Task<string> GetAsync(Uri url, ArtworkDownloadPriority priority, CancellationToken token = default)
     {
         string path = GetCachePath(url);
         token.ThrowIfCancellationRequested();
         if (IsCached(path)) return path;
-        // The filename is the SHA256, so its first byte gives a stable lock stripe.
-        var stripe = stripes[Convert.ToByte(Path.GetFileName(path)[..2], 16) % stripes.Length];
-        await stripe.WaitAsync(token).ConfigureAwait(false);
+        // Acquire the priority gate before the lock stripe so waiting background
+        // work never causes priority inversion for foreground downloads.
+        await downloadGate.WaitAsync(priority, token).ConfigureAwait(false);
         try
         {
-            token.ThrowIfCancellationRequested();
-            if (IsCached(path)) return path;
-            await CheckMissingAsync(path, token).ConfigureAwait(false);
-            await downloads.WaitAsync(token).ConfigureAwait(false);
+            // The filename is the SHA256, so its first byte gives a stable lock stripe.
+            var stripe = stripes[Convert.ToByte(Path.GetFileName(path)[..2], 16) % stripes.Length];
+            await stripe.WaitAsync(token).ConfigureAwait(false);
             try
             {
+                token.ThrowIfCancellationRequested();
+                if (IsCached(path)) return path;
+                await CheckMissingAsync(path, token).ConfigureAwait(false);
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 deadline.CancelAfter(TimeSpan.FromSeconds(15));
                 return await DownloadAsync(url, path, deadline.Token).ConfigureAwait(false);
             }
-            finally { downloads.Release(); }
+            finally { stripe.Release(); }
         }
-        finally { stripe.Release(); }
+        finally { downloadGate.Release(priority); }
     }
 
     private static bool IsCached(string path)

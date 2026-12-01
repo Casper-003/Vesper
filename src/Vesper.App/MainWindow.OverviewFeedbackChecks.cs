@@ -15,11 +15,12 @@ public sealed partial class MainWindow
         var viewer = FindChild<ScrollViewer>(LibrarySongs)!;
         viewer.ChangeView(null, 0, null, true);
         await Task.Delay(80);
-        if (BrowserCardChrome.Visibility != Visibility.Collapsed
-            || browserContentClipGeometry is null || browserContentClipGeometry.CornerRadius != new System.Numerics.Vector2(8)
-            || Math.Abs(browserContentClipGeometry.Size.X - BrowserCard.ActualWidth) > .5
-            || !BrowserContentClip.Margin.Equals(new Thickness(0)))
-            failures.Add("Borderless Mica browser content must keep an 8px rounded-corner clip matching BrowserCard width.");
+        if (BrowserCardChrome.Visibility != Visibility.Visible
+            || browserCardHostClipGeometry is null || browserCardHostClipGeometry.CornerRadius != new System.Numerics.Vector2(8)
+            || browserContentClipGeometry is null || browserContentClipGeometry.CornerRadius != new System.Numerics.Vector2(7)
+            || Math.Abs(browserContentClipGeometry.Size.X - (BrowserCardHost.ActualWidth - 2)) > .5
+            || !BrowserContentClip.Margin.Equals(new Thickness(1)))
+            failures.Add("Browser content canvas must keep an 8px outer rounded chrome and 7px 1px-inset inner clip.");
         if (LibraryHeroArtwork.Margin.Right != 0 || Math.Abs(LibraryHeroArtwork.ActualWidth - LibraryPage.ActualWidth) > .5
             || LibraryScrollRail.Visibility != Visibility.Visible
             || Math.Abs(LibraryScrollBar.Maximum - viewer.ScrollableHeight) > 1
@@ -30,10 +31,13 @@ public sealed partial class MainWindow
         {
             if (browser)
             {
-                var browserBounds = BrowserCard.TransformToVisual(Root).TransformBounds(new Rect(0, 0, BrowserCard.ActualWidth, BrowserCard.ActualHeight));
-                if (queueRailPeekActive)
-                    browserBounds.Width = Math.Max(0, browserBounds.Width - queueRailPeekAmount);
-                return browserBounds;
+                if (queueRailPeekActive && browserPanelPeekChrome is not null)
+                {
+                    var geometry = browserPanelPeekChrome.StrokeGeometry;
+                    var bounds = new Rect(geometry.Offset.X - .5, geometry.Offset.Y - .5, geometry.Size.X + 1, geometry.Size.Y + 1);
+                    return BrowserPeekChromeLayer.TransformToVisual(Root).TransformBounds(bounds);
+                }
+                return BrowserCardHost.TransformToVisual(Root).TransformBounds(new Rect(0, 0, BrowserCardHost.ActualWidth, BrowserCardHost.ActualHeight));
             }
             var chrome = queuePanelPeekChrome;
             if (queueRailPeekActive && chrome is not null)

@@ -11,22 +11,28 @@ internal static class ListCoverChecks
         var thumbnail = new object();
         item.Thumbnail = thumbnail;
         check(item.MetadataLoaded && item.Cover is null && ReferenceEquals(item.ListCover, thumbnail)
+            && ReferenceEquals(item.DetailCover, thumbnail)
             && item.HasListCover && !item.HasNoListCover
-            && events.Contains(nameof(LibrarySongItem.ListCover)) && events.Contains(nameof(LibrarySongItem.HasListCover)),
-            "列表可独立显示缩略封面并通知图片与占位，无需加载详情大图或重新读取已有标签");
+            && item.HasDetailCover && !item.HasNoDetailCover
+            && events.Contains(nameof(LibrarySongItem.ListCover)) && events.Contains(nameof(LibrarySongItem.HasListCover))
+            && events.Contains(nameof(LibrarySongItem.DetailCover)) && events.Contains(nameof(LibrarySongItem.HasDetailCover)),
+            "列表与详情可复用缩略封面并通知图片与占位，无需加载详情大图或重新读取已有标签");
 
         var fullSize = new object();
         events.Clear(); item.Cover = fullSize;
-        check(ReferenceEquals(item.ListCover, thumbnail) && !events.Contains(nameof(LibrarySongItem.ListCover)),
-            "详情大图加载不替换已有列表缩略图，也不重复刷新列表图像");
+        check(ReferenceEquals(item.ListCover, thumbnail) && !events.Contains(nameof(LibrarySongItem.ListCover))
+            && ReferenceEquals(item.DetailCover, fullSize) && events.Contains(nameof(LibrarySongItem.DetailCover)),
+            "详情大图加载不替换已有列表缩略图，同时将详情封面渐进升清为高清大图");
         events.Clear(); item.Thumbnail = null;
         check(ReferenceEquals(item.ListCover, fullSize) && item.HasListCover
+            && ReferenceEquals(item.DetailCover, fullSize) && item.HasDetailCover
             && events.Contains(nameof(LibrarySongItem.ListCover)) && !events.Contains(nameof(LibrarySongItem.HasNoListCover)),
             "缩略图被回收时列表复用已有详情封面，不闪回空占位");
         events.Clear(); item.Cover = null;
         check(item.ListCover is null && item.HasNoListCover && !item.HasListCover
-            && events.Contains(nameof(LibrarySongItem.HasNoListCover)),
-            "最后一个封面被清理时列表恢复占位并发出可见性通知");
+            && item.DetailCover is null && item.HasNoDetailCover && !item.HasDetailCover
+            && events.Contains(nameof(LibrarySongItem.HasNoListCover)) && events.Contains(nameof(LibrarySongItem.HasNoDetailCover)),
+            "最后一个封面被清理时列表与详情恢复占位并发出可见性通知");
 
         var local = new SongDetails(Local: new("Song", "Singer", "Album")) { LocalReadKey = "local-v1" };
         item.ApplyDetails(local); item.Thumbnail = thumbnail; item.Cover = fullSize;

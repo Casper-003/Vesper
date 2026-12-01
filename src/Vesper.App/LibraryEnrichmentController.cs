@@ -37,6 +37,7 @@ public sealed class LibraryEnrichmentController : IDisposable
     private readonly object gate = new();
     private Task synchronization = Task.CompletedTask;
     private bool started, disposed, synchronizationRequested, synchronizing;
+    private string[] prioritySongIds = [];
 
     public LibraryEnrichmentController(MainViewModel model,
         Func<Song, CancellationToken, Task<LibraryMetadataRead?>> readLocal,
@@ -79,6 +80,20 @@ public sealed class LibraryEnrichmentController : IDisposable
 
     private void OnLibrarySourcesChanged(object? sender, EventArgs args) => RequestSynchronization();
     private void OnQueueStateChanged(object? sender, EventArgs args) => StateChanged?.Invoke(this, EventArgs.Empty);
+
+    public void PrioritizeSongs(IReadOnlyList<string> songIds)
+    {
+        if (songIds is null || songIds.Count == 0) return;
+        var list = songIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToArray();
+        if (list.Length == 0) return;
+        lock (gate)
+        {
+            if (disposed) return;
+            prioritySongIds = list;
+        }
+        queue.Prioritize(LibraryEnrichmentKind.Local, list);
+        queue.Prioritize(LibraryEnrichmentKind.Online, list);
+    }
 
     private void RequestSynchronization()
     {
@@ -135,6 +150,13 @@ public sealed class LibraryEnrichmentController : IDisposable
                     online.Add(new(id, sourceKey + "\n" + lookupKey + contentKey, ticket => LookupAsync(ticket, sourceKey, lookupKey)));
                 }
                 // Keep cooling-down work in the snapshot so synchronization cannot reset its retry time.
+                string[] preferred;
+                lock (gate) preferred = prioritySongIds;
+                if (preferred.Length > 0)
+                {
+                    PrioritizeSnapshot(local, preferred);
+                    PrioritizeSnapshot(online, preferred);
+                }
                 queue.Synchronize(LibraryEnrichmentKind.Local, local);
                 queue.Synchronize(LibraryEnrichmentKind.Online, online);
                 videoQueue?.Synchronize(LibraryEnrichmentKind.Online, videos);
@@ -154,6 +176,23 @@ public sealed class LibraryEnrichmentController : IDisposable
                 { synchronizing = true; synchronization = Task.Run(SynchronizeAsync); }
             }
         }
+    }
+
+    private static void PrioritizeSnapshot(List<LibraryEnrichmentWork> work, string[] preferredIds)
+    {
+        if (work.Count <= 1 || preferredIds.Length == 0) return;
+        var rank = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (int i = 0; i < preferredIds.Length; i++) rank.TryAdd(preferredIds[i], i);
+        var front = new List<LibraryEnrichmentWork>();
+        var tail = new List<LibraryEnrichmentWork>();
+        foreach (var item in work)
+            if (rank.ContainsKey(item.SongId)) front.Add(item);
+            else tail.Add(item);
+        if (front.Count == 0) return;
+        if (front.Count > 1) front.Sort((a, b) => rank[a.SongId].CompareTo(rank[b.SongId]));
+        work.Clear();
+        work.AddRange(front);
+        work.AddRange(tail);
     }
 
     private bool CanPublish(LibraryEnrichmentTicket ticket, string sourceKey) => !lifetime.IsCancellationRequested

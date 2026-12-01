@@ -24,13 +24,15 @@ public sealed partial class MainWindow
     private readonly DispatcherTimer queueUndoTimer = new() { Interval = TimeSpan.FromSeconds(5) };
     private readonly DispatcherTimer queueAdditionTimer = new() { Interval = TimeSpan.FromSeconds(4) };
     private readonly DispatcherTimer queueAvailabilityTimer = new() { Interval = TimeSpan.FromSeconds(5) };
-    private bool singingPanelOpen, queuePanelOpen, queueAvailabilityBusy, queueCloseApproved, queueClosing;
+    private bool singingPanelOpen, queuePanelOpen, singingPanelPinned, queueAvailabilityBusy, queueCloseApproved, queueClosing;
     private int queueAvailabilityRevision;
     private double queueScrollOffset;
     private readonly HashSet<TextBlock> queueScrollingTitles = [];
 
     private void InitializeQueuePresentation(ShellPreferences preferences)
     {
+        LinkRightPanelsSwitch.IsOn = preferences.RightPanelsLinked;
+        singingPanelPinned = preferences.PinSingingCard;
         UpdateRightSidebarFixedHeights();
         InitializeQueueRailPeek();
         InitializeRightPanelFades();
@@ -59,6 +61,7 @@ public sealed partial class MainWindow
         if (args.ItemContainer.ContentTemplateRoot is FrameworkElement row)
         {
             if (row.FindName("QueueTitleViewport") is Grid titleHost) ResetQueueTitle(titleHost);
+            ResetRowCoverAnimation(row);
             if (args.InRecycleQueue && row.DataContext is QueueSongItem recycled)
             {
                 recycled.ShowActions(false); recycled.SetFocused(false);
@@ -67,7 +70,11 @@ public sealed partial class MainWindow
             else
             {
                 row.DataContext = args.Item;
-                if (args.Item is QueueSongItem item) PrepareQueueRowSurface(row, item);
+                if (args.Item is QueueSongItem item)
+                {
+                    PrepareQueueRowSurface(row, item);
+                    if (item.Song is { } qSong) LoadQueueRowThumbnail(qSong);
+                }
             }
         }
         else if (!args.InRecycleQueue && args.Phase == 0) args.RegisterUpdateCallback(1, OnQueueContainerChanging);
@@ -153,6 +160,7 @@ public sealed partial class MainWindow
         {
             if (currentQueueRow?.Entry.Id != current.Id) { currentQueueRow?.Dispose(); currentQueueRow = new(current); QueueCurrentContent.Content = currentQueueRow; }
             currentQueueRow.Update(current, viewModel.FindSong(current.SongId), 0);
+            if (currentQueueRow.Song is { } currentSong) LoadQueueRowThumbnail(currentSong);
         }
         else { currentQueueRow?.Dispose(); currentQueueRow = null; QueueCurrentContent.Content = null; }
         QueueCurrentArea.Visibility = currentQueueRow is null ? Visibility.Collapsed : Visibility.Visible;
@@ -182,22 +190,40 @@ public sealed partial class MainWindow
         finally { queueAvailabilityBusy = false; }
     }
 
+    private void OnRightPanelModeChanged(object sender, RoutedEventArgs args)
+    {
+        if (ready) SavePreferences();
+    }
+
+    private void OnSingingPinToggle(object sender, RoutedEventArgs args)
+    {
+        singingPanelPinned = !singingPanelPinned;
+        RefreshRightPanelCollapseButtons();
+        SavePreferences();
+    }
+
     private void OnSingingRailToggle(object sender, RoutedEventArgs args)
     {
         bool open = !singingPanelOpen;
-        SetRightPanelsOpen(open, open);
+        if (!open && singingPanelPinned)
+        {
+            singingPanelPinned = false;
+            SavePreferences();
+        }
+        SetRightPanelsOpen(open, LinkRightPanelsSwitch.IsOn ? open : queuePanelOpen);
     }
     private void OnQueueToggle(object sender, RoutedEventArgs args)
     {
         bool open = !queuePanelOpen;
-        SetRightPanelsOpen(open, open);
+        bool nextSinging = LinkRightPanelsSwitch.IsOn ? (open || singingPanelPinned) : singingPanelOpen;
+        SetRightPanelsOpen(nextSinging, open);
     }
     private void OnQueueRootKeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (args.Key != VirtualKey.Escape || args.Handled || singingExitPrompt) return;
         if (singingVisible) { args.Handled = true; ReturnToBrowsing(); return; }
         if (CancelQueueDrag()) { args.Handled = true; return; }
-        if (singingPanelOpen || queuePanelOpen) { CloseRightPanels(); args.Handled = true; }
+        if (queuePanelOpen || (singingPanelOpen && !singingPanelPinned)) { CloseRightPanels(); args.Handled = true; }
     }
     private double QueueCardGutter => QueueShell.Margin.Left + QueueShell.Margin.Right;
     private double QueueSidebarWidth => QueueRailHost.Width + QueueShellChrome.BorderThickness.Left + QueueShellChrome.BorderThickness.Right;
@@ -215,11 +241,11 @@ public sealed partial class MainWindow
         ToolTipService.SetToolTip(QueueOpenButton, $"待播 · {viewModel.Queue.Pending.Count}");
     }
 
-    private async void OnQueueRowLoaded(object sender, RoutedEventArgs args)
+    private void OnQueueRowLoaded(object sender, RoutedEventArgs args)
     {
         if (sender is not FrameworkElement { DataContext: QueueSongItem row } element) return;
         PrepareQueueRowSurface(element, row);
-        if (row.Song is { } song) await LoadCoverAsync(song);
+        if (row.Song is { } song) LoadQueueRowThumbnail(song);
     }
     private void OnQueueRowEntered(object sender, PointerRoutedEventArgs args) { if (sender is FrameworkElement { DataContext: QueueSongItem row }) row.ShowActions(true); }
     private void OnQueueRowExited(object sender, PointerRoutedEventArgs args)
@@ -319,7 +345,13 @@ public sealed partial class MainWindow
     }
 
     private void OnQueueRowUnloaded(object sender, RoutedEventArgs args)
-    { if (sender is FrameworkElement row && row.FindName("QueueTitleViewport") is Grid host) ResetQueueTitle(host); }
+    {
+        if (sender is FrameworkElement row)
+        {
+            ResetRowCoverAnimation(row);
+            if (row.FindName("QueueTitleViewport") is Grid host) ResetQueueTitle(host);
+        }
+    }
 
     private void ShowQueueAdded(LibrarySongItem song, FrameworkElement? origin)
     {

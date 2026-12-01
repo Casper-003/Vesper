@@ -41,6 +41,40 @@ public sealed partial class MainWindow
             if (publicContent is null || !publicContent.BorderThickness.Equals(new Thickness(0))
                 || publicContent.BorderBrush is SolidColorBrush { Color.A: > 0 } || publicContent.Background is SolidColorBrush { Color.A: > 0 })
                 failures.Add("The navigation content parent must not draw a shared outline across both cards.");
+
+            // Exercise default independent pull-out and upper-right singing card pinning before linked cycles.
+            if (LinkRightPanelsSwitch.IsOn)
+                failures.Add("Right panels must default to independent open mode.");
+            double browserInitialWidth = BrowserCardHost.ActualWidth;
+            OnSingingRailToggle(SingingOpenButton, new RoutedEventArgs());
+            await Task.Delay(300); Root.UpdateLayout();
+            if (!singingPanelOpen || queuePanelOpen || Grid.GetColumnSpan(BrowserCardHost) != 2
+                || SingingShellChrome.Background is not AcrylicBrush
+                || Math.Abs(BrowserCardHost.ActualWidth - browserInitialWidth) > .5)
+                failures.Add("Independent singing open must float with frosted chrome over the browser edge without squeezing.");
+            OnSingingPinToggle(SingingPinButton, new RoutedEventArgs());
+            Root.UpdateLayout();
+            if (!singingPanelPinned || SingingPinButton.Opacity < 0.8)
+                failures.Add("Pinning the singing card must keep its pin indicator visible.");
+            CloseRightPanels();
+            await Task.Delay(300); Root.UpdateLayout();
+            if (!singingPanelOpen || queuePanelOpen)
+                failures.Add("Pinned singing card must remain open when page navigation or Escape closes right panels.");
+            OnQueueToggle(QueueOpenButton, new RoutedEventArgs());
+            await Task.Delay(300); Root.UpdateLayout();
+            if (!singingPanelOpen || !queuePanelOpen || Grid.GetColumnSpan(BrowserCardHost) != 1
+                || BrowserCardHost.ActualWidth >= browserInitialWidth - 100)
+                failures.Add("Opening queue while singing card is pinned must switch cleanly to side-by-side squeeze mode.");
+            OnQueueToggle(QueueCollapseButton, new RoutedEventArgs());
+            await Task.Delay(300); Root.UpdateLayout();
+            if (!singingPanelOpen || queuePanelOpen || !singingPanelPinned)
+                failures.Add("Closing queue in independent mode must leave the pinned singing card open.");
+            OnSingingRailToggle(SingingCollapseButton, new RoutedEventArgs());
+            await Task.Delay(300); Root.UpdateLayout();
+            if (singingPanelOpen || singingPanelPinned || queuePanelOpen)
+                failures.Add("Collapsing the singing card explicitly must unpin and close it.");
+
+            LinkRightPanelsSwitch.IsOn = true;
             for (int cycle = 0; cycle < 8; cycle++)
             {
                 if (cycle == 0)
@@ -84,25 +118,27 @@ public sealed partial class MainWindow
                     failures.Add("Right sidebar card spacing differs from the shared four-unit edge.");
                 Point singingOrigin = SingingShell.TransformToVisual(BrowserCards).TransformPoint(default);
                 Point queueOrigin = QueueShell.TransformToVisual(BrowserCards).TransformPoint(default);
-                Point browserOrigin = BrowserCard.TransformToVisual(BrowserCards).TransformPoint(default);
+                Point browserOrigin = BrowserCardHost.TransformToVisual(BrowserCards).TransformPoint(default);
                 double verticalGap = queueOrigin.Y - (singingOrigin.Y + SingingShell.ActualHeight);
                 double singingRootRight = SingingShell.TransformToVisual(Root)
                     .TransformBounds(new Rect(0, 0, SingingShell.ActualWidth, SingingShell.ActualHeight)).Right;
                 if (Math.Abs(singingOrigin.Y - browserOrigin.Y) > .5
                     || Math.Abs(verticalGap - 4) > .6
-                    || Math.Abs(SingingShell.ActualHeight + 4 + QueueShell.ActualHeight - BrowserCard.ActualHeight) > .6
-                    || Math.Abs(singingOrigin.X - browserOrigin.X - BrowserCard.ActualWidth - 4) > .5
-                    || Math.Abs(queueOrigin.X - browserOrigin.X - BrowserCard.ActualWidth - 4) > .5
+                    || Math.Abs(SingingShell.ActualHeight + 4 + QueueShell.ActualHeight - BrowserCardHost.ActualHeight) > .6
+                    || Math.Abs(singingOrigin.X - browserOrigin.X - BrowserCardHost.ActualWidth - 4) > .5
+                    || Math.Abs(queueOrigin.X - browserOrigin.X - BrowserCardHost.ActualWidth - 4) > .5
                     || Math.Abs(BrowserCards.ActualWidth - (singingOrigin.X + SingingShell.ActualWidth)) > .6
                     || Math.Abs(Root.ActualWidth - singingRootRight) > .6)
-                    failures.Add($"The visible singing, queue and browser edges are not aligned: sy={singingOrigin.Y:F2}, by={browserOrigin.Y:F2}, vgap={verticalGap:F2}, sx={singingOrigin.X:F2}, bx={browserOrigin.X:F2}, bw={BrowserCard.ActualWidth:F2}, sw={SingingShell.ActualWidth:F2}, cardsW={BrowserCards.ActualWidth:F2}, right={singingRootRight:F2}/{Root.ActualWidth:F2}.");
-                if (BrowserCardChrome.Visibility != Visibility.Collapsed
+                    failures.Add($"The visible singing, queue and browser edges are not aligned: sy={singingOrigin.Y:F2}, by={browserOrigin.Y:F2}, vgap={verticalGap:F2}, sx={singingOrigin.X:F2}, bx={browserOrigin.X:F2}, bw={BrowserCardHost.ActualWidth:F2}, sw={SingingShell.ActualWidth:F2}, cardsW={BrowserCards.ActualWidth:F2}, right={singingRootRight:F2}/{Root.ActualWidth:F2}.");
+                if (BrowserCardChrome.Visibility != Visibility.Visible
+                    || !BrowserCardChrome.CornerRadius.Equals(new CornerRadius(8))
+                    || !BrowserCardChrome.BorderThickness.Equals(new Thickness(1))
                     || !ReferenceEquals(SingingShellChrome.Style, QueueShellChrome.Style)
                     || SingingShellChrome.Shadow is not null || QueueShellChrome.Shadow is not null || QueueCard.Shadow is not null
                     || !SingingShellChrome.BorderThickness.Equals(new Thickness(1, 1, 0, 1))
                     || !QueueShellChrome.BorderThickness.Equals(new Thickness(1, 1, 0, 1))
                     || !SingingShellChrome.CornerRadius.Equals(new CornerRadius(8, 0, 0, 8)))
-                    failures.Add("Right dock cards must use the open-right '[' border and hide outer browser card chrome.");
+                    failures.Add("Right dock cards must use the open-right '[' border alongside the 8px rounded browser canvas chrome.");
                 if (SingingRailHost.Visibility != Visibility.Collapsed || QueueRailHost.Visibility != Visibility.Collapsed
                     || SingingCollapseButton.Opacity != 0 || QueueCollapseButton.Opacity != 0)
                     failures.Add("Expanded panels must remove the left rail reserve and hide top-left collapse buttons when not hovered.");
@@ -170,22 +206,23 @@ public sealed partial class MainWindow
                 failures.Add("Adding a song must keep the queue open and the browser accessible.");
             await CheckQueueRemoveClickAsync(failures);
             SetQueueOpen(false); transitions++; await Task.Delay(280);
-            double browserClosedWidth = BrowserCard.ActualWidth;
+            double browserClosedWidth = BrowserCardHost.ActualWidth;
             OnSingingRailToggle(SingingOpenButton, new RoutedEventArgs()); await Task.Delay(280); Root.UpdateLayout();
             double stageRatio = SingingPreviewStage.ActualHeight > 0
                 ? SingingPreviewStage.ActualWidth / SingingPreviewStage.ActualHeight : 0;
             if (Math.Abs(stageRatio - 16.0 / 9.0) > 0.08)
                 failures.Add($"Fixed singing preview stage must keep 16:9 ratio, got {SingingPreviewStage.ActualWidth:F1}x{SingingPreviewStage.ActualHeight:F1} ({stageRatio:F3}).");
-            if (browserContentClipGeometry is null || browserContentClipGeometry.CornerRadius != new System.Numerics.Vector2(8))
-                failures.Add("Browser content clip must maintain 8px corner radius.");
-            if (!singingPanelOpen || !queuePanelOpen || BrowserCard.ActualWidth >= browserClosedWidth - 100
+            if (browserCardHostClipGeometry is null || browserCardHostClipGeometry.CornerRadius != new System.Numerics.Vector2(8)
+                || browserContentClipGeometry is null || browserContentClipGeometry.CornerRadius != new System.Numerics.Vector2(7))
+                failures.Add("Browser host clip must maintain 8px corner radius and inner clip 7px.");
+            if (!singingPanelOpen || !queuePanelOpen || BrowserCardHost.ActualWidth >= browserClosedWidth - 100
                 || SingingCollapseButton.CornerRadius.TopLeft > 6)
-                failures.Add("Right panels must always open linked together, squeeze the browser card, and use a square collapse button.");
+                failures.Add("Linked right panels must open together, squeeze the browser host, and use a square collapse button.");
             OnSingingRailToggle(SingingCollapseButton, new RoutedEventArgs()); await Task.Delay(280); Root.UpdateLayout();
-            if (singingPanelOpen || queuePanelOpen || Math.Abs(BrowserCard.ActualWidth - browserClosedWidth) > .5)
+            if (singingPanelOpen || queuePanelOpen || Math.Abs(BrowserCardHost.ActualWidth - browserClosedWidth) > .5)
                 failures.Add("Collapsing via the upper singing panel must close both linked panels together.");
             OnQueueToggle(QueueOpenButton, new RoutedEventArgs()); await Task.Delay(280); Root.UpdateLayout();
-            if (!singingPanelOpen || !queuePanelOpen || BrowserCard.ActualWidth >= browserClosedWidth - 100)
+            if (!singingPanelOpen || !queuePanelOpen || BrowserCardHost.ActualWidth >= browserClosedWidth - 100)
                 failures.Add("Opening via the lower queue panel must open both linked panels together.");
             CloseRightPanels(); await Task.Delay(280); Root.UpdateLayout();
             if (idleTitleResets == 0 || marqueeResets == 0) failures.Add("No realized titles exercised the crash path.");

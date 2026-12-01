@@ -31,7 +31,6 @@ public sealed partial class MainWindow
     private readonly CancellationTokenSource metadataCancellation = new();
     private readonly Dictionary<string, Task> metadataTasks = [];
     private readonly HashSet<string> explicitMetadataRequests = [];
-    private LibrarySongItem? favoriteHero;
 
     private void InitializeLibraryPresentation()
     {
@@ -39,8 +38,8 @@ public sealed partial class MainWindow
         ActivityNavigationItem.DataContext = activityDisplay;
         activityRefreshTimer.Tick += (_, _) => activityDisplay.Flush(activityClock.Elapsed);
         activityRefreshTimer.Start();
-        overviewIdleTimer.Tick += OnOverviewIdle;
-        metadataRowsTimer.Tick += OnMetadataRowsReady;
+        overviewScrollSettleTimer.Tick += OnOverviewScrollSettled;
+        overviewSweepTimer.Tick += OnOverviewSweepTick;
         detailsRefreshTimer.Tick += (_, _) => { detailsRefreshTimer.Stop(); viewModel.FlushDetailsPresentation(); };
         viewModel.DetailsPresentationInvalidated += OnDetailsPresentationInvalidated;
         libraryFeedbackTimer.Tick += (_, _) =>
@@ -61,9 +60,6 @@ public sealed partial class MainWindow
     private void OnLibraryPresentationChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (closed) return;
-        if (e.PropertyName == nameof(MainViewModel.LatestFavorite) && (ContentFrame.Content as ShellPage)?.PageKey == "收藏"
-            && viewModel.LatestFavorite is { } latest && !ReferenceEquals(favoriteHero, latest))
-        { favoriteHero = latest; _ = LoadDetailsAsync(latest); }
         if (e.PropertyName is nameof(MainViewModel.HasBackgroundActivity) or nameof(MainViewModel.ActivityLabel)
             or nameof(MainViewModel.ActivityTooltip) or nameof(MainViewModel.ActivityGlyph))
             RequestLibraryActivityStatus();
@@ -89,18 +85,17 @@ public sealed partial class MainWindow
 
     private void CloseLibraryPresentation()
     {
-        CancelPagePreparation();
+        EndStartupLoadingHint();
         libraryPrepared.TrySetCanceled();
         CloseLibraryEnrichment();
         CloseListArtwork();
         libraryFeedbackTimer.Stop();
         problemDismissTimer.Stop();
         activityRefreshTimer.Stop();
-        overviewIdleTimer.Stop();
-        metadataRowsTimer.Stop();
+        overviewScrollSettleTimer.Stop();
+        overviewSweepTimer.Stop();
         detailsRefreshTimer.Stop();
         viewModel.DetailsPresentationInvalidated -= OnDetailsPresentationInvalidated;
-        pendingMetadataRows.Clear();
         viewModel.PropertyChanged -= OnLibraryPresentationChanged;
         viewModel.Results.CollectionChanged -= OnOverviewRowsChanged;
         viewModel.FavoriteResults.CollectionChanged -= OnOverviewRowsChanged;

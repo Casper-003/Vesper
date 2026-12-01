@@ -98,6 +98,4 @@ public sealed partial class MainWindow
             && (ContentFrame.Content as ShellPage)?.PageKey == "首页";
         HomeSections.SetActive(active);
     }
-
-    private static Task PrepareHomeResourcesAsync(CancellationToken token) => Task.CompletedTask;
 }

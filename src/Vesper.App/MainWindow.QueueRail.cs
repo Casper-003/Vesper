@@ -1,8 +1,11 @@
 using System.Numerics;
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 
 namespace Vesper.App;
@@ -27,7 +30,7 @@ public sealed partial class MainWindow
 
     private void InitializeRightPanelFades()
     {
-        foreach (UIElement element in new UIElement[] { SingingCollapseButton, QueueCollapseButton })
+        foreach (UIElement element in new UIElement[] { SingingCollapseButton, SingingPinButton, QueueCollapseButton })
             element.OpacityTransition = new ScalarTransition { Duration = RightPanelFade };
     }
 
@@ -73,14 +76,32 @@ public sealed partial class MainWindow
     {
         SetCollapseButton(SingingCollapseButton, singingPanelOpen, singingShellPointerInside);
         SetCollapseButton(QueueCollapseButton, queuePanelOpen, queueShellPointerInside);
+        RefreshSingingPinVisual();
 
         static void SetCollapseButton(Button button, bool open, bool pointerInside)
         {
             button.IsHitTestVisible = open;
             button.IsTabStop = open;
-            double target = open && pointerInside ? 1 : 0;
+            bool focused = button.FocusState != FocusState.Unfocused;
+            double target = open && (pointerInside || focused) ? 1 : 0;
             if (button.Opacity != target) button.Opacity = target;
         }
+    }
+
+    private void RefreshSingingPinVisual()
+    {
+        if (closed) return;
+        SingingPinButton.IsHitTestVisible = singingPanelOpen;
+        SingingPinButton.IsTabStop = singingPanelOpen;
+        SingingPinGlyph.Glyph = singingPanelPinned ? "\uE840" : "\uE718";
+        SingingPinGlyph.Foreground = singingPanelPinned
+            ? (Brush)Navigation.Resources["NavigationViewSelectionIndicatorForeground"]
+            : new SolidColorBrush(Colors.White);
+        ToolTipService.SetToolTip(SingingPinButton, singingPanelPinned ? "取消固定" : "固定小窗");
+        AutomationProperties.SetName(SingingPinButton, singingPanelPinned ? "取消固定演唱小窗" : "固定演唱小窗");
+        bool active = singingShellPointerInside || SingingPinButton.FocusState != FocusState.Unfocused;
+        double target = singingPanelOpen ? (singingPanelPinned ? (active ? 1 : 0.85) : (active ? 1 : 0)) : 0;
+        if (SingingPinButton.Opacity != target) SingingPinButton.Opacity = target;
     }
 
     private double GetIdleRailHintOpacity(bool singing) => singing

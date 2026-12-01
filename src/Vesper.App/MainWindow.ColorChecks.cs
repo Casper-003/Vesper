@@ -113,9 +113,10 @@ public sealed partial class MainWindow
                     && new[] { FavoriteSongs, CreationOverview }.All(list => ReferenceEquals(GetOverviewHeroBrush(list), neutralBrush)),
                     theme + ": library, favorites and Create use one neutral gradient rather than the system accent.");
                 Check(ReferenceEquals(OverviewBackdrop.Background, neutralBrush)
-                    && BrowserCardChrome.Visibility == Visibility.Collapsed
+                    && BrowserCardChrome.Visibility == Visibility.Visible
+                    && BrowserCardChrome.Background is SolidColorBrush
                     && PageArea.Background is SolidColorBrush body && body.Color.A == 0,
-                    theme + ": the page body stays transparent for Mica while sharing the translucent neutral header gradient.");
+                    theme + ": the page body stays transparent over the canvas chrome while sharing the translucent neutral header gradient.");
                 Check(Foreground(LibraryTitleBold) == neutral.Foreground
                     && Foreground(FavoriteTitleBold) == neutral.Foreground && Foreground(CreationTitleBold) == neutral.Foreground,
                     theme + ": every overview-page title follows the light/dark readable foreground.");

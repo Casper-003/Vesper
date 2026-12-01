@@ -11,6 +11,7 @@ internal static class LibraryEnrichmentChecks
         await CheckRemovalAsync(check);
         await CheckRetryAsync(check);
         await CheckCancellationAsync(check);
+        await CheckPrioritizeAsync(check);
         await CheckDisposeAsync(check);
     }
 
@@ -149,6 +150,27 @@ internal static class LibraryEnrichmentChecks
         await queue.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
         check(attempts == 2 && queue.State(LibraryEnrichmentKind.Local).CompletedCount == 1,
             "移除后重新添加可恢复已取消的同身份工作，不留永久失败状态");
+    }
+
+    private static async Task CheckPrioritizeAsync(Action<bool, string> check)
+    {
+        using var queue = new LibraryEnrichmentQueue(localConcurrency: 1, onlineConcurrency: 1);
+        var started = Signal();
+        var release = Signal();
+        var order = new List<string>();
+        queue.Synchronize(LibraryEnrichmentKind.Online,
+        [
+            new("s1", "k1", async _ => { started.TrySetResult(); await release.Task; lock (order) order.Add("s1"); return LibraryEnrichmentOutcome.Completed; }),
+            new("s2", "k2", _ => { lock (order) order.Add("s2"); return Task.FromResult(LibraryEnrichmentOutcome.Completed); }),
+            new("s3", "k3", _ => { lock (order) order.Add("s3"); return Task.FromResult(LibraryEnrichmentOutcome.Completed); }),
+            new("s4", "k4", _ => { lock (order) order.Add("s4"); return Task.FromResult(LibraryEnrichmentOutcome.Completed); })
+        ]);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        queue.Prioritize(LibraryEnrichmentKind.Online, ["s4", "s3"]);
+        release.TrySetResult();
+        await queue.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        check(order.SequenceEqual(new[] { "s1", "s4", "s3", "s2" }),
+            "后台同步支持按当前视口动态插队，优先调度可见及邻屏待处理曲目");
     }
 
     private static async Task CheckDisposeAsync(Action<bool, string> check)

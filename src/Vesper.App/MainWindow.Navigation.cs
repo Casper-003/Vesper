@@ -123,10 +123,13 @@ public sealed partial class MainWindow
     {
         string? current = (ContentFrame.Content as ShellPage)?.PageKey;
         if (closed) return false;
-        if (current == request.Key) { CancelPagePreparation(); return false; }
-        if (NeedsPagePreparation(request))
-        { BeginPagePreparation(request, () => NavigatePreparedShell(request)); return true; }
-        CancelPagePreparation();
+        if (request.Key != "搜索")
+        {
+            searchRequests.Leave();
+            scheduledSearch = null;
+            deferredSearchRefresh = false;
+        }
+        if (current == request.Key) return false;
         return NavigatePreparedShell(request);
     }
 
@@ -150,17 +153,14 @@ public sealed partial class MainWindow
 
     private bool GoShellBack()
     {
-        CancelPagePreparation();
         if (closed || !ContentFrame.CanGoBack) return false;
         var leaving = (ContentFrame.Content as ShellPage)?.Request;
-        if (ContentFrame.BackStack.Last().Parameter is ShellNavigationRequest target && NeedsPagePreparation(target))
+        var target = ContentFrame.BackStack.Last().Parameter as ShellNavigationRequest;
+        if (target?.Key != "搜索")
         {
-            BeginPagePreparation(target, () =>
-            {
-                if (!ContentFrame.CanGoBack || !ReferenceEquals(ContentFrame.BackStack.Last().Parameter, target)) return false;
-                return ExecuteGoBack(leaving);
-            });
-            return true;
+            searchRequests.Leave();
+            scheduledSearch = null;
+            deferredSearchRefresh = false;
         }
         return ExecuteGoBack(leaving);
     }
@@ -184,17 +184,13 @@ public sealed partial class MainWindow
 
     private bool GoShellForward()
     {
-        CancelPagePreparation();
         if (closed || !ContentFrame.CanGoForward) return false;
         var target = ContentFrame.ForwardStack.Last().Parameter as ShellNavigationRequest;
-        if (target is not null && NeedsPagePreparation(target))
+        if (target?.Key != "搜索")
         {
-            BeginPagePreparation(target, () =>
-            {
-                if (!ContentFrame.CanGoForward || !ReferenceEquals(ContentFrame.ForwardStack.Last().Parameter, target)) return false;
-                return ExecuteGoForward(target);
-            });
-            return true;
+            searchRequests.Leave();
+            scheduledSearch = null;
+            deferredSearchRefresh = false;
         }
         return ExecuteGoForward(target);
     }

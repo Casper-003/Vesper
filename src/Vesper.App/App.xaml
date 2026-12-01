@@ -6,6 +6,20 @@
       <ResourceDictionary.MergedDictionaries>
         <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
       </ResourceDictionary.MergedDictionaries>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Default">
+          <SolidColorBrush x:Key="BrowserCanvasBackgroundBrush" Color="#D428282C" />
+          <SolidColorBrush x:Key="RightDockBackgroundBrush" Color="#DC2E2E33" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="BrowserCanvasBackgroundBrush" Color="#D428282C" />
+          <SolidColorBrush x:Key="RightDockBackgroundBrush" Color="#DC2E2E33" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="BrowserCanvasBackgroundBrush" Color="#E0FCFCFE" />
+          <SolidColorBrush x:Key="RightDockBackgroundBrush" Color="#ECFFFFFF" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
       <SolidColorBrush x:Key="AccentBrush" Color="#39C5BB" />
     </ResourceDictionary>
   </Application.Resources>

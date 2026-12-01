@@ -23,7 +23,7 @@ public sealed partial class MainWindow
             StopQueueLayoutTransition();
             ResetRailPreviews();
             queueSidebarVisible = visible;
-            singingPanelOpen = false;
+            singingPanelOpen = visible && singingPanelPinned;
             queuePanelOpen = false;
             queueAvailabilityTimer.Stop();
             ClearQueueDrag();
@@ -132,5 +132,7 @@ public sealed partial class MainWindow
         SingingShell.IsHitTestVisible = queueSidebarVisible;
         QueueShell.IsHitTestVisible = queueSidebarVisible;
         SettleQueueLayout(focusToggle: false);
+        if (queueSidebarVisible && singingPanelPinned && !singingPanelOpen && ready)
+            SetRightPanelsOpen(true, false);
     }
 }

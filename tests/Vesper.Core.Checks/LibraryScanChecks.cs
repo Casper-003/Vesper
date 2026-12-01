@@ -138,5 +138,24 @@ internal static class LibraryScanChecks
         check(mergedModel.Results.Single().Title == "最新修正" && mergedModel.Results.Single().Year == "2020"
             && ReferenceEquals(mergedModel.FindSong(catalogTwo.Songs[0].Id), mergedModel.Results.Single()),
             "重复歌曲合并保留最近的资料修正和联网资料，旧详情入口解析到合并后的歌曲");
+
+        hold = true;
+        started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string deferredStorePath = Path.Combine(root, "deferred-startup-state.json");
+        await new LibraryStore(deferredStorePath).SaveAsync(new LibraryState
+        {
+            Directories = [one],
+            Songs = [new("deferred-song", "Saved Song", [Path.Combine(one, "one.mp4")])]
+        });
+        using var deferredModel = new MainViewModel(deferredStorePath, Controlled);
+        await deferredModel.InitializeAsync(deferBackgroundScan: true).WaitAsync(TimeSpan.FromSeconds(5));
+        check(!release.Task.IsCompleted && deferredModel.Results.Count == 1 && deferredModel.Results[0].Title == "Saved Song",
+            "启动延迟后台扫描时，读完缓存库文件即刻放行进入首页");
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        check(deferredModel.Busy, "启动放行后目录增量扫描在后台继续执行并报告忙碌状态");
+        hold = false; release.TrySetResult();
+        await deferredModel.RefreshAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        check(!deferredModel.Busy, "后台启动扫描完成后恢复空闲");
     }
 }

@@ -76,9 +76,11 @@ public sealed class LibrarySongItem(Song song) : INotifyPropertyChanged
         {
             if (ReferenceEquals(cover, value)) return;
             var previous = ListCover;
+            var previousDetail = DetailCover;
             cover = value;
             Notify(); Notify(nameof(HasCover)); Notify(nameof(HasNoCover));
             NotifyListCover(previous);
+            NotifyDetailCover(previousDetail);
         }
     }
     // A row thumbnail can be evicted independently of the detail page's full-size cover.
@@ -89,29 +91,42 @@ public sealed class LibrarySongItem(Song song) : INotifyPropertyChanged
         {
             if (ReferenceEquals(thumbnail, value)) return;
             var previous = ListCover;
+            var previousDetail = DetailCover;
             thumbnail = value;
             Notify();
             NotifyListCover(previous);
+            NotifyDetailCover(previousDetail);
         }
     }
     public object? ListCover => thumbnail ?? cover;
     public bool HasListCover => ListCover is not null;
     public bool HasNoListCover => !HasListCover;
+    public object? DetailCover => cover ?? thumbnail;
+    public bool HasDetailCover => DetailCover is not null;
+    public bool HasNoDetailCover => !HasDetailCover;
     private void NotifyListCover(object? previous)
     {
         if (ReferenceEquals(previous, ListCover)) return;
         Notify(nameof(ListCover));
         if ((previous is null) != (ListCover is null)) { Notify(nameof(HasListCover)); Notify(nameof(HasNoListCover)); }
     }
+    private void NotifyDetailCover(object? previous)
+    {
+        if (ReferenceEquals(previous, DetailCover)) return;
+        Notify(nameof(DetailCover));
+        if ((previous is null) != (DetailCover is null)) { Notify(nameof(HasDetailCover)); Notify(nameof(HasNoDetailCover)); }
+    }
     private void InvalidateArtwork()
     {
         var previous = ListCover;
+        var previousDetail = DetailCover;
         bool hadCover = cover is not null, hadThumbnail = thumbnail is not null;
         cover = thumbnail = null;
         CoverColor = 0xFF48545C;
         if (hadCover) { Notify(nameof(Cover)); Notify(nameof(HasCover)); Notify(nameof(HasNoCover)); }
         if (hadThumbnail) Notify(nameof(Thumbnail));
         NotifyListCover(previous);
+        NotifyDetailCover(previousDetail);
         Notify(nameof(ArtworkIdentity));
     }
     public bool HasCover => Cover is not null;

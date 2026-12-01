@@ -48,6 +48,7 @@ public sealed partial class SongDetailsView : UserControl
     private void RefreshSong()
     {
         var current = host.Model.FindSong(songId);
+        if (current is not null && current.DetailCover is null) host.TryAssignCachedThumbnail(current);
         if (IsLoaded && !ReferenceEquals(observedSong, current))
         {
             if (observedSong is not null) observedSong.PropertyChanged -= OnSongChanged;

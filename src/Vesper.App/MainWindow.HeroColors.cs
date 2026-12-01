@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Text;
+using System.Text.Json;
 using Microsoft.UI;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -35,6 +37,14 @@ public sealed partial class MainWindow
         byte[]? FeatheredBgra,
         int FeatheredWidth,
         int FeatheredHeight);
+
+    private sealed record CachedArtistArtworkAnalysis(
+        int Version,
+        long SourceLength,
+        uint Swatch,
+        int PixelWidth,
+        int PixelHeight,
+        BannerSubject Subject);
     private readonly ConditionalWeakTable<BitmapImage, ArtworkSwatch> artworkSwatches = new();
     private bool overviewDark = true;
     private HeroPaletteColors? appliedHeroPalette;
@@ -145,17 +155,38 @@ public sealed partial class MainWindow
             (int)decoder.OrientedPixelWidth, (int)decoder.OrientedPixelHeight);
     }, token);
 
-    private static Task<ArtistArtworkAnalysis> AnalyzeArtistArtworkAsync(byte[] bytes, CancellationToken token) => Task.Run(async () =>
+    private Task<ArtistArtworkAnalysis> AnalyzeArtistArtworkAsync(byte[] bytes, string? analysisCachePath, CancellationToken token) => Task.Run(async () =>
     {
+        CachedArtistArtworkAnalysis? cached = null;
+        if (!string.IsNullOrEmpty(analysisCachePath) && File.Exists(analysisCachePath))
+        {
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<CachedArtistArtworkAnalysis>(
+                    await File.ReadAllTextAsync(analysisCachePath, token).ConfigureAwait(false));
+                if (parsed is { Version: 1, PixelWidth: > 0, PixelHeight: > 0 } && parsed.SourceLength == bytes.Length)
+                    cached = parsed;
+            }
+            catch (Exception) when (!token.IsCancellationRequested) { }
+        }
+
         using var stream = new MemoryStream(bytes).AsRandomAccessStream();
         var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(token);
         int pixelWidth = (int)decoder.OrientedPixelWidth;
         int pixelHeight = (int)decoder.OrientedPixelHeight;
 
-        var swatchPixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
-            new BitmapTransform { ScaledWidth = 64, ScaledHeight = 64 }, ExifOrientationMode.IgnoreExifOrientation,
-            ColorManagementMode.DoNotColorManage).AsTask(token);
-        uint swatch = CoverPalette.DominantArgb(swatchPixels.DetachPixelData());
+        uint swatch;
+        if (cached is not null)
+        {
+            swatch = cached.Swatch;
+        }
+        else
+        {
+            var swatchPixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
+                new BitmapTransform { ScaledWidth = 64, ScaledHeight = 64 }, ExifOrientationMode.IgnoreExifOrientation,
+                ColorManagementMode.DoNotColorManage).AsTask(token);
+            swatch = CoverPalette.DominantArgb(swatchPixels.DetachPixelData());
+        }
 
         int maxDim = Math.Max(1, Math.Max(pixelWidth, pixelHeight));
         double analysisScale = Math.Min(1.0, 128.0 / maxDim);
@@ -167,47 +198,66 @@ public sealed partial class MainWindow
             ColorManagementMode.DoNotColorManage).AsTask(token);
         byte[] analysisBgra = analysisPixels.DetachPixelData();
 
-        var saliency = BannerSubjectAnalyzer.AnalyzeSaliency(analysisBgra, analysisW, analysisH);
         byte[]? ambientBgra = BannerSubjectAnalyzer.GenerateBlurredAmbientBgra(analysisBgra, analysisW, analysisH, radius: 8);
         if (ambientBgra.Length == 0) ambientBgra = null;
 
-        BannerSubject subject = saliency;
-        try
+        BannerSubject subject;
+        if (cached is not null)
         {
-            if (FaceDetector.IsSupported)
+            subject = cached.Subject;
+        }
+        else
+        {
+            var saliency = BannerSubjectAnalyzer.AnalyzeSaliency(analysisBgra, analysisW, analysisH);
+            subject = saliency;
+            try
             {
-                double faceScale = Math.Min(1.0, 800.0 / maxDim);
-                int faceW = Math.Max(1, (int)Math.Round(pixelWidth * faceScale));
-                int faceH = Math.Max(1, (int)Math.Round(pixelHeight * faceScale));
-                using var rawBitmap = await decoder.GetSoftwareBitmapAsync(
-                    BitmapPixelFormat.Bgra8,
-                    BitmapAlphaMode.Premultiplied,
-                    ScaledOrientedTransform(decoder, faceW, faceH),
-                    ExifOrientationMode.RespectExifOrientation,
-                    ColorManagementMode.DoNotColorManage).AsTask(token);
-                using var grayBitmap = SoftwareBitmap.Convert(rawBitmap, BitmapPixelFormat.Gray8);
-                var detector = await FaceDetector.CreateAsync().AsTask(token);
-                detector.MinDetectableFaceSize = new BitmapSize { Width = 16, Height = 16 };
-                var faces = await detector.DetectFacesAsync(grayBitmap).AsTask(token);
-                if (faces is { Count: > 0 })
+                if (FaceDetector.IsSupported)
                 {
-                    var normalizedFaces = new List<NormalizedRect>(faces.Count);
-                    foreach (var face in faces)
+                    double faceScale = Math.Min(1.0, 800.0 / maxDim);
+                    int faceW = Math.Max(1, (int)Math.Round(pixelWidth * faceScale));
+                    int faceH = Math.Max(1, (int)Math.Round(pixelHeight * faceScale));
+                    using var rawBitmap = await decoder.GetSoftwareBitmapAsync(
+                        BitmapPixelFormat.Bgra8,
+                        BitmapAlphaMode.Premultiplied,
+                        ScaledOrientedTransform(decoder, faceW, faceH),
+                        ExifOrientationMode.RespectExifOrientation,
+                        ColorManagementMode.DoNotColorManage).AsTask(token);
+                    using var grayBitmap = SoftwareBitmap.Convert(rawBitmap, BitmapPixelFormat.Gray8);
+                    var detector = await FaceDetector.CreateAsync().AsTask(token);
+                    detector.MinDetectableFaceSize = new BitmapSize { Width = 16, Height = 16 };
+                    var faces = await detector.DetectFacesAsync(grayBitmap).AsTask(token);
+                    if (faces is { Count: > 0 })
                     {
-                        var box = face.FaceBox;
-                        normalizedFaces.Add(new NormalizedRect(
-                            (double)box.X / faceW,
-                            (double)box.Y / faceH,
-                            (double)(box.X + box.Width) / faceW,
-                            (double)(box.Y + box.Height) / faceH));
+                        var normalizedFaces = new List<NormalizedRect>(faces.Count);
+                        foreach (var face in faces)
+                        {
+                            var box = face.FaceBox;
+                            normalizedFaces.Add(new NormalizedRect(
+                                (double)box.X / faceW,
+                                (double)box.Y / faceH,
+                                (double)(box.X + box.Width) / faceW,
+                                (double)(box.Y + box.Height) / faceH));
+                        }
+                        subject = BannerSubjectAnalyzer.FromFaces(normalizedFaces, saliency);
                     }
-                    subject = BannerSubjectAnalyzer.FromFaces(normalizedFaces, saliency);
                 }
             }
-        }
-        catch (Exception) when (!token.IsCancellationRequested)
-        {
-            subject = saliency;
+            catch (Exception) when (!token.IsCancellationRequested)
+            {
+                subject = saliency;
+            }
+
+            if (!string.IsNullOrEmpty(analysisCachePath))
+            {
+                try
+                {
+                    var snapshot = new CachedArtistArtworkAnalysis(1, bytes.Length, swatch, pixelWidth, pixelHeight, subject);
+                    byte[] encoded = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(snapshot));
+                    await artworkCache.WriteFileAtomicallyAsync(analysisCachePath, encoded, token).ConfigureAwait(false);
+                }
+                catch (Exception) when (!token.IsCancellationRequested) { }
+            }
         }
 
         byte[]? featheredBgra = null;

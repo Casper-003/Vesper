@@ -18,7 +18,7 @@ public sealed partial class MainWindow
 
     private readonly Dictionary<string, AlbumArtworkEntry> albumArtworkEntries = [];
     private readonly LinkedList<(string AlbumId, BitmapImage Image)> albumArtworkCache = new();
-    private const int AlbumArtworkCacheCapacity = 8;
+    private const int AlbumArtworkCacheCapacity = 48;
 
     private AlbumArtworkSource? GetAlbumArtworkSource(CatalogAlbum album, IReadOnlyList<CatalogTrack> tracks) =>
         AlbumArtwork.Choose(album, tracks.Select(track => viewModel.FindSong(track.SongId)).OfType<LibrarySongItem>()
@@ -71,11 +71,9 @@ public sealed partial class MainWindow
 
     private async Task<BitmapImage?> ReadAlbumArtworkAsync(string albumId, AlbumArtworkEntry entry)
     {
-        bool entered = false;
         bool Current() => !closed && ReferenceEquals(albumArtworkEntries.GetValueOrDefault(albumId), entry);
         try
         {
-            await coverSlots.WaitAsync(metadataCancellation.Token); entered = true;
             if (!Current()) return null;
             byte[] bytes;
             if (entry.Source.CoverUrl.Length > 0)
@@ -83,9 +81,11 @@ public sealed partial class MainWindow
                 var url = new Uri(entry.Source.CoverUrl);
                 var larger = entry.Source.CoverUrl.EndsWith("/front-500", StringComparison.Ordinal)
                     ? new Uri(entry.Source.CoverUrl[..^3] + "1200") : url;
-                try { bytes = await DownloadCoverAsync(larger); }
+                try { bytes = await DownloadCoverAsync(larger, ArtworkDownloadPriority.Foreground, metadataCancellation.Token); }
                 catch (Exception) when (larger != url && !metadataCancellation.IsCancellationRequested)
-                { bytes = await DownloadCoverAsync(url); }
+                { bytes = await DownloadCoverAsync(url, ArtworkDownloadPriority.Foreground, metadataCancellation.Token); }
+                await EnsureDiskThumbnailFromBytesAsync(artworkCache.GetThumbnailCachePath(NormalizeThumbnailUri(url)),
+                    bytes, metadataCancellation.Token);
             }
             else
             {
@@ -95,34 +95,47 @@ public sealed partial class MainWindow
                 string? path = await Task.Run(() => source.Sources.FirstOrDefault(path => !IsVideoFile(path) && File.Exists(path)),
                     metadataCancellation.Token);
                 if (path is null) { entry.RetryAt = DateTimeOffset.UtcNow.AddMinutes(1); return null; }
-                var file = await StorageFile.GetFileFromPathAsync(path);
-                using var thumbnail = await file.GetThumbnailAsync(ThumbnailMode.MusicView, 600,
-                    ThumbnailOptions.ResizeThumbnail).AsTask(metadataCancellation.Token);
-                if (thumbnail is null || thumbnail.Type != ThumbnailType.Image)
-                { entry.RetryAt = DateTimeOffset.UtcNow.AddDays(1); return null; }
-                using var stream = thumbnail.AsStreamForRead();
-                bytes = await ReadCoverBytesAsync(stream, metadataCancellation.Token);
+                bool shellEntered = false;
+                try
+                {
+                    await localShellSlots.WaitAsync(metadataCancellation.Token); shellEntered = true;
+                    if (!Current()) return null;
+                    var file = await StorageFile.GetFileFromPathAsync(path);
+                    using var thumbnail = await file.GetThumbnailAsync(ThumbnailMode.MusicView, 600,
+                        ThumbnailOptions.ResizeThumbnail).AsTask(metadataCancellation.Token);
+                    if (thumbnail is null || thumbnail.Type != ThumbnailType.Image)
+                    { entry.RetryAt = DateTimeOffset.UtcNow.AddDays(1); return null; }
+                    using var stream = thumbnail.AsStreamForRead();
+                    bytes = await ReadCoverBytesAsync(stream, metadataCancellation.Token);
+                }
+                finally { if (shellEntered) localShellSlots.Release(); }
                 if (viewModel.FindSong(entry.Source.SongId)?.ArtworkIdentity != entry.Source.LocalIdentity) return null;
             }
             if (!Current()) return null;
-            var (swatch, pixelWidth, pixelHeight) = await ReadArtworkSwatchAsync(bytes, metadataCancellation.Token);
-            if (!Current()) return null;
-            using var imageStream = new MemoryStream(bytes).AsRandomAccessStream();
-            var image = new BitmapImage { DecodePixelWidth = 600, DecodePixelHeight = 600 };
-            await image.SetSourceAsync(imageStream);
-            if (!Current()) return null;
-            RememberArtworkSwatch(image, swatch, pixelWidth, pixelHeight);
-            entry.Image = new(image);
-            RememberAlbumImage(albumId, image);
-            RequestEntityRefresh();
-            return image;
+            bool entered = false;
+            try
+            {
+                await highResArtworkSlots.WaitAsync(metadataCancellation.Token); entered = true;
+                if (!Current()) return null;
+                var (swatch, pixelWidth, pixelHeight) = await ReadArtworkSwatchAsync(bytes, metadataCancellation.Token);
+                if (!Current()) return null;
+                using var imageStream = new MemoryStream(bytes).AsRandomAccessStream();
+                var image = new BitmapImage { DecodePixelWidth = 600, DecodePixelHeight = 600 };
+                await image.SetSourceAsync(imageStream);
+                if (!Current()) return null;
+                RememberArtworkSwatch(image, swatch, pixelWidth, pixelHeight);
+                entry.Image = new(image);
+                RememberAlbumImage(albumId, image);
+                RequestEntityRefresh();
+                return image;
+            }
+            finally { if (entered) highResArtworkSlots.Release(); }
         }
         catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Gone)
         { entry.RetryAt = DateTimeOffset.UtcNow.AddDays(1); }
         catch (Exception) when (!metadataCancellation.IsCancellationRequested)
         { entry.RetryAt = DateTimeOffset.UtcNow.AddMinutes(1); }
         catch (OperationCanceledException) { }
-        finally { if (entered) coverSlots.Release(); }
         return null;
     }
 

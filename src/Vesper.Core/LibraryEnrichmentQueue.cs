@@ -131,6 +131,33 @@ public sealed class LibraryEnrichmentQueue : IDisposable
         Start(start); if (changed || start.Count > 0) RaiseChanged();
     }
 
+    public void Prioritize(LibraryEnrichmentKind kind, IReadOnlyList<string> songIds)
+    {
+        if (songIds is null || songIds.Count == 0) return;
+        lock (gate)
+        {
+            if (disposed) return;
+            Lane lane = GetLane(kind);
+            if (lane.Pending.Count <= 1) return;
+            var rank = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (int i = 0; i < songIds.Count; i++)
+                if (!string.IsNullOrWhiteSpace(songIds[i])) rank.TryAdd(songIds[i], i);
+            if (rank.Count == 0) return;
+            var prioritized = new List<Entry>();
+            var remaining = new List<Entry>();
+            while (lane.Pending.TryDequeue(out var entry))
+            {
+                if (!IsCurrentLocked(lane, entry) || entry.State != WorkState.Pending) continue;
+                if (rank.ContainsKey(entry.Work.SongId)) prioritized.Add(entry);
+                else remaining.Add(entry);
+            }
+            if (prioritized.Count > 1)
+                prioritized.Sort((left, right) => rank[left.Work.SongId].CompareTo(rank[right.Work.SongId]));
+            foreach (var entry in prioritized) lane.Pending.Enqueue(entry);
+            foreach (var entry in remaining) lane.Pending.Enqueue(entry);
+        }
+    }
+
     private List<(Lane Lane, Entry Entry)> PumpLocked()
     {
         var start = new List<(Lane, Entry)>();
