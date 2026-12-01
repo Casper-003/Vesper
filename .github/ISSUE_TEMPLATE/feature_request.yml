@@ -1,0 +1,24 @@
+name: 功能建议（Feature Request）
+description: 提出新功能想法、交互优化或体验改进建议
+title: "[建议] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么使用场景或痛点？
+      placeholder: 在家庭 K 歌或点歌时遇到……
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的交互或功能方案
+      placeholder: 希望可以……
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 参考截图或补充说明（选填）
+      description: 可直接粘贴截图或参考链接

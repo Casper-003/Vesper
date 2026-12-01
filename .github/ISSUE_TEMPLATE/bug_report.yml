@@ -1,0 +1,70 @@
+name: 问题反馈（Bug Report）
+description: 报告程序崩溃、界面异常、音频/耳返问题或歌词匹配故障
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Vesper 版本
+      description: 可在「设置 → 开源与许可」中查看，例如 v0.1.0-beta.1
+      placeholder: v0.1.0-beta.1
+    validations:
+      required: true
+  - type: dropdown
+    id: arch
+    attributes:
+      label: 安装包架构
+      options:
+        - x64
+        - ARM64
+        - 不确定
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows 系统版本
+      placeholder: 例如 Windows 11 24H2 / Windows 10 22H2
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块
+      options:
+        - 首页 / 界面壳体
+        - 曲库 / 扫描 / 搜索
+        - 队列 / 点歌
+        - 全屏演唱 / 歌词舞台
+        - 麦克风耳返 / 音频设备
+        - 系统托盘 / 启动与打包
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤
+      description: 请尽量说明触发条件和操作步骤
+      placeholder: |
+        1. 打开……
+        2. 点击……
+        3. 出现……
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期行为
+      placeholder: 正常情况下应该……
+  - type: input
+    id: audio_env
+    attributes:
+      label: 音频设备信息（仅音频/耳返问题选填）
+      placeholder: 例如 USB 麦克风 / 声卡型号 / 蓝牙或有线耳机
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: 截图或错误提示（选填）
+      description: 可直接将截图拖拽到此处

@@ -47,6 +47,7 @@ public sealed partial class MainWindow : Window
         { canSave = false; }
         InitializeComponent();
         AppVersionText.Text = $"当前版本：{GetAppDisplayVersion()}";
+        ReportBugLink.NavigateUri = BuildBugReportUri();
         if (Environment.GetEnvironmentVariable("VESPER_PERF_TRACE_PATH") is { Length: > 0 } tracePath)
             responsivenessTrace = new(DispatcherQueue, tracePath, GetOverviewDiagnostics);
         PageArea.DataContext = viewModel;
@@ -461,6 +462,23 @@ public sealed partial class MainWindow : Window
             raw = assembly.GetName().Version?.ToString(3) ?? "0.1.0";
         }
         return raw.StartsWith('v') || raw.StartsWith('V') ? raw : "v" + raw;
+    }
+
+    private static Uri BuildBugReportUri()
+    {
+        string version = GetAppDisplayVersion();
+        string arch = RuntimeInformation.ProcessArchitecture switch
+        {
+            Architecture.X64 => "x64",
+            Architecture.Arm64 => "ARM64",
+            _ => "不确定"
+        };
+        string os = RuntimeInformation.OSDescription.Trim();
+        return new Uri(
+            $"https://github.com/Casper-003/Vesper/issues/new?template=bug_report.yml"
+            + $"&version={Uri.EscapeDataString(version)}"
+            + $"&arch={Uri.EscapeDataString(arch)}"
+            + $"&os={Uri.EscapeDataString(os)}");
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
