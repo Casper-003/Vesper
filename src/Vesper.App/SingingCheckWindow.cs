@@ -158,6 +158,25 @@ internal sealed class SingingCheckWindow : Window
             await Until(() => !view.ControlsVisible);
             Check(!view.ControlsVisible, "播放中闲置三秒隐藏操作栏");
             view.Interact(); Check(view.ControlsVisible, "再次操作呼出控制栏");
+
+            view.OpenDrawer(SingingDrawerTab.Tuning);
+            Check(view.IsDrawerOpen && view.ActiveDrawerTab == SingingDrawerTab.Tuning && view.ControlsVisible,
+                "打开全屏统一右侧抽屉调音分页并锁定控制栏显示");
+            await Task.Delay(3200);
+            Check(view.IsDrawerOpen && view.ControlsVisible, "右侧抽屉打开期间暂停底栏三秒自动隐藏");
+            view.OpenDrawer(SingingDrawerTab.Lyrics);
+            Check(view.IsDrawerOpen && view.ActiveDrawerTab == SingingDrawerTab.Lyrics,
+                "全屏右侧抽屉支持切换至歌词与效果分页");
+            view.ApplyToolbarShortcuts(new SingingToolbarShortcuts(ShowLyrics: false, ShowMixer: false, ShowReverb: true));
+            Check(view.LyricsButton.Visibility == Visibility.Collapsed
+                && view.MixerButton.Visibility == Visibility.Collapsed
+                && view.ReverbShortcutButton.Visibility == Visibility.Visible
+                && view.DrawerOverflowButton.Visibility == Visibility.Visible,
+                "底栏支持自定义快捷按钮显隐，全部隐藏时自动保留面板入口");
+            view.ApplyToolbarShortcuts(new SingingToolbarShortcuts(ShowLyrics: true, ShowMixer: true, ShowReverb: false));
+            view.CloseDrawer(immediate: true);
+            Check(!view.IsDrawerOpen, "关闭右侧抽屉后恢复舞台交互");
+
             session.TogglePause();
             await Until(() => session.Playback.State == MediaPlaybackState.Paused);
             Check(queue.Current?.SongId == "singing-one", "手动切歌检查前锁定当前歌曲，隔离自然结束");

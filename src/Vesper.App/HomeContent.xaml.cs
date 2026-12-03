@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Vesper.Core;
 using Windows.Foundation;
 using Windows.UI;
 
@@ -92,6 +93,7 @@ public sealed partial class HomeContent : UserControl
             VocalVolumeBorder,
             BgmVolumeBorder,
             EarMonitoringBorder,
+            ReverbBorder,
             InputDeviceBorder,
             OutputDeviceBorder,
             WasapiModeBorder,
@@ -104,6 +106,7 @@ public sealed partial class HomeContent : UserControl
             VocalHoverLayer,
             BgmHoverLayer,
             EarMonitoringHoverLayer,
+            ReverbHoverLayer,
             InputDeviceHoverLayer,
             OutputDeviceHoverLayer,
             WasapiModeHoverLayer,
@@ -917,6 +920,8 @@ public sealed partial class HomeContent : UserControl
             BgmVolumeText.Text = $"{Math.Round(controller.BgmVolume):0}%";
             if (controller.BgmVolume > 0.5) lastNonZeroBgmVolume = controller.BgmVolume;
 
+            SyncReverbControls(controller.ReverbPreset, controller.ReverbIntensity);
+
             SyncMuteIcons();
             UpdateStatusReadout();
             UpdateMeterStateLabel();
@@ -1103,5 +1108,45 @@ public sealed partial class HomeContent : UserControl
     {
         if (!initialized) return;
         AddFolderRequested?.Invoke();
+    }
+
+    private void SyncReverbControls(VocalReverbPreset preset, double intensity)
+    {
+        Style? accentStyle = Application.Current?.Resources.TryGetValue("AccentButtonStyle", out object? aObj) == true ? aObj as Style : null;
+        Style? subtleStyle = Application.Current?.Resources.TryGetValue("SubtleButtonStyle", out object? sObj) == true ? sObj as Style : null;
+
+        (Button Button, VocalReverbPreset Value)[] options =
+        [
+            (ReverbPresetOffButton, VocalReverbPreset.Off),
+            (ReverbPresetSoftButton, VocalReverbPreset.Soft),
+            (ReverbPresetKtvButton, VocalReverbPreset.Ktv),
+            (ReverbPresetHallButton, VocalReverbPreset.Hall)
+        ];
+        foreach ((Button button, VocalReverbPreset value) in options)
+            button.Style = preset == value ? accentStyle : subtleStyle;
+
+        bool enabled = preset != VocalReverbPreset.Off;
+        ReverbIntensitySlider.IsEnabled = enabled;
+        if (Math.Abs(ReverbIntensitySlider.Value - intensity) > 0.05)
+            ReverbIntensitySlider.Value = intensity;
+        ReverbIntensityText.Text = $"{Math.Round(intensity):0}%";
+        double labelOpacity = enabled ? 1.0 : 0.55;
+        ReverbIntensityLabelText.Opacity = labelOpacity;
+        ReverbIntensityText.Opacity = labelOpacity;
+    }
+
+    private void OnReverbPresetClicked(object sender, RoutedEventArgs e)
+    {
+        if (!initialized || syncingFromController || controller is null) return;
+        if (sender is Button { Tag: string tag })
+            controller.SelectReverbPreset(VocalReverbPresets.Parse(tag));
+    }
+
+    private void OnReverbIntensityChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (!initialized) return;
+        ReverbIntensityText.Text = $"{Math.Round(e.NewValue):0}%";
+        if (syncingFromController || controller is null) return;
+        controller.SetReverbIntensity(e.NewValue);
     }
 }

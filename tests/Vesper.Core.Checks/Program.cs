@@ -126,6 +126,7 @@ try
     await SongDetailsChecks.RunAsync(root, Check);
     ListCoverChecks.Run(Check);
     MonitoringBufferChecks.Run(Check);
+    VocalReverbChecks.Run(Check);
     HeroPaletteChecks.Run(Check);
     await CatalogChecks.RunAsync(root, Check);
     AlbumTrackLayoutChecks.Run(Check);

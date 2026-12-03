@@ -113,6 +113,26 @@ public sealed partial class HomeContent
         double controlHeight = spacious ? Math.Round(Lerp(32, 38, t)) : 32;
         double controlFont = spacious ? Math.Round(Lerp(14, 15, t), 1) : 13.5;
 
+        // Group 1: Reverb compound row
+        ReverbMainRow.Padding = new Thickness(padX, padY, padX, padY);
+        ReverbMainRow.MinHeight = rowMinHeight;
+        ReverbMainRow.ColumnSpacing = rowColGap;
+        ReverbHeaderIcon.FontSize = headerFont;
+        ReverbHeaderTitle.FontSize = headerFont;
+        ReverbPresetGrid.Width = Math.Max(220, comboWidth - 8);
+        double reverbButtonHeight = Math.Max(28, controlHeight - 4);
+        double reverbButtonFont = spacious ? Math.Round(Lerp(13, 14, t), 1) : 12.5;
+        foreach (Button btn in new[] { ReverbPresetOffButton, ReverbPresetSoftButton, ReverbPresetKtvButton, ReverbPresetHallButton })
+        {
+            btn.Height = reverbButtonHeight;
+            btn.FontSize = reverbButtonFont;
+        }
+        ReverbIntensityPanel.Padding = new Thickness(padX, meterPadY, padX, meterPadY);
+        ReverbIntensityGrid.ColumnSpacing = spacious ? 12 : 10;
+        ReverbIntensityLabelText.FontSize = meterFont;
+        ReverbIntensityText.FontSize = meterFont;
+        ReverbIntensityValueCol.Width = new GridLength(spacious ? Math.Round(Lerp(44, 52, t)) : 40);
+
         InputDeviceCard.Padding = new Thickness(padX, padY, padX, padY);
         InputDeviceCard.MinHeight = rowMinHeight;
         InputDeviceCard.ColumnSpacing = rowColGap;

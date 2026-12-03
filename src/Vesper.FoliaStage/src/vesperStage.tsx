@@ -93,7 +93,8 @@ type HostMessage =
   | { type: 'song'; payload: HostSongPayload }
   | { type: 'clock'; payload: HostClockPayload }
   | { type: 'chrome'; payload: { controlsVisible: boolean } }
-  | { type: 'active'; payload: { active: boolean } };
+  | { type: 'active'; payload: { active: boolean } }
+  | { type: 'set-style'; payload: { mode?: string; bgMode?: string } };
 
 declare global {
   interface Window {
@@ -262,8 +263,6 @@ const VesperStageApp: React.FC = () => {
   const isSwitchingMode = mode !== deferredMode;
 
   const [bgMode, setBgMode] = useState<VisualizerBackgroundMode>(readStoredBackgroundMode);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [pointerActive, setPointerActive] = useState(false);
 
   const [extractedCoverColors, setExtractedCoverColors] = useState<string[]>([]);
 
@@ -277,7 +276,6 @@ const VesperStageApp: React.FC = () => {
     positionSeconds: 0,
     perfMs: performance.now(),
   });
-  const hideTimerRef = useRef<number | null>(null);
   const lastInteractPostRef = useRef(0);
 
   const currentTime = useMotionValue(0);
@@ -304,15 +302,25 @@ const VesperStageApp: React.FC = () => {
     document.documentElement.classList.add('dark');
   }, []);
 
-  const bumpPointerActivity = useCallback(() => {
-    setPointerActive(true);
-    if (hideTimerRef.current !== null) {
-      window.clearTimeout(hideTimerRef.current);
+  const handleSelectMode = useCallback((nextMode: VisualizerMode) => {
+    setMode(nextMode);
+    try {
+      localStorage.setItem(MODE_STORAGE_KEY, nextMode);
+    } catch {
+      // Ignore.
     }
-    hideTimerRef.current = window.setTimeout(() => {
-      setPointerActive(false);
-    }, 3000);
+  }, []);
 
+  const handleSelectBg = useCallback((nextBg: VisualizerBackgroundMode) => {
+    setBgMode(nextBg);
+    try {
+      localStorage.setItem(BG_MODE_STORAGE_KEY, nextBg);
+    } catch {
+      // Ignore.
+    }
+  }, []);
+
+  const bumpPointerActivity = useCallback(() => {
     const now = performance.now();
     if (now - lastInteractPostRef.current > 180) {
       lastInteractPostRef.current = now;
@@ -332,7 +340,6 @@ const VesperStageApp: React.FC = () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
-      if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
     };
   }, [bumpPointerActivity]);
 
@@ -374,8 +381,33 @@ const VesperStageApp: React.FC = () => {
     } else if (msg.type === 'active') {
       activeRef.current = Boolean(msg.payload?.active);
       setActive(Boolean(msg.payload?.active));
+    } else if (msg.type === 'set-style') {
+      const nextMode = msg.payload?.mode;
+      const nextBg = msg.payload?.bgMode;
+      if (nextMode && hasVisualizerMode(nextMode)) {
+        handleSelectMode(nextMode);
+      }
+      if (nextBg && nextBg !== 'url' && hasVisualizerBackgroundMode(nextBg)) {
+        handleSelectBg(nextBg);
+      }
     }
-  }, []);
+  }, [handleSelectBg, handleSelectMode]);
+
+  useEffect(() => {
+    postToHost({
+      type: 'styles',
+      mode,
+      bgMode,
+      modes: MODE_ORDER.map(entry => ({
+        id: entry.mode,
+        label: getVisualizerModeLabel(entry.mode, t),
+      })),
+      backgrounds: BG_OPTIONS.map(entry => ({
+        id: entry.mode,
+        label: getVisualizerBackgroundModeLabel(entry.mode, t),
+      })),
+    });
+  }, [bgMode, mode, t]);
 
   useEffect(() => {
     window.__vesperReceive = handleHostMessage;
@@ -492,33 +524,13 @@ const VesperStageApp: React.FC = () => {
     },
   }), [bgMode]);
 
-  const handleSelectMode = useCallback((nextMode: VisualizerMode) => {
-    setMode(nextMode);
-    try {
-      localStorage.setItem(MODE_STORAGE_KEY, nextMode);
-    } catch {
-      // Ignore.
-    }
-  }, []);
-
-  const handleSelectBg = useCallback((nextBg: VisualizerBackgroundMode) => {
-    setBgMode(nextBg);
-    try {
-      localStorage.setItem(BG_MODE_STORAGE_KEY, nextBg);
-    } catch {
-      // Ignore.
-    }
-  }, []);
-
   const handleSeek = useCallback((lyricTimeSec: number) => {
     if (!(song?.canSeek ?? true)) return;
     const rawSec = Math.max(0, lyricTimeSec - (offsetMsRef.current / 1000));
     postToHost({ type: 'seek', timeSeconds: rawSec });
   }, [song?.canSeek]);
 
-  const chromeShown = pickerOpen || pointerActive || controlsVisible;
   const activeModeLabel = getVisualizerModeLabel(mode, t);
-  const activeBgLabel = getVisualizerBackgroundModeLabel(bgMode, t);
   const loadingMessage = isSwitchingMode
     ? `正在加载「${activeModeLabel}」渲染器…`
     : song?.loadingLyrics
@@ -583,90 +595,6 @@ const VesperStageApp: React.FC = () => {
           </button>
         </div>
       )}
-
-      {/* Top-right auto-hiding Folia mode & background switcher */}
-      <div
-        className={`fixed right-7 top-6 z-40 flex flex-col items-end gap-2 transition-opacity duration-300 ${
-          chromeShown ? 'opacity-100' : 'pointer-events-none opacity-0'
-        }`}
-      >
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              bumpPointerActivity();
-              setPickerOpen(prev => !prev);
-            }}
-            className="flex cursor-pointer items-center gap-2 rounded-full border border-white/15 bg-black/45 px-3.5 py-1.5 text-xs font-medium text-white/90 shadow-lg backdrop-blur-xl transition hover:border-white/30 hover:bg-black/65"
-          >
-            <span className="opacity-70">Folia 样式</span>
-            <span>{activeModeLabel}</span>
-            <span className="opacity-40">·</span>
-            <span className="opacity-85">{activeBgLabel}</span>
-          </button>
-        </div>
-
-        {pickerOpen && (
-          <div
-            className="w-[340px] max-w-[calc(100vw-3rem)] rounded-2xl border border-white/15 bg-zinc-950/85 p-3.5 text-xs text-white shadow-2xl backdrop-blur-2xl"
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="mb-2 flex items-center justify-between text-[11px] font-medium text-white/60">
-              <span>歌词视觉样式</span>
-              <button
-                type="button"
-                onClick={() => setPickerOpen(false)}
-                className="cursor-pointer rounded px-1.5 py-0.5 text-white/60 hover:bg-white/10 hover:text-white"
-              >
-                收起
-              </button>
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {MODE_ORDER.map(entry => {
-                const selected = entry.mode === mode;
-                return (
-                  <button
-                    key={entry.mode}
-                    type="button"
-                    onClick={() => handleSelectMode(entry.mode)}
-                    className={`cursor-pointer truncate rounded-lg border px-2 py-1.5 text-left transition ${
-                      selected
-                        ? 'border-white/55 bg-white/20 font-semibold text-white'
-                        : 'border-white/10 bg-white/5 text-white/80 hover:border-white/25 hover:bg-white/10'
-                    }`}
-                  >
-                    {getVisualizerModeLabel(entry.mode, t)}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="mb-2 mt-3 text-[11px] font-medium text-white/60">背景氛围</div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {BG_OPTIONS.map(entry => {
-                const selected = entry.mode === bgMode;
-                return (
-                  <button
-                    key={entry.mode}
-                    type="button"
-                    onClick={() => handleSelectBg(entry.mode)}
-                    className={`cursor-pointer truncate rounded-lg border px-2 py-1.5 text-left transition ${
-                      selected
-                        ? 'border-white/55 bg-white/20 font-semibold text-white'
-                        : 'border-white/10 bg-white/5 text-white/80 hover:border-white/25 hover:bg-white/10'
-                    }`}
-                  >
-                    {getVisualizerBackgroundModeLabel(entry.mode, t)}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="mt-2.5 border-t border-white/10 pt-2 text-[10px] text-white/45">
-              视觉引擎基于 Folia (GNU AGPL-3.0)
-            </div>
-          </div>
-        )}
-      </div>
     </div>
   );
 };

@@ -356,6 +356,13 @@
           <ToggleSwitch x:Name="SeekDuringSingingSwitch" Header="允许拖动演唱进度" OnContent="可拖动定位" OffContent="仅显示进度" IsOn="True" Toggled="OnSingingSeekPreferenceChanged"/>
           <ToggleSwitch x:Name="LinkRightPanelsSwitch" Header="右侧演唱入口与待播队列联动" OnContent="同时展开" OffContent="单独展开" IsOn="False" Toggled="OnRightPanelModeChanged"/>
           <TextBlock Text="单独展开时，单开任一卡片将以磨砂浮层覆盖右侧；展开演唱小窗后可点击右上角图钉将其持续固定。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
+          <TextBlock Text="全屏底栏快捷按钮" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,0"/>
+          <StackPanel Orientation="Horizontal" Spacing="20">
+            <CheckBox x:Name="SingingShortcutLyricsCheck" Content="歌词与效果" IsChecked="True" MinWidth="0" Checked="OnSingingShortcutsChanged" Unchecked="OnSingingShortcutsChanged"/>
+            <CheckBox x:Name="SingingShortcutMixerCheck" Content="调音" IsChecked="True" MinWidth="0" Checked="OnSingingShortcutsChanged" Unchecked="OnSingingShortcutsChanged"/>
+            <CheckBox x:Name="SingingShortcutReverbCheck" Content="混响（快捷切换预设）" IsChecked="False" MinWidth="0" Checked="OnSingingShortcutsChanged" Unchecked="OnSingingShortcutsChanged"/>
+          </StackPanel>
+          <TextBlock Text="取消勾选的按钮仍可在全屏右侧抽屉中随时使用；若全部隐藏，底栏会自动保留面板入口。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
           <TextBlock Text="窗口与后台" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
           <ToggleSwitch x:Name="CloseToTraySwitch" Header="关闭窗口时最小化到系统托盘" OnContent="最小化到托盘" OffContent="直接退出" IsOn="True" Toggled="OnCloseToTrayPreferenceChanged"/>
           <TextBlock Text="防止 K 歌或待播期间误点关闭；退入后台后继续播放与耳返，可从系统托盘图标恢复或退出。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>

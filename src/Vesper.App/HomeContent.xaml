@@ -108,7 +108,7 @@
               <RowDefinition x:Name="HomeBodyRow1" Height="0"/>
             </Grid.RowDefinitions>
 
-            <!-- 左侧：Win11 设置风格原生纵向列表（2 组 6 条） -->
+            <!-- 左侧：Win11 设置风格原生纵向列表（2 组 7 条） -->
             <StackPanel
                 x:Name="ControlsDeckGrid"
                 Grid.Row="0"
@@ -399,6 +399,133 @@
                               TextTrimming="CharacterEllipsis"
                               TextWrapping="NoWrap"
                               MaxLines="1"/>
+                        </Grid>
+                      </Border>
+                    </Grid>
+                  </Grid>
+                </Border>
+
+                <!-- 4. 混响（复合设置条：4 档预设切换 + 下方强度微调） -->
+                <Border x:Name="ReverbBorder" Style="{StaticResource BentoSlotCardStyle}">
+                  <Grid>
+                    <Border x:Name="ReverbHoverLayer" Style="{StaticResource ListRowHoverOverlayStyle}"/>
+                    <Grid x:Name="ReverbCard" Background="Transparent">
+                      <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="1"/>
+                        <RowDefinition Height="Auto"/>
+                      </Grid.RowDefinitions>
+
+                      <Grid x:Name="ReverbMainRow" Grid.Row="0" Padding="18,12" ColumnSpacing="16" MinHeight="58">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*" MinWidth="96"/>
+                          <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                          <FontIcon x:Name="ReverbHeaderIcon" Glyph="&#xE93E;" FontSize="15" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                          <TextBlock x:Name="ReverbHeaderTitle" Text="混响" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                        </StackPanel>
+                        <Border
+                            Grid.Column="1"
+                            Padding="3"
+                            CornerRadius="6"
+                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            VerticalAlignment="Center">
+                          <Grid x:Name="ReverbPresetGrid" Width="312" ColumnSpacing="4">
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="*"/>
+                              <ColumnDefinition Width="*"/>
+                              <ColumnDefinition Width="*"/>
+                              <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Button
+                                x:Name="ReverbPresetOffButton"
+                                Grid.Column="0"
+                                Tag="Off"
+                                Content="关闭"
+                                HorizontalAlignment="Stretch"
+                                Padding="0"
+                                CornerRadius="4"
+                                Click="OnReverbPresetClicked"
+                                AutomationProperties.Name="混响 关闭"/>
+                            <Button
+                                x:Name="ReverbPresetSoftButton"
+                                Grid.Column="1"
+                                Tag="Soft"
+                                Content="轻柔"
+                                HorizontalAlignment="Stretch"
+                                Padding="0"
+                                CornerRadius="4"
+                                Click="OnReverbPresetClicked"
+                                AutomationProperties.Name="混响 轻柔"/>
+                            <Button
+                                x:Name="ReverbPresetKtvButton"
+                                Grid.Column="2"
+                                Tag="Ktv"
+                                Content="KTV"
+                                HorizontalAlignment="Stretch"
+                                Padding="0"
+                                CornerRadius="4"
+                                Click="OnReverbPresetClicked"
+                                AutomationProperties.Name="混响 KTV"/>
+                            <Button
+                                x:Name="ReverbPresetHallButton"
+                                Grid.Column="3"
+                                Tag="Hall"
+                                Content="剧场"
+                                HorizontalAlignment="Stretch"
+                                Padding="0"
+                                CornerRadius="4"
+                                Click="OnReverbPresetClicked"
+                                AutomationProperties.Name="混响 剧场"/>
+                          </Grid>
+                        </Border>
+                      </Grid>
+
+                      <Border Grid.Row="1" Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" Opacity="0.7"/>
+
+                      <Border
+                          x:Name="ReverbIntensityPanel"
+                          Grid.Row="2"
+                          Padding="18,10"
+                          CornerRadius="0,0,7,7"
+                          Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
+                        <Grid x:Name="ReverbIntensityGrid" ColumnSpacing="12" VerticalAlignment="Center">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition x:Name="ReverbIntensityValueCol" Width="44"/>
+                          </Grid.ColumnDefinitions>
+                          <TextBlock
+                              x:Name="ReverbIntensityLabelText"
+                              Grid.Column="0"
+                              Text="强度"
+                              FontSize="12.5"
+                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                              VerticalAlignment="Center"/>
+                          <Slider
+                              x:Name="ReverbIntensitySlider"
+                              Grid.Column="1"
+                              Minimum="0"
+                              Maximum="100"
+                              StepFrequency="1"
+                              Value="0"
+                              IsEnabled="False"
+                              VerticalAlignment="Center"
+                              ValueChanged="OnReverbIntensityChanged"
+                              AutomationProperties.Name="人声混响强度"/>
+                          <TextBlock
+                              x:Name="ReverbIntensityText"
+                              Grid.Column="2"
+                              Text="0%"
+                              FontSize="12.5"
+                              FontWeight="SemiBold"
+                              TextAlignment="Right"
+                              VerticalAlignment="Center"
+                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                              Typography.NumeralAlignment="Tabular"/>
                         </Grid>
                       </Border>
                     </Grid>

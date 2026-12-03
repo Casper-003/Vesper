@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using Vesper.Core;
 using Windows.Graphics;
 using Windows.UI.ViewManagement;
 
@@ -30,7 +31,7 @@ public sealed partial class MainWindow : Window
     private Windows.UI.Color appliedAccent;
     private int themeSignals, themeRepaints;
     private readonly DispatcherTimer audioPreferenceSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    private (double Bgm, double Vocal) savedAudioPrefs;
+    private (double Bgm, double Vocal, VocalReverbPreset ReverbPreset, double ReverbIntensity) savedAudioPrefs;
     private nint taskbarIconHandle;
     private nint titleBarIconHandle;
     private bool windowActive = true;
@@ -70,7 +71,7 @@ public sealed partial class MainWindow : Window
         InitializeSinging(preferences);
         monitoring = new MonitoringPanel(preferences, () => viewModel.Queue.Current is not null || preview.SongId is not null
             || singingEntryRequested || previewEntryRequested);
-        savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume);
+        savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume, monitoring.ReverbPreset, monitoring.ReverbIntensity);
         SyncPlaybackVolumes(force: true);
         UpdateSettingsAudioDiagnostics();
         audioPreferenceSaveTimer.Tick += (_, _) =>
@@ -276,7 +277,7 @@ public sealed partial class MainWindow : Window
         SyncPlaybackVolumes();
         UpdateSettingsAudioDiagnostics();
         UpdateTrayIconState();
-        var current = (monitoring.BgmVolume, monitoring.VocalVolume);
+        var current = (monitoring.BgmVolume, monitoring.VocalVolume, monitoring.ReverbPreset, monitoring.ReverbIntensity);
         if (ready && current != savedAudioPrefs)
         {
             savedAudioPrefs = current;
@@ -340,12 +341,16 @@ public sealed partial class MainWindow : Window
         {
             Directory.CreateDirectory(Path.GetDirectoryName(preferencesPath)!);
             string temporary = preferencesPath + ".tmp";
-            savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume);
+            savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume, monitoring.ReverbPreset, monitoring.ReverbIntensity);
             File.WriteAllText(temporary, JsonSerializer.Serialize(new ShellPreferences(Navigation.IsPaneOpen,
                 SystemAccent.IsChecked == true, viewModel.HideUnavailable, SeekDuringSingingSwitch.IsOn,
                 LinkRightPanels: LinkRightPanelsSwitch.IsOn, 0.382,
                 monitoring.BgmVolume, monitoring.VocalVolume, HomeBentoOrder: null, CloseToTraySwitch.IsOn,
-                WindowBackdrop: CurrentBackdropMode, RightPanelsLinked: LinkRightPanelsSwitch.IsOn, PinSingingCard: singingPanelPinned)));
+                WindowBackdrop: CurrentBackdropMode, RightPanelsLinked: LinkRightPanelsSwitch.IsOn, PinSingingCard: singingPanelPinned,
+                ReverbPreset: VocalReverbPresets.ToStorageName(monitoring.ReverbPreset), ReverbIntensity: monitoring.ReverbIntensity,
+                ShowSingingLyricsShortcut: SingingShortcutLyricsCheck.IsChecked == true,
+                ShowSingingMixerShortcut: SingingShortcutMixerCheck.IsChecked == true,
+                ShowSingingReverbShortcut: SingingShortcutReverbCheck.IsChecked == true)));
             File.Move(temporary, preferencesPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
