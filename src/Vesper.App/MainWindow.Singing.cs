@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Vesper.Core;
 using Windows.Foundation;
+using Windows.System;
 
 namespace Vesper.App;
 
@@ -18,6 +19,8 @@ public sealed partial class MainWindow
     private SingingView singingView = null!;
     private readonly DispatcherTimer singingClock = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private bool singingVisible, singingEntryRequested, singingExitPrompt, syncingSingingShortcuts;
+    private SingingKeyBindings singingKeyBindings = SingingKeyBindings.Defaults;
+    private SingingShortcutAction? capturingSettingsShortcutAction;
     private int singingPresentationRevision, singingPreviewRevision;
     private AppWindowPresenter? browserPresenter;
     private Rect singingEntryBounds;
@@ -49,6 +52,9 @@ public sealed partial class MainWindow
             ShowReverb: preferences.ShowSingingReverbShortcut);
         ApplySingingShortcutsToSettings(initialShortcuts);
         singingView.ApplyToolbarShortcuts(initialShortcuts);
+        singingKeyBindings = SingingKeyBindings.FromPreferences(preferences);
+        ApplySingingKeyBindingsToSettings(singingKeyBindings);
+        singingView.ApplyKeyBindings(singingKeyBindings);
         ConfigureSingingStageButton();
         singing.Changed += RefreshSinging;
         viewModel.Queue.PropertyChanged += OnSingingQueueChanged;
@@ -57,14 +63,15 @@ public sealed partial class MainWindow
         singingView.StartRequested += OnEnterSinging;
         singingView.ReturnRequested += () => { if (!singingExitPrompt) ReturnToBrowsing(); };
         singingView.PauseRequested += singing.TogglePause;
+        singingView.PreviousRequested += OnPreviousSinging;
         singingView.NextRequested += OnSkipSinging;
         singingView.ExitRequested += OnExitSinging;
         singingView.SeekRequested += value => { if (SeekDuringSingingSwitch.IsOn) singing.Seek(value); };
         singingView.ToolbarShortcutsChanged += OnDrawerToolbarShortcutsChanged;
+        singingView.KeyBindingsChanged += OnDrawerKeyBindingsChanged;
         singingView.LyricsSearchRequested += SearchSingingLyricsCandidatesAsync;
         singingView.LyricsOffsetChanged += SaveSingingLyricsOffsetAsync;
         singingView.ApplyLyricsCandidateRequested += ApplySingingLyricsCandidateAsync;
-        singingView.SaveManualLyricsRequested += SaveSingingManualLyricsAsync;
         singingClock.Tick += (_, _) =>
         {
             if (singingVisible) singingView.UpdateTime(singing.Playback.Position, singing.Playback.Duration);
@@ -90,7 +97,7 @@ public sealed partial class MainWindow
         previewFluid.StageCornerRadius = 6;
         SingingPreviewColorWash.Children.Add(previewFluid);
         SingingPreviewColorWash.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(240) };
-        foreach (Button button in new[] { SingingStagePlayButton, SingingCollapseButton, SingingPinButton })
+        foreach (Button button in new[] { SingingStagePlayButton, SingingStagePauseButton, SingingCollapseButton, SingingPinButton })
         {
             button.Background = SingingView.CreateGlassMaterial();
             foreach (string state in new[] { "ButtonBackground", "ButtonBackgroundPointerOver", "ButtonBackgroundPressed", "ButtonBackgroundDisabled" })
@@ -98,25 +105,28 @@ public sealed partial class MainWindow
             foreach (string state in new[] { "ButtonBorderBrush", "ButtonBorderBrushPointerOver", "ButtonBorderBrushPressed", "ButtonBorderBrushDisabled" })
                 button.Resources[state] = new SolidColorBrush(Colors.Transparent);
         }
-        SingingStagePlayButton.PointerEntered += (_, _) => AnimateSingingStageButton(1.06f);
-        SingingStagePlayButton.PointerExited += (_, _) => AnimateSingingStageButton(1f);
-        SingingStagePlayButton.PointerPressed += (_, _) => AnimateSingingStageButton(.94f);
-        SingingStagePlayButton.PointerReleased += (_, _) => AnimateSingingStageButton(1.06f);
-        SingingStagePlayButton.PointerCanceled += (_, _) => AnimateSingingStageButton(1f);
-        SingingStagePlayButton.PointerCaptureLost += (_, _) => AnimateSingingStageButton(1f);
+        foreach (Button stageBtn in new[] { SingingStagePlayButton, SingingStagePauseButton })
+        {
+            stageBtn.PointerEntered += (_, _) => AnimateSingingStageButton(stageBtn, 1.06f);
+            stageBtn.PointerExited += (_, _) => AnimateSingingStageButton(stageBtn, 1f);
+            stageBtn.PointerPressed += (_, _) => AnimateSingingStageButton(stageBtn, .94f);
+            stageBtn.PointerReleased += (_, _) => AnimateSingingStageButton(stageBtn, 1.06f);
+            stageBtn.PointerCanceled += (_, _) => AnimateSingingStageButton(stageBtn, 1f);
+            stageBtn.PointerCaptureLost += (_, _) => AnimateSingingStageButton(stageBtn, 1f);
+        }
     }
 
-    private void AnimateSingingStageButton(float scale)
+    private void AnimateSingingStageButton(Button button, float scale)
     {
         if (closed) return;
-        SingingStagePlayButton.CenterPoint = new Vector3(28, 28, 0);
+        button.CenterPoint = new Vector3(28, 28, 0);
         var compositor = ElementCompositionPreview.GetElementVisual(Root).Compositor;
         var animation = compositor.CreateVector3KeyFrameAnimation();
         animation.Target = "Scale";
         animation.InsertExpressionKeyFrame(0, "this.StartingValue");
         animation.InsertKeyFrame(1, new Vector3(scale));
         animation.Duration = TimeSpan.FromMilliseconds(120);
-        SingingStagePlayButton.StartAnimation(animation);
+        button.StartAnimation(animation);
     }
 
     private void OnSingingPreviewStageSizeChanged(object sender, SizeChangedEventArgs args)
@@ -133,6 +143,14 @@ public sealed partial class MainWindow
     }
 
     private void OnSingingStagePlayClick(object sender, RoutedEventArgs args) => OnEnterSinging();
+
+    private void OnSingingStagePauseClick(object sender, RoutedEventArgs args) => OnSingingStagePauseTriggered();
+
+    private void OnSingingStagePauseTriggered()
+    {
+        if (closed || singing is null || singing.Loading || viewModel.Queue.Current is null) return;
+        singing.TogglePause();
+    }
 
     private Rect GetSingingEntryBounds(Size? targetHostSize = null, Size? referenceHostSize = null)
     {
@@ -268,6 +286,11 @@ public sealed partial class MainWindow
         }
     }
 
+    private async void OnPreviousSinging()
+    {
+        if (!singing.Loading && !singingExitPrompt) await singing.PreviousAsync();
+    }
+
     private async void OnSkipSinging()
     {
         if (!singing.Loading && !singingExitPrompt) await singing.NextAsync();
@@ -278,6 +301,7 @@ public sealed partial class MainWindow
         if (singingExitPrompt || closed) return;
         singingView.CloseDrawer(immediate: true);
         singingExitPrompt = true;
+        singingView.SetDialogOpen(true);
         try
         {
             if (viewModel.Queue.Current is not null)
@@ -292,7 +316,14 @@ public sealed partial class MainWindow
             }
             singing.Exit(); ReturnToBrowsing();
         }
-        finally { singingExitPrompt = false; singingView.Interact(); }
+        finally
+        {
+            singingView.SetDialogOpen(false);
+            singingExitPrompt = false;
+            singingView.Interact();
+            if (singingVisible && !closed)
+                singingView.Focus(FocusState.Programmatic);
+        }
     }
 
     private void OnSingingQueueChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => RefreshSinging();
@@ -329,6 +360,81 @@ public sealed partial class MainWindow
     {
         if (closed) return;
         ApplySingingShortcutsToSettings(next);
+        if (ready) SavePreferences();
+    }
+
+    private void OnDrawerKeyBindingsChanged(SingingKeyBindings next)
+    {
+        if (closed) return;
+        singingKeyBindings = next;
+        capturingSettingsShortcutAction = null;
+        ApplySingingKeyBindingsToSettings(next);
+        if (ready) SavePreferences();
+    }
+
+    private void ApplySingingKeyBindingsToSettings(SingingKeyBindings bindings)
+    {
+        Style? accentStyle = Application.Current?.Resources.TryGetValue("AccentButtonStyle", out object? aObj) == true ? aObj as Style : null;
+        Style? defaultStyle = Application.Current?.Resources.TryGetValue("DefaultButtonStyle", out object? dObj) == true ? dObj as Style : null;
+
+        (Button Button, SingingShortcutAction Action)[] rows =
+        [
+            (SettingsKeyPauseButton, SingingShortcutAction.TogglePause),
+            (SettingsKeyPreviousButton, SingingShortcutAction.PreviousSong),
+            (SettingsKeyNextButton, SingingShortcutAction.NextSong),
+            (SettingsKeyReturnButton, SingingShortcutAction.ReturnToBrowse),
+            (SettingsKeyExitButton, SingingShortcutAction.ExitSinging)
+        ];
+        foreach ((Button button, SingingShortcutAction action) in rows)
+        {
+            bool recording = capturingSettingsShortcutAction == action;
+            button.Content = recording ? "请按键…" : SingingKeyBindings.FormatDisplayName(bindings.GetKey(action));
+            button.Style = recording ? accentStyle : defaultStyle;
+        }
+    }
+
+    private void CancelSettingsShortcutCapture()
+    {
+        if (capturingSettingsShortcutAction is null) return;
+        capturingSettingsShortcutAction = null;
+        ApplySingingKeyBindingsToSettings(singingKeyBindings);
+    }
+
+    private void OnSettingsShortcutKeyClicked(object sender, RoutedEventArgs e)
+    {
+        if (closed || sender is not Button { Tag: string tag }
+            || !Enum.TryParse<SingingShortcutAction>(tag, out SingingShortcutAction action))
+            return;
+        capturingSettingsShortcutAction = capturingSettingsShortcutAction == action ? null : action;
+        ApplySingingKeyBindingsToSettings(singingKeyBindings);
+    }
+
+    private void OnSettingsShortcutPreviewKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (capturingSettingsShortcutAction is not { } target) return;
+        if (e.KeyStatus.WasKeyDown)
+        {
+            e.Handled = true;
+            return;
+        }
+        if (SingingKeyBindings.IsBindable(e.Key))
+        {
+            capturingSettingsShortcutAction = null;
+            singingKeyBindings = singingKeyBindings.WithKey(target, e.Key);
+            ApplySingingKeyBindingsToSettings(singingKeyBindings);
+            singingView?.ApplyKeyBindings(singingKeyBindings);
+            if (ready) SavePreferences();
+        }
+        e.Handled = true;
+    }
+
+    private void OnSettingsResetShortcutsClicked(object sender, RoutedEventArgs e)
+    {
+        if (closed) return;
+        capturingSettingsShortcutAction = null;
+        singingKeyBindings = SingingKeyBindings.Defaults;
+        ApplySingingKeyBindingsToSettings(singingKeyBindings);
+        singingView?.ApplyKeyBindings(singingKeyBindings);
         if (ready) SavePreferences();
     }
 
@@ -372,30 +478,6 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task SaveSingingManualLyricsAsync(string songId, string rawText, int offsetMs)
-    {
-        if (closed || viewModel.ReadOnly) return;
-        var song = viewModel.FindSong(songId);
-        if (song is null) return;
-        SongDetails details = viewModel.GetSongDetails(songId);
-        SongMetadata meta = details.Effective(song.Title);
-        string edited = rawText.Trim();
-        bool hasWord = LyricifyService.ContainsWordTimings(edited);
-        string plain = LyricifyService.ExtractPlainText(edited);
-        var parsed = LyricifyService.ParseRaw(edited);
-        string synced = parsed.HasLineSync ? (hasWord ? LyricifyService.TryGenerateLrc(edited) : edited) : "";
-        var manualLyrics = new SongLyrics(
-            plain, synced, hasWord ? edited : "", hasWord,
-            "", meta.Title, meta.Artist, meta.DurationSeconds, TimingCompatible: true)
-        { RawFormat = parsed.SourceFormat };
-        await viewModel.SaveManualLyricsAsync(songId, manualLyrics, offsetMs);
-        if (!closed)
-        {
-            cachedLyricsSongId = null;
-            RefreshSinging();
-        }
-    }
-
     private void UpdateSingingClockCadence()
     {
         TimeSpan desired = singingVisible && singing.IsLyricsMode
@@ -414,25 +496,54 @@ public sealed partial class MainWindow
         bool hasSong = nextEntry is not null;
         string caption = singing.Message.Length > 0 ? singing.Message : previewSong?.Title ?? nextEntry?.Title ?? "";
 
-        SingingStagePlayGlyph.Visibility = singing.Loading ? Visibility.Collapsed : Visibility.Visible;
+        bool hasActiveSession = entry is not null;
+        bool isPaused = viewModel.Queue.State == PlaybackState.Paused;
+
         SingingStageLoadingRing.IsActive = singing.Loading;
         SingingStageLoadingRing.Visibility = singing.Loading ? Visibility.Visible : Visibility.Collapsed;
         SingingStagePlayButton.IsEnabled = !singing.Loading;
-        string playTip = entry is not null ? "返回" : "演唱";
-        string playLabel = entry is not null ? "返回演唱" : "开始演唱";
+
+        if (singing.Loading)
+        {
+            SingingStagePauseButton.Visibility = Visibility.Collapsed;
+            SingingStagePlayVectorHost.Visibility = Visibility.Collapsed;
+            SingingStageReturnVectorHost.Visibility = Visibility.Collapsed;
+        }
+        else if (hasActiveSession)
+        {
+            SingingStagePauseButton.Visibility = Visibility.Visible;
+            SingingStagePauseButton.IsEnabled = true;
+            SingingStagePauseVector.Visibility = isPaused ? Visibility.Collapsed : Visibility.Visible;
+            SingingStageResumeVector.Visibility = isPaused ? Visibility.Visible : Visibility.Collapsed;
+            ToolTipService.SetToolTip(SingingStagePauseButton, isPaused ? "继续" : "暂停");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SingingStagePauseButton, isPaused ? "继续当前演唱" : "暂停当前演唱");
+
+            SingingStagePlayVectorHost.Visibility = Visibility.Collapsed;
+            SingingStageReturnVectorHost.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            SingingStagePauseButton.Visibility = Visibility.Collapsed;
+            SingingStagePlayVectorHost.Visibility = Visibility.Visible;
+            SingingStageReturnVectorHost.Visibility = Visibility.Collapsed;
+        }
+
+        string playTip = hasActiveSession ? "回到演唱" : "演唱";
+        string playLabel = hasActiveSession ? "回到演唱界面" : "开始演唱";
         ToolTipService.SetToolTip(SingingStagePlayButton, playTip);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SingingStagePlayButton, playLabel);
         SingingPreviewCaption.Text = caption;
         SingingPreviewCaptionBar.Visibility = caption.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        uint? swatchColor = UpdateStageArtwork(entry, previewSong, hasSong, caption);
+        uint? swatchColor = UpdateStageArtwork(entry, previewSong, hasSong, caption, isPaused);
         UpdateSingingLyricsStage(entry, previewSong, swatchColor);
         UpdateSingingLyricsDrawer(entry, previewSong);
         UpdateSingingClockCadence();
 
         singingView.UpdateSongInfo(caption, previewSong?.ArtistDetail ?? "");
         singingView.UpdateState(entry is not null, singing.Loading, singing.Ready,
-            viewModel.Queue.State == PlaybackState.Paused, viewModel.Queue.Pending.Count, singing.Message, SeekDuringSingingSwitch.IsOn);
+            viewModel.Queue.State == PlaybackState.Paused, viewModel.Queue.Pending.Count, singing.Message,
+            SeekDuringSingingSwitch.IsOn, canGoPrevious: viewModel.Queue.HasPrevious);
         singingView.UpdateTime(singing.Playback.Position, singing.Playback.Duration);
         if (!singing.Loading && !singing.Ready && singing.Message.Length > 0) singingEntryRequested = false;
         UpdateTrayIconState();
@@ -540,7 +651,7 @@ public sealed partial class MainWindow
             ReadOnly: viewModel.ReadOnly));
     }
 
-    private uint? UpdateStageArtwork(QueueEntry? currentEntry, LibrarySongItem? previewSong, bool hasSong, string caption)
+    private uint? UpdateStageArtwork(QueueEntry? currentEntry, LibrarySongItem? previewSong, bool hasSong, string caption, bool isPaused)
     {
         if (!hasSong)
         {
@@ -548,7 +659,7 @@ public sealed partial class MainWindow
             singingPreviewCancellation = null;
             SetSingingPreviewSource(null, hasSong: false);
             ApplySingingPreviewStageColor(null, hasSong: false, hasVideoFrame: false);
-            HomeSections.SetStagePresentation(null, false, "", null, hasSong: false, singing.Loading, false);
+            HomeSections.SetStagePresentation(null, false, "", null, hasSong: false, singing.Loading, false, false);
             return null;
         }
 
@@ -597,7 +708,7 @@ public sealed partial class MainWindow
 
         SetSingingPreviewSource(displayImage, hasSong: true);
         ApplySingingPreviewStageColor(swatchColor, hasSong: true, hasVideoFrame: isVideo && displayImage is not null);
-        HomeSections.SetStagePresentation(displayImage, isVideo, caption, swatchColor, hasSong: true, singing.Loading, currentEntry is not null);
+        HomeSections.SetStagePresentation(displayImage, isVideo, caption, swatchColor, hasSong: true, singing.Loading, currentEntry is not null, isPaused);
         return swatchColor;
     }
 

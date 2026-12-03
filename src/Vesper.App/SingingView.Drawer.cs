@@ -9,6 +9,8 @@ using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Vesper.Core;
+using Windows.Foundation;
+using Windows.System;
 using Windows.UI;
 using Windows.UI.Text;
 
@@ -16,8 +18,9 @@ namespace Vesper.App;
 
 internal enum SingingDrawerTab
 {
-    Tuning,
-    Lyrics
+    Tuning = 0,
+    Lyrics = 1,
+    Settings = 2
 }
 
 internal sealed record SingingToolbarShortcuts(
@@ -59,23 +62,32 @@ internal sealed partial class SingingView
         RequestedTheme = ElementTheme.Dark
     };
 
-    private readonly Button tuningTabButton = new() { Content = "调音", CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 6, 12, 6), FontSize = 13 };
-    private readonly Button lyricsTabButton = new() { Content = "歌词与效果", CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 6, 12, 6), FontSize = 13 };
-    private readonly Button customizeToolbarButton = CreateDrawerHeaderIconButton("\uE713", "自定义底栏快捷按钮");
+    private readonly record struct PivotTab(Button Button, TextBlock Label, Border Indicator);
+
+    private readonly PivotTab tuningTab = CreatePivotTab("调音");
+    private readonly PivotTab lyricsTab = CreatePivotTab("歌词与效果");
+    private readonly PivotTab settingsTab = CreatePivotTab("设置");
+    private readonly StackPanel tabStrip = new() { Orientation = Orientation.Horizontal, Spacing = 14, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button closeDrawerButton = CreateDrawerHeaderIconButton("\uE711", "关闭面板");
 
-    private readonly Border toolbarCustomizePanel = new()
-    {
-        Visibility = Visibility.Collapsed,
-        CornerRadius = new CornerRadius(8),
-        Padding = new Thickness(12, 10, 12, 10),
-        BorderThickness = new Thickness(1),
-        BorderBrush = new SolidColorBrush(Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF)),
-        Background = new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF))
-    };
     private readonly CheckBox shortcutLyricsCheck = new() { Content = "歌词与效果", IsChecked = true };
     private readonly CheckBox shortcutMixerCheck = new() { Content = "调音", IsChecked = true };
     private readonly CheckBox shortcutReverbCheck = new() { Content = "混响（一键切换预设）", IsChecked = false };
+    private readonly Dictionary<SingingShortcutAction, Button> drawerKeyButtons = [];
+    private readonly Button resetShortcutsButton = new()
+    {
+        Content = "恢复默认",
+        FontSize = 11.5,
+        Padding = new Thickness(8, 3, 8, 3),
+        MinHeight = 0,
+        CornerRadius = new CornerRadius(5)
+    };
+    private SingingShortcutAction? capturingShortcutAction;
+
+    private readonly TranslateTransform tuningTabTranslate = new();
+    private readonly TranslateTransform lyricsTabTranslate = new();
+    private readonly TranslateTransform settingsTabTranslate = new();
+    private readonly RectangleGeometry drawerBodyClip = new();
 
     private readonly ScrollViewer tuningTabScroll = new()
     {
@@ -83,6 +95,12 @@ internal sealed partial class SingingView
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
     };
     private readonly ScrollViewer lyricsTabScroll = new()
+    {
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        Visibility = Visibility.Collapsed
+    };
+    private readonly ScrollViewer settingsTabScroll = new()
     {
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -120,6 +138,32 @@ internal sealed partial class SingingView
         TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(MixerCautionTextColor),
         Visibility = Visibility.Collapsed
     };
+    private readonly ToggleSwitch drawerHowlingToggle = new()
+    {
+        MinWidth = 0, Padding = new Thickness(0), OnContent = "", OffContent = "",
+        IsEnabled = false, VerticalAlignment = VerticalAlignment.Center
+    };
+    private readonly Border drawerHowlingActiveBadge = new()
+    {
+        Visibility = Visibility.Collapsed,
+        CornerRadius = new CornerRadius(4),
+        Padding = new Thickness(6, 2, 6, 2),
+        BorderThickness = new Thickness(1),
+        BorderBrush = new SolidColorBrush(Color.FromArgb(0x70, 0xFF, 0xCC, 0x66)),
+        Background = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xCC, 0x66)),
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = new TextBlock
+        {
+            Text = "防护中",
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(MixerCautionTextColor),
+            TextWrapping = TextWrapping.NoWrap,
+            MaxLines = 1
+        }
+    };
+    private bool lastDrawerHowlingSuppressing;
+    internal ToggleSwitch HowlingToggle => drawerHowlingToggle;
     private readonly Dictionary<VocalReverbPreset, Button> drawerReverbButtons = [];
     private readonly TextBlock drawerReverbValueText = CreateTabularText("0%", 12, FontWeights.SemiBold, 38);
     private readonly Slider drawerReverbSlider = CreateMixerSlider("人声混响强度", 0);
@@ -149,42 +193,58 @@ internal sealed partial class SingingView
         FontFamily = new FontFamily("Consolas"),
         FontSize = 13,
         FontWeight = FontWeights.SemiBold,
-        MinWidth = 60,
         TextAlignment = TextAlignment.Center,
         VerticalAlignment = VerticalAlignment.Center
     };
-    private readonly StackPanel offsetControlsPanel = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
+    private readonly Button offsetResetButton = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        HorizontalContentAlignment = HorizontalAlignment.Center,
+        Padding = new Thickness(4, 5, 4, 5),
+        MinWidth = 0,
+        CornerRadius = new CornerRadius(6)
+    };
+    private readonly Grid offsetControlsGrid = new() { ColumnSpacing = 6 };
 
     private readonly TextBox lyricsTitleBox = new() { Header = "歌名", PlaceholderText = "歌名" };
     private readonly TextBox lyricsArtistBox = new() { Header = "艺人（可选）", PlaceholderText = "艺人" };
     private readonly Button lyricsSearchButton = new() { Content = "搜索", VerticalAlignment = VerticalAlignment.Bottom, MinWidth = 60 };
-    private readonly ProgressRing lyricsSearchProgress = new() { Width = 18, Height = 18, Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 7) };
+    private readonly ProgressRing lyricsSearchProgress = new() { Width = 20, Height = 20, IsActive = false, Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly TextBlock lyricsResultsPlaceholderText = new()
+    {
+        Text = "搜索并选中一条歌词后点击应用",
+        FontSize = 12,
+        TextAlignment = TextAlignment.Center,
+        TextWrapping = TextWrapping.Wrap,
+        Foreground = new SolidColorBrush(MixerSecondaryTextColor)
+    };
+    private readonly StackPanel lyricsResultsEmptyOverlay = new()
+    {
+        Spacing = 8,
+        Padding = new Thickness(16, 8, 16, 8),
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+        IsHitTestVisible = false
+    };
     private readonly TextBlock lyricsSearchStatusText = new()
     {
         Text = "可检索 QQ 音乐 / 网易云 / 酷狗 / LRCLIB 逐字或逐行歌词",
         FontSize = 11.5,
-        TextWrapping = TextWrapping.Wrap,
+        MaxLines = 1,
+        TextTrimming = TextTrimming.CharacterEllipsis,
         Foreground = new SolidColorBrush(MixerSecondaryTextColor)
     };
     private readonly ListView lyricsResultsList = new()
     {
-        MaxHeight = 160,
         SelectionMode = ListViewSelectionMode.Single,
-        HorizontalContentAlignment = HorizontalAlignment.Stretch
+        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        VerticalAlignment = VerticalAlignment.Stretch
     };
     private readonly Button applyCandidateButton = new() { Content = "应用选中歌词", IsEnabled = false };
-    private readonly TextBox manualLyricsBox = new()
-    {
-        Header = "手动编辑或粘贴歌词（支持 LRC / 逐字标签 / 纯文本）",
-        AcceptsReturn = true,
-        TextWrapping = TextWrapping.Wrap,
-        Height = 104
-    };
-    private readonly Button saveManualLyricsButton = new() { Content = "保存手动歌词" };
 
-    private bool drawerOpen, customizeOpen, syncingShortcuts, syncingDrawerLyrics, lyricsSearchBusy;
-    private int drawerAnimationRevision;
-    private Storyboard? drawerTransition;
+    private bool drawerOpen, syncingShortcuts, lyricsSearchBusy;
+    private int drawerAnimationRevision, drawerTabAnimationRevision;
+    private Storyboard? drawerTransition, drawerTabTransition;
     private SingingDrawerTab activeDrawerTab = SingingDrawerTab.Tuning;
     private SingingToolbarShortcuts currentShortcuts = new();
     private SingingLyricsSnapshot currentLyricsSnapshot = new(null, "", "", "", 0, 0, "", false, false);
@@ -198,7 +258,6 @@ internal sealed partial class SingingView
     public event Func<string, string, string, double, CancellationToken, Task<IReadOnlyList<MainWindow.LyricsCandidateOption>>>? LyricsSearchRequested;
     public event Func<string, int, Task>? LyricsOffsetChanged;
     public event Func<string, LyricsCandidate, int, Task>? ApplyLyricsCandidateRequested;
-    public event Func<string, string, int, Task>? SaveManualLyricsRequested;
 
     private void InitializeDrawerOverlay()
     {
@@ -213,60 +272,75 @@ internal sealed partial class SingingView
         rightDrawer.PointerPressed += (_, _) => Interact();
         rightDrawer.PointerMoved += (_, _) => Interact();
 
-        var rootGrid = new Grid { RowSpacing = 12, Padding = new Thickness(16, 14, 16, 14) };
-        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var rootGrid = new Grid { RowSpacing = 12, Padding = new Thickness(16, 12, 16, 14) };
         rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        // Header
+        // Header with WinUI 3 Pivot-style underline tabs + close button + 1px bottom divider
+        var headerShell = new StackPanel { Spacing = 8 };
         var header = new Grid { ColumnSpacing = 8 };
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var tabStrip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        tuningTabButton.Click += (_, _) => SwitchDrawerTab(SingingDrawerTab.Tuning);
-        lyricsTabButton.Click += (_, _) => SwitchDrawerTab(SingingDrawerTab.Lyrics);
-        AutomationProperties.SetName(tuningTabButton, "调音分页");
-        AutomationProperties.SetName(lyricsTabButton, "歌词与效果分页");
-        tabStrip.Children.Add(tuningTabButton);
-        tabStrip.Children.Add(lyricsTabButton);
+        tuningTab.Button.Click += (_, _) => SwitchDrawerTab(SingingDrawerTab.Tuning);
+        lyricsTab.Button.Click += (_, _) => SwitchDrawerTab(SingingDrawerTab.Lyrics);
+        settingsTab.Button.Click += (_, _) => SwitchDrawerTab(SingingDrawerTab.Settings);
+        AutomationProperties.SetName(tuningTab.Button, "调音分页");
+        AutomationProperties.SetName(lyricsTab.Button, "歌词与效果分页");
+        AutomationProperties.SetName(settingsTab.Button, "设置分页");
+        tabStrip.Children.Add(tuningTab.Button);
+        tabStrip.Children.Add(lyricsTab.Button);
+        tabStrip.Children.Add(settingsTab.Button);
         header.Children.Add(tabStrip);
 
-        var headerActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        customizeToolbarButton.Click += (_, _) =>
-        {
-            Interact();
-            customizeOpen = !customizeOpen;
-            toolbarCustomizePanel.Visibility = customizeOpen ? Visibility.Visible : Visibility.Collapsed;
-            UpdateDrawerHeaderAppearance();
-        };
         closeDrawerButton.Click += (_, _) => CloseDrawer();
-        headerActions.Children.Add(customizeToolbarButton);
-        headerActions.Children.Add(closeDrawerButton);
-        Grid.SetColumn(headerActions, 1);
-        header.Children.Add(headerActions);
-        rootGrid.Children.Add(header);
+        Grid.SetColumn(closeDrawerButton, 1);
+        header.Children.Add(closeDrawerButton);
+        headerShell.Children.Add(header);
+        headerShell.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF)) });
+        rootGrid.Children.Add(headerShell);
 
-        // Inline toolbar customization panel
-        var customizeStack = new StackPanel { Spacing = 4 };
-        customizeStack.Children.Add(new TextBlock
+        // Build peer Settings tab content (bottom toolbar shortcuts + singing keyboard shortcuts)
+        BuildSettingsTabContent();
+
+        // Tab content host with horizontal slide transforms & clip
+        BuildTuningTabContent();
+        BuildLyricsTabContent();
+        tuningTabScroll.RenderTransform = tuningTabTranslate;
+        lyricsTabScroll.RenderTransform = lyricsTabTranslate;
+        settingsTabScroll.RenderTransform = settingsTabTranslate;
+
+        var bodyHost = new Grid { Clip = drawerBodyClip };
+        bodyHost.SizeChanged += (_, e) => drawerBodyClip.Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height);
+        bodyHost.Children.Add(tuningTabScroll);
+        bodyHost.Children.Add(lyricsTabScroll);
+        bodyHost.Children.Add(settingsTabScroll);
+        Grid.SetRow(bodyHost, 1);
+        rootGrid.Children.Add(bodyHost);
+
+        rightDrawer.Child = rootGrid;
+        layout.Children.Add(rightDrawer);
+
+        UpdateDrawerHeaderAppearance();
+        SyncDrawerBodyVisibility();
+        SyncMixerMuteIcons();
+        SyncDrawerKeyBindings();
+    }
+
+    private void BuildSettingsTabContent()
+    {
+        var customizeBody = new StackPanel { Spacing = 8 };
+        customizeBody.Children.Add(shortcutLyricsCheck);
+        customizeBody.Children.Add(shortcutMixerCheck);
+        customizeBody.Children.Add(shortcutReverbCheck);
+        customizeBody.Children.Add(new TextBlock
         {
-            Text = "底栏快捷按钮",
-            FontSize = 12.5,
-            FontWeight = FontWeights.SemiBold
+            Text = "勾选后直接显示在底栏右侧；点击底栏「•••」可随时展开完整面板",
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = mixerSecondaryTextBrush,
+            Margin = new Thickness(0, 4, 0, 0)
         });
-        customizeStack.Children.Add(shortcutLyricsCheck);
-        customizeStack.Children.Add(shortcutMixerCheck);
-        customizeStack.Children.Add(shortcutReverbCheck);
-        customizeStack.Children.Add(new TextBlock
-        {
-            Text = "全部隐藏时底栏会自动保留面板入口",
-            FontSize = 11,
-            Foreground = mixerSecondaryTextBrush
-        });
-        toolbarCustomizePanel.Child = customizeStack;
-        Grid.SetRow(toolbarCustomizePanel, 1);
-        rootGrid.Children.Add(toolbarCustomizePanel);
 
         shortcutLyricsCheck.Checked += OnShortcutCheckChanged;
         shortcutLyricsCheck.Unchecked += OnShortcutCheckChanged;
@@ -275,20 +349,214 @@ internal sealed partial class SingingView
         shortcutReverbCheck.Checked += OnShortcutCheckChanged;
         shortcutReverbCheck.Unchecked += OnShortcutCheckChanged;
 
-        // Tab content host
-        BuildTuningTabContent();
-        BuildLyricsTabContent();
-        var bodyHost = new Grid();
-        bodyHost.Children.Add(tuningTabScroll);
-        bodyHost.Children.Add(lyricsTabScroll);
-        Grid.SetRow(bodyHost, 2);
-        rootGrid.Children.Add(bodyHost);
+        if (Application.Current?.Resources.TryGetValue("SubtleButtonStyle", out object? sObj) == true && sObj is Style subtleStyle)
+            resetShortcutsButton.Style = subtleStyle;
+        resetShortcutsButton.Click += (_, _) =>
+        {
+            Interact();
+            CancelShortcutCapture();
+            ApplyKeyBindings(SingingKeyBindings.Defaults);
+            KeyBindingsChanged?.Invoke(currentKeyBindings);
+        };
 
-        rightDrawer.Child = rootGrid;
-        layout.Children.Add(rightDrawer);
+        var shortcutsBody = new StackPanel { Spacing = 8 };
+        (SingingShortcutAction Action, string Label)[] actions =
+        [
+            (SingingShortcutAction.TogglePause, "暂停 / 继续"),
+            (SingingShortcutAction.PreviousSong, "上一首"),
+            (SingingShortcutAction.NextSong, "下一首"),
+            (SingingShortcutAction.ReturnToBrowse, "暂时返回选歌"),
+            (SingingShortcutAction.ExitSinging, "退出本场")
+        ];
+        foreach ((SingingShortcutAction action, string label) in actions)
+        {
+            var row = new Grid { ColumnSpacing = 8 };
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        UpdateDrawerHeaderAppearance();
-        SyncMixerMuteIcons();
+            row.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 12.5,
+                Foreground = new SolidColorBrush(Colors.White),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
+            var keyButton = new Button
+            {
+                MinWidth = 88,
+                Height = 28,
+                Padding = new Thickness(10, 0, 10, 0),
+                CornerRadius = new CornerRadius(5),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = 12,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            AutomationProperties.SetName(keyButton, $"{label}快捷键");
+            ToolTipService.SetToolTip(keyButton, "点击后按下新按键修改快捷键");
+            keyButton.Click += (_, _) => ToggleShortcutCapture(action);
+            Grid.SetColumn(keyButton, 1);
+            row.Children.Add(keyButton);
+            drawerKeyButtons[action] = keyButton;
+            shortcutsBody.Children.Add(row);
+        }
+        shortcutsBody.Children.Add(new TextBlock
+        {
+            Text = "点击右侧按键后按下新键即可改绑；输入冲突键会自动互换",
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = mixerSecondaryTextBrush,
+            Margin = new Thickness(0, 2, 0, 0)
+        });
+
+        var settingsContainer = new StackPanel { Spacing = 10, Padding = new Thickness(0, 0, 6, 4) };
+        settingsContainer.Children.Add(CreateDrawerCard("\uE713", "底栏快捷按钮", customizeBody));
+        settingsContainer.Children.Add(CreateDrawerCard("\uE765", "演唱快捷键", shortcutsBody, headerRight: resetShortcutsButton));
+        settingsTabScroll.Content = settingsContainer;
+    }
+
+    private void ToggleShortcutCapture(SingingShortcutAction action)
+    {
+        Interact();
+        capturingShortcutAction = capturingShortcutAction == action ? null : action;
+        SyncDrawerKeyBindings();
+        if (capturingShortcutAction is not null)
+            Focus(FocusState.Programmatic);
+    }
+
+    private void CancelShortcutCapture()
+    {
+        if (capturingShortcutAction is null) return;
+        capturingShortcutAction = null;
+        SyncDrawerKeyBindings();
+    }
+
+    private void CommitCapturedShortcutKey(SingingShortcutAction action, VirtualKey newKey)
+    {
+        capturingShortcutAction = null;
+        SingingKeyBindings updated = currentKeyBindings.WithKey(action, newKey);
+        ApplyKeyBindings(updated);
+        KeyBindingsChanged?.Invoke(updated);
+    }
+
+    private void SyncDrawerKeyBindings()
+    {
+        Style? accentStyle = Application.Current?.Resources.TryGetValue("AccentButtonStyle", out object? aObj) == true ? aObj as Style : null;
+        Style? subtleStyle = Application.Current?.Resources.TryGetValue("SubtleButtonStyle", out object? sObj) == true ? sObj as Style : null;
+
+        foreach ((SingingShortcutAction action, Button button) in drawerKeyButtons)
+        {
+            bool recording = capturingShortcutAction == action;
+            button.Content = recording ? "请按键…" : SingingKeyBindings.FormatDisplayName(currentKeyBindings.GetKey(action));
+            button.Style = recording ? accentStyle : subtleStyle;
+        }
+    }
+
+    private ScrollViewer GetTabScroll(SingingDrawerTab tab) => tab switch
+    {
+        SingingDrawerTab.Tuning => tuningTabScroll,
+        SingingDrawerTab.Lyrics => lyricsTabScroll,
+        SingingDrawerTab.Settings => settingsTabScroll,
+        _ => tuningTabScroll
+    };
+
+    private TranslateTransform GetTabTranslate(SingingDrawerTab tab) => tab switch
+    {
+        SingingDrawerTab.Tuning => tuningTabTranslate,
+        SingingDrawerTab.Lyrics => lyricsTabTranslate,
+        SingingDrawerTab.Settings => settingsTabTranslate,
+        _ => tuningTabTranslate
+    };
+
+    private void SyncDrawerBodyVisibility()
+    {
+        StopDrawerTabTransition();
+        foreach (SingingDrawerTab tab in new[] { SingingDrawerTab.Tuning, SingingDrawerTab.Lyrics, SingingDrawerTab.Settings })
+        {
+            ScrollViewer scroll = GetTabScroll(tab);
+            TranslateTransform tx = GetTabTranslate(tab);
+            scroll.Visibility = activeDrawerTab == tab ? Visibility.Visible : Visibility.Collapsed;
+            scroll.Opacity = 1;
+            scroll.IsHitTestVisible = true;
+            tx.X = 0;
+        }
+    }
+
+    private static PivotTab CreatePivotTab(string label)
+    {
+        var button = new Button
+        {
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(6, 4, 6, 0),
+            CornerRadius = new CornerRadius(6),
+            MinHeight = 34
+        };
+        var normal = new SolidColorBrush(Colors.Transparent);
+        var hover = new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF));
+        var pressed = new SolidColorBrush(Color.FromArgb(0x0E, 0xFF, 0xFF, 0xFF));
+        ApplyFluentIconButtonResources(button, normal, hover, pressed, normal, normal);
+
+        var grid = new Grid { RowSpacing = 5 };
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var textBlock = new TextBlock
+        {
+            Text = label,
+            FontSize = 14.5,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(2, 0, 2, 1)
+        };
+
+        Brush indicatorBrush = Application.Current?.Resources.TryGetValue("AccentFillColorDefaultBrush", out object? ab) == true && ab is Brush b
+            ? b
+            : new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0x7B, 0x72));
+        var indicator = new Border
+        {
+            Height = 3,
+            CornerRadius = new CornerRadius(1.5),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Background = indicatorBrush,
+            Opacity = 0
+        };
+        Grid.SetRow(indicator, 1);
+        grid.Children.Add(textBlock);
+        grid.Children.Add(indicator);
+        button.Content = grid;
+        return new PivotTab(button, textBlock, indicator);
+    }
+
+    private Border CreateDrawerCard(string glyph, string title, UIElement body, FrameworkElement? headerRight = null)
+    {
+        var cardStack = new StackPanel { Spacing = 10 };
+        var header = new Grid { ColumnSpacing = 8 };
+        header.ColumnDefinitions.Add(new ColumnDefinition());
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var titleStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        titleStack.Children.Add(new FontIcon { Glyph = glyph, FontSize = 14, Foreground = new SolidColorBrush(Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF)), VerticalAlignment = VerticalAlignment.Center });
+        titleStack.Children.Add(new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Colors.White), VerticalAlignment = VerticalAlignment.Center });
+        header.Children.Add(titleStack);
+        if (headerRight is not null)
+        {
+            Grid.SetColumn(headerRight, 1);
+            header.Children.Add(headerRight);
+        }
+
+        cardStack.Children.Add(header);
+        cardStack.Children.Add(body);
+
+        return new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(14, 12, 14, 12),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF)),
+            Background = new SolidColorBrush(Color.FromArgb(0x0F, 0xFF, 0xFF, 0xFF)),
+            Child = cardStack
+        };
     }
 
     private void BuildTuningTabContent()
@@ -298,23 +566,16 @@ internal sealed partial class SingingView
         AutomationProperties.SetName(monitoringToggle, "实时人声耳返");
         AutomationProperties.SetName(micLevelBar, "麦克风实时电平");
 
-        var content = new StackPanel { Spacing = 14, Padding = new Thickness(0, 0, 6, 4) };
-        content.Children.Add(BuildVolumeRow("伴奏", bgmValueText, bgmMuteButton, bgmSlider));
-        content.Children.Add(BuildVolumeRow("人声", vocalValueText, vocalMuteButton, vocalSlider));
-        content.Children.Add(new Border { Height = 1, Background = mixerDividerBrush });
+        var content = new StackPanel { Spacing = 10, Padding = new Thickness(0, 0, 6, 4) };
 
-        var monitoringSection = new StackPanel { Spacing = 8 };
-        var monitoringHeader = new Grid { ColumnSpacing = 12 };
-        monitoringHeader.ColumnDefinitions.Add(new ColumnDefinition());
-        monitoringHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var monitoringTitle = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        monitoringTitle.Children.Add(new FontIcon { Glyph = "\uE7F6", FontSize = 15, Foreground = mixerSecondaryTextBrush, VerticalAlignment = VerticalAlignment.Center });
-        monitoringTitle.Children.Add(new TextBlock { Text = "耳返", FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-        monitoringHeader.Children.Add(monitoringTitle);
-        Grid.SetColumn(monitoringToggle, 1);
-        monitoringHeader.Children.Add(monitoringToggle);
-        monitoringSection.Children.Add(monitoringHeader);
+        // 1. Volume card
+        var volumeBody = new StackPanel { Spacing = 10 };
+        volumeBody.Children.Add(BuildVolumeRow("伴奏", bgmValueText, bgmMuteButton, bgmSlider));
+        volumeBody.Children.Add(BuildVolumeRow("人声", vocalValueText, vocalMuteButton, vocalSlider));
+        content.Children.Add(CreateDrawerCard("\uE767", "音量", volumeBody));
 
+        // 2. Ear-return & howling protection card
+        var monitoringBody = new StackPanel { Spacing = 8 };
         var meterRow = new Grid { ColumnSpacing = 10, VerticalAlignment = VerticalAlignment.Center };
         meterRow.ColumnDefinitions.Add(new ColumnDefinition());
         meterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -324,25 +585,27 @@ internal sealed partial class SingingView
         meterRow.Children.Add(micLevelPercentText);
         Grid.SetColumn(micLevelStateText, 2);
         meterRow.Children.Add(micLevelStateText);
-        monitoringSection.Children.Add(meterRow);
-        monitoringSection.Children.Add(monitoringHintText);
-        content.Children.Add(monitoringSection);
+        monitoringBody.Children.Add(meterRow);
+        monitoringBody.Children.Add(monitoringHintText);
+        monitoringBody.Children.Add(new Border { Height = 1, Background = mixerDividerBrush, Margin = new Thickness(0, 2, 0, 2) });
 
-        content.Children.Add(new Border { Height = 1, Background = mixerDividerBrush });
+        var howlingRow = new Grid { ColumnSpacing = 12 };
+        howlingRow.ColumnDefinitions.Add(new ColumnDefinition());
+        howlingRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var howlingTitle = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        howlingTitle.Children.Add(new FontIcon { Glyph = "\uEA18", FontSize = 13.5, Foreground = mixerSecondaryTextBrush, VerticalAlignment = VerticalAlignment.Center });
+        howlingTitle.Children.Add(new TextBlock { Text = "防啸叫保护", FontSize = 12.5, Foreground = mixerSecondaryTextBrush, VerticalAlignment = VerticalAlignment.Center });
+        howlingTitle.Children.Add(drawerHowlingActiveBadge);
+        howlingRow.Children.Add(howlingTitle);
+        ToolTipService.SetToolTip(drawerHowlingToggle, "外放时开启可抑制啸叫，戴耳机建议关闭");
+        AutomationProperties.SetName(drawerHowlingToggle, "防啸叫保护");
+        Grid.SetColumn(drawerHowlingToggle, 1);
+        howlingRow.Children.Add(drawerHowlingToggle);
+        monitoringBody.Children.Add(howlingRow);
+        content.Children.Add(CreateDrawerCard("\uE7F6", "耳返与防护", monitoringBody, headerRight: monitoringToggle));
 
-        // Reverb section
-        var reverbSection = new StackPanel { Spacing = 8 };
-        var reverbHeader = new Grid { ColumnSpacing = 8 };
-        reverbHeader.ColumnDefinitions.Add(new ColumnDefinition());
-        reverbHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var reverbTitle = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        reverbTitle.Children.Add(new FontIcon { Glyph = "\uE93E", FontSize = 15, Foreground = mixerSecondaryTextBrush, VerticalAlignment = VerticalAlignment.Center });
-        reverbTitle.Children.Add(new TextBlock { Text = "人声混响", FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-        reverbHeader.Children.Add(reverbTitle);
-        Grid.SetColumn(drawerReverbValueText, 1);
-        reverbHeader.Children.Add(drawerReverbValueText);
-        reverbSection.Children.Add(reverbHeader);
-
+        // 3. Reverb card
+        var reverbBody = new StackPanel { Spacing = 10 };
         var presetHost = new Border
         {
             Padding = new Thickness(3),
@@ -376,7 +639,7 @@ internal sealed partial class SingingView
             drawerReverbButtons[preset] = btn;
         }
         presetHost.Child = presetGrid;
-        reverbSection.Children.Add(presetHost);
+        reverbBody.Children.Add(presetHost);
 
         var intensityRow = new Grid { ColumnSpacing = 10 };
         intensityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -385,8 +648,8 @@ internal sealed partial class SingingView
         drawerReverbSlider.IsEnabled = false;
         Grid.SetColumn(drawerReverbSlider, 1);
         intensityRow.Children.Add(drawerReverbSlider);
-        reverbSection.Children.Add(intensityRow);
-        content.Children.Add(reverbSection);
+        reverbBody.Children.Add(intensityRow);
+        content.Children.Add(CreateDrawerCard("\uE93E", "人声混响", reverbBody, headerRight: drawerReverbValueText));
 
         tuningTabScroll.Content = content;
 
@@ -395,61 +658,70 @@ internal sealed partial class SingingView
         bgmMuteButton.Click += OnMixerBgmMuteClicked;
         vocalMuteButton.Click += OnMixerVocalMuteClicked;
         monitoringToggle.Toggled += OnMixerMonitoringToggled;
+        drawerHowlingToggle.Toggled += OnDrawerHowlingToggled;
         drawerReverbSlider.ValueChanged += OnDrawerReverbSliderChanged;
     }
 
     private void BuildLyricsTabContent()
     {
-        var content = new StackPanel { Spacing = 14, Padding = new Thickness(0, 0, 6, 4) };
+        var content = new StackPanel { Spacing = 10, Padding = new Thickness(0, 0, 6, 4) };
 
-        // 1. Folia visual stage style & background
-        var styleHeader = new TextBlock { Text = "视觉舞台", FontSize = 13, FontWeight = FontWeights.SemiBold };
-        content.Children.Add(styleHeader);
-        content.Children.Add(foliaMvNoticeText);
-        content.Children.Add(foliaSyncingText);
-
+        // 1. Visual Stage card
+        var stageBody = new StackPanel { Spacing = 8 };
+        stageBody.Children.Add(foliaMvNoticeText);
+        stageBody.Children.Add(foliaSyncingText);
         for (int c = 0; c < 3; c++)
         {
             foliaModeGrid.ColumnDefinitions.Add(new ColumnDefinition());
             foliaBgGrid.ColumnDefinitions.Add(new ColumnDefinition());
         }
-        foliaStylesContainer.Children.Add(new TextBlock { Text = "歌词视觉样式", FontSize = 12, Foreground = mixerSecondaryTextBrush });
+        foliaStylesContainer.Children.Add(new TextBlock { Text = "歌词视觉样式", FontSize = 11.5, Foreground = mixerSecondaryTextBrush });
         foliaStylesContainer.Children.Add(foliaModeGrid);
-        foliaStylesContainer.Children.Add(new TextBlock { Text = "背景氛围", FontSize = 12, Foreground = mixerSecondaryTextBrush, Margin = new Thickness(0, 4, 0, 0) });
+        foliaStylesContainer.Children.Add(new TextBlock { Text = "背景氛围", FontSize = 11.5, Foreground = mixerSecondaryTextBrush, Margin = new Thickness(0, 4, 0, 0) });
         foliaStylesContainer.Children.Add(foliaBgGrid);
-        content.Children.Add(foliaStylesContainer);
+        stageBody.Children.Add(foliaStylesContainer);
+        content.Children.Add(CreateDrawerCard("\uE790", "视觉舞台", stageBody));
 
-        content.Children.Add(new Border { Height = 1, Background = mixerDividerBrush });
+        // 2. Symmetric Timeline Offset card (0 strictly centered, click to reset)
+        offsetControlsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        offsetControlsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        offsetControlsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.25, GridUnitType.Star) });
+        offsetControlsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        offsetControlsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        // 2. Timeline offset
-        var offsetSection = new StackPanel { Spacing = 8 };
-        offsetSection.Children.Add(new TextBlock { Text = "时间轴偏移", FontSize = 13, FontWeight = FontWeights.SemiBold });
-        offsetControlsPanel.Children.Add(CreateOffsetButton("-0.5s", -500));
-        offsetControlsPanel.Children.Add(CreateOffsetButton("-0.1s", -100));
-        offsetControlsPanel.Children.Add(offsetReadoutText);
-        offsetControlsPanel.Children.Add(CreateOffsetButton("+0.1s", 100));
-        offsetControlsPanel.Children.Add(CreateOffsetButton("+0.5s", 500));
-        offsetControlsPanel.Children.Add(CreateOffsetButton("归零", 0, reset: true));
-        offsetSection.Children.Add(offsetControlsPanel);
-        content.Children.Add(offsetSection);
+        var minus500 = CreateOffsetButton("-0.5s", -500);
+        var minus100 = CreateOffsetButton("-0.1s", -100);
+        var plus100 = CreateOffsetButton("+0.1s", 100);
+        var plus500 = CreateOffsetButton("+0.5s", 500);
 
-        content.Children.Add(new Border { Height = 1, Background = mixerDividerBrush });
+        offsetResetButton.Content = offsetReadoutText;
+        ToolTipService.SetToolTip(offsetResetButton, "点击归零");
+        AutomationProperties.SetName(offsetResetButton, "当前时间轴偏移，点击归零");
+        offsetResetButton.Click += async (_, _) => await ApplyDrawerOffsetAsync(0, reset: true);
 
-        // 3. Online lyrics search & replace
-        var onlineSection = new StackPanel { Spacing = 8 };
-        onlineSection.Children.Add(new TextBlock { Text = "在线检索歌词", FontSize = 13, FontWeight = FontWeights.SemiBold });
+        Grid.SetColumn(minus500, 0);
+        Grid.SetColumn(minus100, 1);
+        Grid.SetColumn(offsetResetButton, 2);
+        Grid.SetColumn(plus100, 3);
+        Grid.SetColumn(plus500, 4);
+        offsetControlsGrid.Children.Add(minus500);
+        offsetControlsGrid.Children.Add(minus100);
+        offsetControlsGrid.Children.Add(offsetResetButton);
+        offsetControlsGrid.Children.Add(plus100);
+        offsetControlsGrid.Children.Add(plus500);
+        content.Children.Add(CreateDrawerCard("\uE823", "时间轴偏移", offsetControlsGrid));
 
+        // 3. Online Lyrics Search card (fixed-height results frame, zero layout shift, no manual edit clutter)
+        var onlineBody = new StackPanel { Spacing = 8 };
         var searchRow = new Grid { ColumnSpacing = 8 };
         searchRow.ColumnDefinitions.Add(new ColumnDefinition());
         searchRow.ColumnDefinitions.Add(new ColumnDefinition());
         searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         searchRow.Children.Add(lyricsTitleBox);
         Grid.SetColumn(lyricsArtistBox, 1); searchRow.Children.Add(lyricsArtistBox);
         Grid.SetColumn(lyricsSearchButton, 2); searchRow.Children.Add(lyricsSearchButton);
-        Grid.SetColumn(lyricsSearchProgress, 3); searchRow.Children.Add(lyricsSearchProgress);
-        onlineSection.Children.Add(searchRow);
-        onlineSection.Children.Add(lyricsSearchStatusText);
+        onlineBody.Children.Add(searchRow);
+        onlineBody.Children.Add(lyricsSearchStatusText);
 
         lyricsResultsList.ItemTemplate = (DataTemplate)XamlReader.Load("""
             <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
@@ -463,68 +735,68 @@ internal sealed partial class SingingView
         lyricsResultsList.SelectionChanged += (_, _) =>
         {
             if (lyricsResultsList.SelectedItem is not MainWindow.LyricsCandidateOption option) return;
+            Interact();
             selectedDrawerCandidate = option.Candidate;
-            syncingDrawerLyrics = true;
-            try
-            {
-                manualLyricsBox.Text = option.Candidate.WordLyricsFile.Length > 0 ? option.Candidate.WordLyricsFile
-                    : option.Candidate.SyncedLyrics.Length > 0 ? option.Candidate.SyncedLyrics
-                    : option.Candidate.PlainText;
-            }
-            finally { syncingDrawerLyrics = false; }
             applyCandidateButton.IsEnabled = !currentLyricsSnapshot.ReadOnly && currentLyricsSnapshot.SongId is not null;
         };
-        onlineSection.Children.Add(lyricsResultsList);
+        lyricsResultsList.DoubleTapped += async (_, _) =>
+        {
+            if (selectedDrawerCandidate is not null && !currentLyricsSnapshot.ReadOnly && currentLyricsSnapshot.SongId is not null)
+                await ApplySelectedCandidateAsync();
+        };
+
+        lyricsResultsEmptyOverlay.Children.Add(lyricsSearchProgress);
+        lyricsResultsEmptyOverlay.Children.Add(lyricsResultsPlaceholderText);
+
+        var resultsFrameGrid = new Grid();
+        resultsFrameGrid.Children.Add(lyricsResultsList);
+        resultsFrameGrid.Children.Add(lyricsResultsEmptyOverlay);
+        var resultsFrame = new Border
+        {
+            Height = 168,
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF)),
+            Background = new SolidColorBrush(Color.FromArgb(0x14, 0x00, 0x00, 0x00)),
+            Child = resultsFrameGrid
+        };
+        onlineBody.Children.Add(resultsFrame);
 
         applyCandidateButton.HorizontalAlignment = HorizontalAlignment.Right;
         if (Application.Current?.Resources.TryGetValue("AccentButtonStyle", out object? accentObj) == true && accentObj is Style accentStyle)
             applyCandidateButton.Style = accentStyle;
         applyCandidateButton.Click += async (_, _) => await ApplySelectedCandidateAsync();
-        onlineSection.Children.Add(applyCandidateButton);
-        content.Children.Add(onlineSection);
-
-        content.Children.Add(new Border { Height = 1, Background = mixerDividerBrush });
-
-        // 4. Manual lyrics edit
-        var manualSection = new StackPanel { Spacing = 8 };
-        ScrollViewer.SetVerticalScrollBarVisibility(manualLyricsBox, ScrollBarVisibility.Auto);
-        manualLyricsBox.TextChanged += (_, _) =>
-        {
-            if (!syncingDrawerLyrics)
-            {
-                selectedDrawerCandidate = null;
-                applyCandidateButton.IsEnabled = false;
-            }
-        };
-        manualSection.Children.Add(manualLyricsBox);
-        saveManualLyricsButton.HorizontalAlignment = HorizontalAlignment.Right;
-        saveManualLyricsButton.Click += async (_, _) => await SaveManualLyricsAsync();
-        manualSection.Children.Add(saveManualLyricsButton);
-        content.Children.Add(manualSection);
+        onlineBody.Children.Add(applyCandidateButton);
+        content.Children.Add(CreateDrawerCard("\uE721", "在线检索歌词", onlineBody));
 
         lyricsSearchButton.Click += async (_, _) => await RunDrawerLyricsSearchAsync();
         lyricsTabScroll.Content = content;
     }
 
-    private Button CreateOffsetButton(string label, int deltaMs, bool reset = false)
+    private Button CreateOffsetButton(string label, int deltaMs)
     {
         var btn = new Button
         {
             Content = label,
-            Padding = new Thickness(8, 4, 8, 4),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            Padding = new Thickness(4, 5, 4, 5),
             FontSize = 12,
-            MinWidth = 0
+            MinWidth = 0,
+            CornerRadius = new CornerRadius(6)
         };
-        btn.Click += async (_, _) =>
-        {
-            Interact();
-            if (currentLyricsSnapshot.SongId is not { } songId || currentLyricsSnapshot.ReadOnly) return;
-            drawerOffsetMs = reset ? 0 : Math.Clamp(drawerOffsetMs + deltaMs, -15000, 15000);
-            RefreshDrawerOffsetText();
-            if (LyricsOffsetChanged is not null)
-                await LyricsOffsetChanged.Invoke(songId, drawerOffsetMs);
-        };
+        btn.Click += async (_, _) => await ApplyDrawerOffsetAsync(deltaMs, reset: false);
         return btn;
+    }
+
+    private async Task ApplyDrawerOffsetAsync(int deltaMs, bool reset)
+    {
+        Interact();
+        if (currentLyricsSnapshot.SongId is not { } songId || currentLyricsSnapshot.ReadOnly) return;
+        drawerOffsetMs = reset ? 0 : Math.Clamp(drawerOffsetMs + deltaMs, -15000, 15000);
+        RefreshDrawerOffsetText();
+        if (LyricsOffsetChanged is not null)
+            await LyricsOffsetChanged.Invoke(songId, drawerOffsetMs);
     }
 
     internal void ApplyToolbarShortcuts(SingingToolbarShortcuts shortcuts)
@@ -533,7 +805,7 @@ internal sealed partial class SingingView
         LyricsButton.Visibility = shortcuts.ShowLyrics ? Visibility.Visible : Visibility.Collapsed;
         MixerButton.Visibility = shortcuts.ShowMixer ? Visibility.Visible : Visibility.Collapsed;
         ReverbShortcutButton.Visibility = shortcuts.ShowReverb ? Visibility.Visible : Visibility.Collapsed;
-        DrawerOverflowButton.Visibility = !shortcuts.ShowLyrics && !shortcuts.ShowMixer ? Visibility.Visible : Visibility.Collapsed;
+        DrawerOverflowButton.Visibility = Visibility.Visible;
 
         syncingShortcuts = true;
         try
@@ -574,35 +846,40 @@ internal sealed partial class SingingView
     internal void OpenDrawer(SingingDrawerTab tab)
     {
         Interact();
-        bool wasOpen = drawerOpen;
+        if (drawerOpen)
+        {
+            SwitchDrawerTab(tab);
+            return;
+        }
+
+        CancelShortcutCapture();
         activeDrawerTab = tab;
         drawerOpen = true;
         drawerDismissLayer.Visibility = Visibility.Visible;
         rightDrawer.Visibility = Visibility.Visible;
 
-        tuningTabScroll.Visibility = tab == SingingDrawerTab.Tuning ? Visibility.Visible : Visibility.Collapsed;
-        lyricsTabScroll.Visibility = tab == SingingDrawerTab.Lyrics ? Visibility.Visible : Visibility.Collapsed;
+        SyncDrawerBodyVisibility();
 
         if (boundMonitoring is not null) _ = boundMonitoring.EnsureDevicesLoadedAsync();
         SyncMixerFromMonitoring();
         SyncMixerMeterTimer();
         SyncFoliaStyleSection();
+        SyncDrawerKeyBindings();
         UpdateDrawerHeaderAppearance();
         SyncToolbarButtonStates();
 
         if (tab == SingingDrawerTab.Lyrics)
             MaybeAutoSearchLyrics();
 
-        if (!wasOpen)
-            AnimateDrawer(opening: true);
+        AnimateDrawer(opening: true);
     }
 
     internal void CloseDrawer(bool immediate = false)
     {
         bool wasOpen = drawerOpen;
+        CancelShortcutCapture();
         drawerOpen = false;
-        customizeOpen = false;
-        toolbarCustomizePanel.Visibility = Visibility.Collapsed;
+        SyncDrawerBodyVisibility();
         drawerDismissLayer.Visibility = Visibility.Collapsed;
         StopMixerMeterTimer(resetMeter: true);
         SyncToolbarButtonStates();
@@ -611,7 +888,7 @@ internal sealed partial class SingingView
         if (!wasOpen && rightDrawer.Visibility == Visibility.Collapsed)
             return;
 
-        if (immediate || !new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
+        if (immediate || !uiSettings.AnimationsEnabled)
         {
             drawerAnimationRevision++;
             drawerTransition?.Stop();
@@ -632,13 +909,19 @@ internal sealed partial class SingingView
         }
     }
 
-    private void SwitchDrawerTab(SingingDrawerTab tab)
+    internal void SwitchDrawerTab(SingingDrawerTab tab)
     {
         Interact();
         if (activeDrawerTab == tab && drawerOpen) return;
+        CancelShortcutCapture();
+        SingingDrawerTab previous = activeDrawerTab;
         activeDrawerTab = tab;
-        tuningTabScroll.Visibility = tab == SingingDrawerTab.Tuning ? Visibility.Visible : Visibility.Collapsed;
-        lyricsTabScroll.Visibility = tab == SingingDrawerTab.Lyrics ? Visibility.Visible : Visibility.Collapsed;
+
+        if (drawerOpen && previous != tab)
+            AnimateDrawerTabSwitch(previous, tab);
+        else
+            SyncDrawerBodyVisibility();
+
         UpdateDrawerHeaderAppearance();
         SyncToolbarButtonStates();
         if (tab == SingingDrawerTab.Lyrics)
@@ -646,6 +929,124 @@ internal sealed partial class SingingView
             SyncFoliaStyleSection();
             MaybeAutoSearchLyrics();
         }
+        else if (tab == SingingDrawerTab.Settings)
+        {
+            SyncDrawerKeyBindings();
+        }
+    }
+
+    private void StopDrawerTabTransition()
+    {
+        drawerTabAnimationRevision++;
+        drawerTabTransition?.Stop();
+        drawerTabTransition = null;
+    }
+
+    private void AnimateDrawerTabSwitch(SingingDrawerTab previous, SingingDrawerTab next)
+    {
+        int rev = ++drawerTabAnimationRevision;
+        drawerTabTransition?.Stop();
+        drawerTabTransition = null;
+
+        if (!IsLoaded || !uiSettings.AnimationsEnabled)
+        {
+            SyncDrawerBodyVisibility();
+            return;
+        }
+
+        foreach (SingingDrawerTab candidate in new[] { SingingDrawerTab.Tuning, SingingDrawerTab.Lyrics, SingingDrawerTab.Settings })
+        {
+            if (candidate != previous && candidate != next)
+            {
+                ScrollViewer other = GetTabScroll(candidate);
+                TranslateTransform otherTx = GetTabTranslate(candidate);
+                other.Visibility = Visibility.Collapsed;
+                other.Opacity = 1;
+                other.IsHitTestVisible = true;
+                otherTx.X = 0;
+            }
+        }
+
+        ScrollViewer outgoing = GetTabScroll(previous);
+        TranslateTransform outTx = GetTabTranslate(previous);
+        ScrollViewer incoming = GetTabScroll(next);
+        TranslateTransform inTx = GetTabTranslate(next);
+
+        int dir = (int)next > (int)previous ? 1 : -1;
+
+        outgoing.Visibility = Visibility.Visible;
+        outgoing.IsHitTestVisible = false;
+        outgoing.Opacity = 1;
+        outTx.X = 0;
+
+        incoming.Visibility = Visibility.Visible;
+        incoming.IsHitTestVisible = true;
+        incoming.Opacity = 0;
+        inTx.X = dir * 48;
+
+        var storyboard = new Storyboard();
+        drawerTabTransition = storyboard;
+
+        var outSlide = new DoubleAnimation
+        {
+            From = 0,
+            To = -dir * 36,
+            Duration = TimeSpan.FromMilliseconds(140),
+            EnableDependentAnimation = true,
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+        };
+        Storyboard.SetTarget(outSlide, outTx);
+        Storyboard.SetTargetProperty(outSlide, nameof(TranslateTransform.X));
+        storyboard.Children.Add(outSlide);
+
+        var outFade = new DoubleAnimation
+        {
+            From = 1,
+            To = 0,
+            Duration = TimeSpan.FromMilliseconds(120),
+            EnableDependentAnimation = true
+        };
+        Storyboard.SetTarget(outFade, outgoing);
+        Storyboard.SetTargetProperty(outFade, nameof(Opacity));
+        storyboard.Children.Add(outFade);
+
+        var inSlide = new DoubleAnimation
+        {
+            From = dir * 48,
+            To = 0,
+            Duration = TimeSpan.FromMilliseconds(220),
+            EnableDependentAnimation = true,
+            EasingFunction = new ExponentialEase { EasingMode = EasingMode.EaseOut, Exponent = 4.0 }
+        };
+        Storyboard.SetTarget(inSlide, inTx);
+        Storyboard.SetTargetProperty(inSlide, nameof(TranslateTransform.X));
+        storyboard.Children.Add(inSlide);
+
+        var inFade = new DoubleAnimation
+        {
+            From = 0,
+            To = 1,
+            Duration = TimeSpan.FromMilliseconds(160),
+            EnableDependentAnimation = true
+        };
+        Storyboard.SetTarget(inFade, incoming);
+        Storyboard.SetTargetProperty(inFade, nameof(Opacity));
+        storyboard.Children.Add(inFade);
+
+        storyboard.Completed += (_, _) =>
+        {
+            if (rev != drawerTabAnimationRevision) return;
+            drawerTabTransition = null;
+            incoming.Opacity = 1;
+            inTx.X = 0;
+            incoming.IsHitTestVisible = true;
+            outgoing.Visibility = Visibility.Collapsed;
+            outgoing.Opacity = 1;
+            outTx.X = 0;
+            outgoing.IsHitTestVisible = true;
+            storyboard.Stop();
+        };
+        storyboard.Begin();
     }
 
     private void AnimateDrawer(bool opening)
@@ -654,7 +1055,7 @@ internal sealed partial class SingingView
         drawerTransition?.Stop();
         drawerTransition = null;
 
-        if (!new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
+        if (!uiSettings.AnimationsEnabled)
         {
             drawerTranslate.X = 0;
             rightDrawer.Opacity = 1;
@@ -701,25 +1102,51 @@ internal sealed partial class SingingView
                 rightDrawer.Visibility = Visibility.Collapsed;
             drawerTranslate.X = 0;
             rightDrawer.Opacity = 1;
+            storyboard.Stop();
         };
         storyboard.Begin();
     }
 
+    private void EnsurePivotIndicatorTransitions()
+    {
+        foreach (PivotTab tab in new[] { tuningTab, lyricsTab, settingsTab })
+            tab.Indicator.OpacityTransition ??= new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) };
+    }
+
+    private void ClearPivotIndicatorTransitions()
+    {
+        foreach (PivotTab tab in new[] { tuningTab, lyricsTab, settingsTab })
+            tab.Indicator.OpacityTransition = null;
+    }
+
     private void UpdateDrawerHeaderAppearance()
     {
-        Style? accentStyle = Application.Current?.Resources.TryGetValue("AccentButtonStyle", out object? aObj) == true ? aObj as Style : null;
-        Style? subtleStyle = Application.Current?.Resources.TryGetValue("SubtleButtonStyle", out object? sObj) == true ? sObj as Style : null;
+        var activeBrush = new SolidColorBrush(Colors.White);
+        var inactiveBrush = new SolidColorBrush(Color.FromArgb(0x9E, 0xFF, 0xFF, 0xFF));
 
-        tuningTabButton.Style = activeDrawerTab == SingingDrawerTab.Tuning ? accentStyle : subtleStyle;
-        lyricsTabButton.Style = activeDrawerTab == SingingDrawerTab.Lyrics ? accentStyle : subtleStyle;
-        customizeToolbarButton.Background = customizeOpen ? subtleActiveBrush : subtleNormalBrush;
+        (PivotTab Tab, SingingDrawerTab Kind)[] tabs =
+        [
+            (tuningTab, SingingDrawerTab.Tuning),
+            (lyricsTab, SingingDrawerTab.Lyrics),
+            (settingsTab, SingingDrawerTab.Settings)
+        ];
+        foreach ((PivotTab tab, SingingDrawerTab kind) in tabs)
+        {
+            bool isActive = activeDrawerTab == kind;
+            tab.Label.FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Normal;
+            tab.Label.Foreground = isActive ? activeBrush : inactiveBrush;
+            tab.Indicator.Opacity = isActive ? 1 : 0;
+        }
     }
 
     private void SyncToolbarButtonStates()
     {
         SetButtonActiveSurface(MixerButton, drawerOpen && activeDrawerTab == SingingDrawerTab.Tuning);
         SetButtonActiveSurface(LyricsButton, drawerOpen && activeDrawerTab == SingingDrawerTab.Lyrics);
-        SetButtonActiveSurface(DrawerOverflowButton, drawerOpen);
+        bool overflowActive = drawerOpen && (activeDrawerTab == SingingDrawerTab.Settings
+            || (activeDrawerTab == SingingDrawerTab.Tuning && !currentShortcuts.ShowMixer)
+            || (activeDrawerTab == SingingDrawerTab.Lyrics && !currentShortcuts.ShowLyrics));
+        SetButtonActiveSurface(DrawerOverflowButton, overflowActive);
     }
 
     private void SetButtonActiveSurface(Button button, bool isActive)
@@ -751,10 +1178,8 @@ internal sealed partial class SingingView
         lyricsTitleBox.IsEnabled = hasSong;
         lyricsArtistBox.IsEnabled = hasSong;
         lyricsSearchButton.IsEnabled = hasSong && !lyricsSearchBusy;
-        manualLyricsBox.IsEnabled = writable;
-        saveManualLyricsButton.IsEnabled = writable;
         applyCandidateButton.IsEnabled = writable && selectedDrawerCandidate is not null;
-        foreach (UIElement child in offsetControlsPanel.Children)
+        foreach (UIElement child in offsetControlsGrid.Children)
         {
             if (child is Button btn) btn.IsEnabled = writable;
         }
@@ -771,10 +1196,10 @@ internal sealed partial class SingingView
             lyricsSearchStatusText.Text = hasSong
                 ? "可检索 QQ 音乐 / 网易云 / 酷狗 / LRCLIB 逐字或逐行歌词"
                 : "当前暂无正在演唱的歌曲";
-
-            syncingDrawerLyrics = true;
-            try { manualLyricsBox.Text = snapshot.RawLyrics; }
-            finally { syncingDrawerLyrics = false; }
+            lyricsResultsPlaceholderText.Text = hasSong
+                ? "搜索并选中一条歌词后点击应用"
+                : "当前暂无正在演唱的歌曲";
+            lyricsResultsEmptyOverlay.Visibility = Visibility.Visible;
         }
 
         SyncFoliaStyleSection();
@@ -858,7 +1283,19 @@ internal sealed partial class SingingView
     }
 
     private void RefreshDrawerOffsetText()
-        => offsetReadoutText.Text = $"{(drawerOffsetMs >= 0 ? "+" : "")}{drawerOffsetMs / 1000.0:0.0}s";
+    {
+        offsetReadoutText.Text = $"{(drawerOffsetMs >= 0 ? "+" : "")}{drawerOffsetMs / 1000.0:0.0}s";
+        bool nonZero = drawerOffsetMs != 0;
+        offsetReadoutText.Foreground = nonZero
+            ? new SolidColorBrush(Colors.White)
+            : mixerSecondaryTextBrush;
+        Style? accentStyle = nonZero && Application.Current?.Resources.TryGetValue("AccentButtonStyle", out object? aObj) == true ? aObj as Style : null;
+        Style? subtleStyle = !nonZero && Application.Current?.Resources.TryGetValue("SubtleButtonStyle", out object? sObj) == true ? sObj as Style : null;
+        if (nonZero && accentStyle is not null)
+            offsetResetButton.Style = accentStyle;
+        else if (subtleStyle is not null)
+            offsetResetButton.Style = subtleStyle;
+    }
 
     private void MaybeAutoSearchLyrics()
     {
@@ -884,6 +1321,8 @@ internal sealed partial class SingingView
         lyricsSearchButton.IsEnabled = false;
         lyricsSearchProgress.Visibility = Visibility.Visible;
         lyricsSearchProgress.IsActive = true;
+        lyricsResultsPlaceholderText.Text = "正在检索在线歌词…";
+        lyricsResultsEmptyOverlay.Visibility = Visibility.Visible;
         lyricsSearchStatusText.Text = "正在检索 QQ 音乐 / 网易云 / 酷狗 / LRCLIB…";
         lyricsResultsList.ItemsSource = null;
         selectedDrawerCandidate = null;
@@ -900,15 +1339,27 @@ internal sealed partial class SingingView
             if (cts.IsCancellationRequested) return;
 
             lyricsResultsList.ItemsSource = results;
-            lyricsSearchStatusText.Text = results.Count == 0
-                ? "未找到在线候选，可修改关键词重试，或在下方粘贴／编辑歌词。"
-                : $"找到 {results.Count} 个候选（点击可选中并预览内容）。";
+            if (results.Count == 0)
+            {
+                lyricsSearchStatusText.Text = "未找到在线候选，可修改歌名或艺人重试";
+                lyricsResultsPlaceholderText.Text = "未找到匹配歌词，可修改关键词重试";
+                lyricsResultsEmptyOverlay.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                lyricsSearchStatusText.Text = $"找到 {results.Count} 个候选（点击选中，双击或点下方应用）";
+                lyricsResultsEmptyOverlay.Visibility = Visibility.Collapsed;
+            }
         }
         catch (OperationCanceledException) { }
         catch
         {
             if (!cts.IsCancellationRequested)
-                lyricsSearchStatusText.Text = "在线检索暂不可用，可在下方手动粘贴或调整时间轴偏移。";
+            {
+                lyricsSearchStatusText.Text = "在线检索暂不可用，请稍后重试或调整时间轴偏移";
+                lyricsResultsPlaceholderText.Text = "检索暂不可用，请检查网络后重试";
+                lyricsResultsEmptyOverlay.Visibility = Visibility.Visible;
+            }
         }
         finally
         {
@@ -924,24 +1375,27 @@ internal sealed partial class SingingView
         Interact();
         if (currentLyricsSnapshot.SongId is not { } songId || currentLyricsSnapshot.ReadOnly) return;
         if (selectedDrawerCandidate is not { } candidate || ApplyLyricsCandidateRequested is null) return;
-        await ApplyLyricsCandidateRequested.Invoke(songId, candidate, drawerOffsetMs);
+        applyCandidateButton.IsEnabled = false;
+        try
+        {
+            await ApplyLyricsCandidateRequested.Invoke(songId, candidate, drawerOffsetMs);
+            lyricsSearchStatusText.Text = "已应用所选歌词";
+        }
+        finally
+        {
+            applyCandidateButton.IsEnabled = !currentLyricsSnapshot.ReadOnly
+                && currentLyricsSnapshot.SongId is not null
+                && selectedDrawerCandidate is not null;
+        }
     }
 
-    private async Task SaveManualLyricsAsync()
-    {
-        Interact();
-        if (currentLyricsSnapshot.SongId is not { } songId || currentLyricsSnapshot.ReadOnly) return;
-        if (SaveManualLyricsRequested is null) return;
-        await SaveManualLyricsRequested.Invoke(songId, manualLyricsBox.Text, drawerOffsetMs);
-    }
-
-    private static StackPanel BuildVolumeRow(string title, TextBlock valueText, Button muteButton, Slider slider)
+    private StackPanel BuildVolumeRow(string title, TextBlock valueText, Button muteButton, Slider slider)
     {
         var section = new StackPanel { Spacing = 2 };
         var header = new Grid { ColumnSpacing = 8 };
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        header.Children.Add(new TextBlock { Text = title, FontSize = 12, FontWeight = FontWeights.Medium, Foreground = mixerSecondaryTextBrush, VerticalAlignment = VerticalAlignment.Center });
         Grid.SetColumn(valueText, 1);
         header.Children.Add(valueText);
         section.Children.Add(header);
@@ -1024,6 +1478,9 @@ internal sealed partial class SingingView
             {
                 monitoringToggle.IsOn = false;
                 monitoringToggle.IsEnabled = false;
+                drawerHowlingToggle.IsOn = false;
+                drawerHowlingToggle.IsEnabled = false;
+                ResetDrawerHowlingSuppressingBadge();
                 monitoringHintText.Visibility = Visibility.Collapsed;
                 SyncDrawerReverb(VocalReverbPreset.Off, 0);
                 SyncMixerMuteIcons();
@@ -1045,6 +1502,11 @@ internal sealed partial class SingingView
             bool toggleOn = boundMonitoring.IsMonitoringActive || boundMonitoring.IsStarting;
             if (monitoringToggle.IsOn != toggleOn) monitoringToggle.IsOn = toggleOn;
             monitoringToggle.IsEnabled = boundMonitoring.CanToggleMonitoring;
+
+            if (drawerHowlingToggle.IsOn != boundMonitoring.HowlingProtectionEnabled)
+                drawerHowlingToggle.IsOn = boundMonitoring.HowlingProtectionEnabled;
+            drawerHowlingToggle.IsEnabled = true;
+            UpdateDrawerHowlingSuppressingBadge();
 
             SyncDrawerReverb(boundMonitoring.ReverbPreset, boundMonitoring.ReverbIntensity);
             SyncMixerMuteIcons();
@@ -1178,6 +1640,7 @@ internal sealed partial class SingingView
             mixerSmoothedLevel = 0;
             micLevelBar.Value = 0;
             micLevelPercentText.Text = "0%";
+            ResetDrawerHowlingSuppressingBadge();
         }
     }
 
@@ -1197,6 +1660,7 @@ internal sealed partial class SingingView
         double percent = Math.Clamp(mixerSmoothedLevel * 100.0, 0, 100);
         micLevelBar.Value = percent;
         micLevelPercentText.Text = $"{Math.Round(percent):0}%";
+        UpdateDrawerHowlingSuppressingBadge();
 
         if (!capturing && mixerSmoothedLevel <= 0)
         {
@@ -1282,5 +1746,28 @@ internal sealed partial class SingingView
         {
             DispatcherQueue.TryEnqueue(() => { if (drawerOpen) SyncMixerFromMonitoring(); });
         }
+    }
+
+    private void OnDrawerHowlingToggled(object sender, RoutedEventArgs e)
+    {
+        if (syncingMixer || boundMonitoring is null) return;
+        Interact();
+        boundMonitoring.HowlingProtectionEnabled = drawerHowlingToggle.IsOn;
+        UpdateDrawerHowlingSuppressingBadge();
+    }
+
+    private void UpdateDrawerHowlingSuppressingBadge()
+    {
+        bool suppressing = drawerOpen && boundMonitoring is { IsHowlingSuppressing: true };
+        if (suppressing == lastDrawerHowlingSuppressing) return;
+        lastDrawerHowlingSuppressing = suppressing;
+        drawerHowlingActiveBadge.Visibility = suppressing ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ResetDrawerHowlingSuppressingBadge()
+    {
+        if (!lastDrawerHowlingSuppressing && drawerHowlingActiveBadge.Visibility == Visibility.Collapsed) return;
+        lastDrawerHowlingSuppressing = false;
+        drawerHowlingActiveBadge.Visibility = Visibility.Collapsed;
     }
 }

@@ -66,11 +66,13 @@ public sealed partial class HomeContent : UserControl
     private bool stageHasVideoFrame;
     private uint? stageSwatchColor;
     private double smoothedLevel;
+    private bool lastHomeHowlingSuppressing;
 
     private bool scrollCanScroll, scrollHovered, scrollPressed, scrollDragging, scrollMoving, scrollSyncing;
     private double lastScrollOffset;
 
     internal event Action? StartSingingRequested;
+    internal event Action? ToggleSingingPauseRequested;
     internal event Action? AudioDiagnosticsRequested;
     internal event Action? AddFolderRequested;
 
@@ -125,7 +127,7 @@ public sealed partial class HomeContent : UserControl
         stageFluid.StageCornerRadius = StageCornerRadius;
         StageColorWash.Children.Add(stageFluid);
         StageScreenClip.SizeChanged += OnStageScreenClipSizeChanged;
-        StageEnterButton.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) };
+        StageActionsPanel.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) };
         StageEmptyPlaceholder.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) };
         StageCaptionBar.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(180) };
 
@@ -219,21 +221,57 @@ public sealed partial class HomeContent : UserControl
         uint? swatchColor,
         bool hasSong,
         bool isLoading,
-        bool isPlayingSession)
+        bool isPlayingSession,
+        bool isPaused = false)
     {
         stageLoading = isLoading;
         stageHasSong = hasSong;
         stageHasVideoFrame = isVideoFrame && image is not null;
         stageSwatchColor = swatchColor;
 
-        StagePlayGlyph.Glyph = hasSong ? "\uE768" : "\uE8F1";
-        StagePlayGlyph.Visibility = isLoading ? Visibility.Collapsed : Visibility.Visible;
         StageLoadingRing.IsActive = isLoading;
         StageLoadingRing.Visibility = isLoading ? Visibility.Visible : Visibility.Collapsed;
         StageEnterButton.IsEnabled = !isLoading;
 
-        string actionTip = !hasSong ? "去点歌" : isPlayingSession ? "返回" : "演唱";
-        string actionName = !hasSong ? "前往曲库点歌" : isPlayingSession ? "返回演唱" : "开始演唱";
+        if (isLoading)
+        {
+            StagePauseButton.Visibility = Visibility.Collapsed;
+            StagePlayVectorHost.Visibility = Visibility.Collapsed;
+            StageReturnVectorHost.Visibility = Visibility.Collapsed;
+            StagePlayGlyph.Visibility = Visibility.Collapsed;
+        }
+        else if (isPlayingSession)
+        {
+            StagePauseButton.Visibility = Visibility.Visible;
+            StagePauseButton.IsEnabled = true;
+            StagePauseVector.Visibility = isPaused ? Visibility.Collapsed : Visibility.Visible;
+            StageResumeVector.Visibility = isPaused ? Visibility.Visible : Visibility.Collapsed;
+            ToolTipService.SetToolTip(StagePauseButton, isPaused ? "继续" : "暂停");
+            AutomationProperties.SetName(StagePauseButton, isPaused ? "继续当前演唱" : "暂停当前演唱");
+
+            StagePlayVectorHost.Visibility = Visibility.Collapsed;
+            StageReturnVectorHost.Visibility = Visibility.Visible;
+            StagePlayGlyph.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            StagePauseButton.Visibility = Visibility.Collapsed;
+            StageReturnVectorHost.Visibility = Visibility.Collapsed;
+            if (hasSong)
+            {
+                StagePlayVectorHost.Visibility = Visibility.Visible;
+                StagePlayGlyph.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                StagePlayVectorHost.Visibility = Visibility.Collapsed;
+                StagePlayGlyph.Glyph = "\uE8F1";
+                StagePlayGlyph.Visibility = Visibility.Visible;
+            }
+        }
+
+        string actionTip = !hasSong ? "去点歌" : isPlayingSession ? "回到演唱" : "演唱";
+        string actionName = !hasSong ? "前往曲库点歌" : isPlayingSession ? "回到演唱界面" : "开始演唱";
         ToolTipService.SetToolTip(StageEnterButton, actionTip);
         AutomationProperties.SetName(StageEnterButton, actionName);
 
@@ -340,31 +378,34 @@ public sealed partial class HomeContent : UserControl
 
     private void ConfigureStageButtonVisuals()
     {
-        StageEnterButton.Background = SingingView.CreateGlassMaterial();
-        foreach (string state in new[] { "ButtonBackground", "ButtonBackgroundPointerOver", "ButtonBackgroundPressed", "ButtonBackgroundDisabled" })
-            StageEnterButton.Resources[state] = SingingView.CreateGlassMaterial();
-        foreach (string state in new[] { "ButtonBorderBrush", "ButtonBorderBrushPointerOver", "ButtonBorderBrushPressed", "ButtonBorderBrushDisabled" })
-            StageEnterButton.Resources[state] = new SolidColorBrush(Colors.Transparent);
+        foreach (Button button in new[] { StageEnterButton, StagePauseButton })
+        {
+            button.Background = SingingView.CreateGlassMaterial();
+            foreach (string state in new[] { "ButtonBackground", "ButtonBackgroundPointerOver", "ButtonBackgroundPressed", "ButtonBackgroundDisabled" })
+                button.Resources[state] = SingingView.CreateGlassMaterial();
+            foreach (string state in new[] { "ButtonBorderBrush", "ButtonBorderBrushPointerOver", "ButtonBorderBrushPressed", "ButtonBorderBrushDisabled" })
+                button.Resources[state] = new SolidColorBrush(Colors.Transparent);
 
-        StageEnterButton.PointerEntered += (_, _) => AnimateStageButtonScale(1.06f);
-        StageEnterButton.PointerExited += (_, _) => AnimateStageButtonScale(1f);
-        StageEnterButton.PointerPressed += (_, _) => AnimateStageButtonScale(0.94f);
-        StageEnterButton.PointerReleased += (_, _) => AnimateStageButtonScale(1.06f);
-        StageEnterButton.PointerCanceled += (_, _) => AnimateStageButtonScale(1f);
-        StageEnterButton.PointerCaptureLost += (_, _) => AnimateStageButtonScale(1f);
+            button.PointerEntered += (_, _) => AnimateStageButtonScale(button, 1.06f);
+            button.PointerExited += (_, _) => AnimateStageButtonScale(button, 1f);
+            button.PointerPressed += (_, _) => AnimateStageButtonScale(button, 0.94f);
+            button.PointerReleased += (_, _) => AnimateStageButtonScale(button, 1.06f);
+            button.PointerCanceled += (_, _) => AnimateStageButtonScale(button, 1f);
+            button.PointerCaptureLost += (_, _) => AnimateStageButtonScale(button, 1f);
+        }
     }
 
-    private void AnimateStageButtonScale(float scale)
+    private void AnimateStageButtonScale(Button button, float scale)
     {
-        float half = (float)Math.Max(16, StageEnterButton.Width * 0.5);
-        StageEnterButton.CenterPoint = new Vector3(half, half, 0);
+        float half = (float)Math.Max(16, button.Width * 0.5);
+        button.CenterPoint = new Vector3(half, half, 0);
         Compositor compositor = ElementCompositionPreview.GetElementVisual(this).Compositor;
         Vector3KeyFrameAnimation animation = compositor.CreateVector3KeyFrameAnimation();
         animation.Target = "Scale";
         animation.InsertExpressionKeyFrame(0, "this.StartingValue");
         animation.InsertKeyFrame(1, new Vector3(scale));
         animation.Duration = TimeSpan.FromMilliseconds(120);
-        StageEnterButton.StartAnimation(animation);
+        button.StartAnimation(animation);
     }
 
     private void OnStageScreenClipSizeChanged(object sender, SizeChangedEventArgs args)
@@ -411,15 +452,16 @@ public sealed partial class HomeContent : UserControl
     private void OnStageButtonFocusChanged(object sender, RoutedEventArgs e)
     {
         if (!initialized) return;
-        stageButtonFocused = StageEnterButton.FocusState != FocusState.Unfocused;
+        stageButtonFocused = StageEnterButton.FocusState != FocusState.Unfocused
+            || StagePauseButton.FocusState != FocusState.Unfocused;
         RefreshStageEnterButtonVisibility();
     }
 
     private void RefreshStageEnterButtonVisibility()
     {
         bool show = stagePointerInside || stageButtonFocused || stageLoading;
-        StageEnterButton.Opacity = show ? 1 : 0;
-        StageEnterButton.IsHitTestVisible = show;
+        StageActionsPanel.Opacity = show ? 1 : 0;
+        StageActionsPanel.IsHitTestVisible = show;
         bool hideCenterLogo = show && (!stageHasSong || !stageHasVideoFrame);
         StageEmptyPlaceholder.Opacity = hideCenterLogo ? 0 : 1;
     }
@@ -466,6 +508,12 @@ public sealed partial class HomeContent : UserControl
         StartSingingRequested?.Invoke();
     }
 
+    private void OnStagePauseClicked(object sender, RoutedEventArgs e)
+    {
+        if (!initialized) return;
+        ToggleSingingPauseRequested?.Invoke();
+    }
+
     private void OnHomeLoaded(object sender, RoutedEventArgs e)
     {
         UpdateHomeMetrics(HomeRoot.ActualWidth, HomeRoot.ActualHeight);
@@ -490,6 +538,7 @@ public sealed partial class HomeContent : UserControl
         smoothedLevel = 0;
         MicLevelBar.Value = 0;
         MicLevelPercentText.Text = "0%";
+        ResetHowlingSuppressingBadge();
     }
 
     private void OnActualThemeChanged(FrameworkElement sender, object args)
@@ -921,6 +970,7 @@ public sealed partial class HomeContent : UserControl
             if (controller.BgmVolume > 0.5) lastNonZeroBgmVolume = controller.BgmVolume;
 
             SyncReverbControls(controller.ReverbPreset, controller.ReverbIntensity);
+            SyncHowlingControls(controller.HowlingProtectionEnabled);
 
             SyncMuteIcons();
             UpdateStatusReadout();
@@ -1008,15 +1058,18 @@ public sealed partial class HomeContent : UserControl
             smoothedLevel = 0;
             MicLevelBar.Value = 0;
             MicLevelPercentText.Text = "0%";
+            ResetHowlingSuppressingBadge();
         }
         else if (!shouldRun && !homeActive)
         {
             smoothedLevel = 0;
             MicLevelBar.Value = 0;
             MicLevelPercentText.Text = "0%";
+            ResetHowlingSuppressingBadge();
         }
 
         UpdateMeterStateLabel();
+        UpdateHowlingSuppressingBadge();
     }
 
     private void OnMeterTick(object? sender, object e)
@@ -1024,6 +1077,7 @@ public sealed partial class HomeContent : UserControl
         if (controller is null)
         {
             meterTimer.Stop();
+            ResetHowlingSuppressingBadge();
             return;
         }
 
@@ -1035,6 +1089,7 @@ public sealed partial class HomeContent : UserControl
         double percent = Math.Clamp(smoothedLevel * 100.0, 0, 100);
         MicLevelBar.Value = percent;
         MicLevelPercentText.Text = $"{Math.Round(percent):0}%";
+        UpdateHowlingSuppressingBadge();
 
         if (!capturing && smoothedLevel <= 0)
         {
@@ -1148,5 +1203,33 @@ public sealed partial class HomeContent : UserControl
         ReverbIntensityText.Text = $"{Math.Round(e.NewValue):0}%";
         if (syncingFromController || controller is null) return;
         controller.SetReverbIntensity(e.NewValue);
+    }
+
+    private void SyncHowlingControls(bool enabled)
+    {
+        if (HowlingToggleSwitch.IsOn != enabled) HowlingToggleSwitch.IsOn = enabled;
+        AutomationProperties.SetName(HowlingToggleSwitch, enabled ? "防啸叫保护：已开启" : "防啸叫保护：已关闭");
+        UpdateHowlingSuppressingBadge();
+    }
+
+    private void UpdateHowlingSuppressingBadge()
+    {
+        bool suppressing = homeActive && controller is { IsHowlingSuppressing: true };
+        if (suppressing == lastHomeHowlingSuppressing) return;
+        lastHomeHowlingSuppressing = suppressing;
+        HowlingActiveBadge.Visibility = suppressing ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ResetHowlingSuppressingBadge()
+    {
+        if (!lastHomeHowlingSuppressing && HowlingActiveBadge.Visibility == Visibility.Collapsed) return;
+        lastHomeHowlingSuppressing = false;
+        HowlingActiveBadge.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnHowlingToggled(object sender, RoutedEventArgs e)
+    {
+        if (!initialized || syncingFromController || controller is null) return;
+        controller.HowlingProtectionEnabled = HowlingToggleSwitch.IsOn;
     }
 }

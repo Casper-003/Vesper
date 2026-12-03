@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
 using Vesper.Core;
+using Windows.System;
 using Windows.UI;
 
 namespace Vesper.App;
@@ -75,6 +76,7 @@ internal sealed class FoliaLyricsStage : Grid, IDisposable
     private string? pendingBgMode;
     private IReadOnlyList<FoliaStyleOption> availableModes = [];
     private IReadOnlyList<FoliaStyleOption> availableBackgrounds = [];
+    private int[] shortcutKeyCodes = SingingKeyBindings.Defaults.ToKeyCodeArray();
     private double lastPositionMs;
     private double lastDurationSeconds;
     private bool lastPaused = true;
@@ -88,6 +90,7 @@ internal sealed class FoliaLyricsStage : Grid, IDisposable
     public event Action? ManageLyricsRequested;
     public event Action? Interacted;
     public event Action? StylesChanged;
+    public event Action<VirtualKey>? KeyPressed;
 
     public FoliaLyricsStage()
     {
@@ -152,6 +155,13 @@ internal sealed class FoliaLyricsStage : Grid, IDisposable
         }
         PostEnvelope("set-style", new { bgMode = bgModeId });
         StylesChanged?.Invoke();
+    }
+
+    internal void SetShortcutKeys(SingingKeyBindings bindings)
+    {
+        if (disposed) return;
+        shortcutKeyCodes = bindings.ToKeyCodeArray();
+        PostEnvelope("shortcuts", new { keyCodes = shortcutKeyCodes });
     }
 
     internal void SetSong(
@@ -262,6 +272,36 @@ internal sealed class FoliaLyricsStage : Grid, IDisposable
             stageDir,
             CoreWebView2HostResourceAccessKind.Allow);
 
+        await core.AddScriptToExecuteOnDocumentCreatedAsync("""
+            (() => {
+              if (window.__vesperKeyBridgeInstalled) return;
+              window.__vesperKeyBridgeInstalled = true;
+              window.__vesperShortcutCodes = new Set([27, 8, 33, 34, 32]);
+              window.chrome?.webview?.addEventListener('message', (event) => {
+                try {
+                  const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+                  if (data && data.type === 'shortcuts' && Array.isArray(data.payload?.keyCodes)) {
+                    window.__vesperShortcutCodes = new Set(data.payload.keyCodes);
+                  }
+                } catch {}
+              });
+              window.addEventListener('keydown', (e) => {
+                if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+                const t = e.target;
+                if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+                const code = e.keyCode || 0;
+                if (code > 0) {
+                  try { window.chrome?.webview?.postMessage({ type: 'keydown', keyCode: code }); } catch {}
+                }
+                if (window.__vesperShortcutCodes.has(code)
+                    || e.code === 'Space' || e.code === 'PageUp' || e.code === 'PageDown'
+                    || e.code === 'Backspace' || e.code === 'Escape') {
+                  e.preventDefault();
+                }
+              }, true);
+            })();
+            """);
+
         core.WebMessageReceived += OnWebMessageReceived;
         core.Navigate($"https://{VirtualHostName}/vesper-stage.html");
     }
@@ -282,6 +322,7 @@ internal sealed class FoliaLyricsStage : Grid, IDisposable
                     webView.IsHitTestVisible = true;
                     PostEnvelope("active", new { active });
                     PostEnvelope("chrome", new { controlsVisible = chromeVisible });
+                    PostEnvelope("shortcuts", new { keyCodes = shortcutKeyCodes });
                     if (pendingMode is not null || pendingBgMode is not null)
                     {
                         PostEnvelope("set-style", new { mode = pendingMode, bgMode = pendingBgMode });
@@ -315,6 +356,14 @@ internal sealed class FoliaLyricsStage : Grid, IDisposable
                     break;
                 case "interact":
                     Interacted?.Invoke();
+                    break;
+                case "keydown":
+                    if (doc.RootElement.TryGetProperty("keyCode", out var vkProp)
+                        && vkProp.TryGetInt32(out int vk)
+                        && vk > 0)
+                    {
+                        KeyPressed?.Invoke((VirtualKey)vk);
+                    }
                     break;
             }
         }

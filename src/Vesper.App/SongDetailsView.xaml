@@ -11,7 +11,13 @@
           <FontIcon Glyph="&#xE93C;" FontSize="80" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Visibility="{Binding HasNoDetailCover, Converter={StaticResource BoolVisibility}}"/>
           <Image Source="{Binding DetailCover}" Stretch="Uniform" Visibility="{Binding HasDetailCover, Converter={StaticResource BoolVisibility}}" AutomationProperties.Name="专辑封面"/>
           <MediaPlayerElement x:Name="PreviewVideo" AreTransportControlsEnabled="False" Visibility="Collapsed"/>
-          <Button x:Name="PreviewPlay" Width="44" Height="44" Padding="0" CornerRadius="22" Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Center" Click="OnPreviewPlay" GotFocus="OnPreviewPlayFocused" LostFocus="OnPreviewPlayBlurred" IsEnabled="{Binding IsAvailable}" ToolTipService.ToolTip="预览歌曲" AutomationProperties.Name="预览歌曲"><FontIcon Glyph="&#xE768;" FontSize="18"/></Button>
+          <Button x:Name="PreviewPlay" Width="44" Height="44" Padding="0" CornerRadius="22" Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Center" Click="OnPreviewPlay" GotFocus="OnPreviewPlayFocused" LostFocus="OnPreviewPlayBlurred" IsEnabled="{Binding IsAvailable}" ToolTipService.ToolTip="预览歌曲" AutomationProperties.Name="预览歌曲">
+            <Viewbox Width="18" Height="18">
+              <Canvas Width="24" Height="24">
+                <Path Data="M 6.8,5.8 Q 6.8,3.4 8.9,4.64 L 18.7,10.56 Q 20.8,12 18.7,13.44 L 8.9,19.36 Q 6.8,20.6 6.8,18.2 Z" Fill="{ThemeResource TextFillColorPrimaryBrush}"/>
+              </Canvas>
+            </Viewbox>
+          </Button>
           <ContentControl x:Name="PreviewControls" VerticalAlignment="Bottom" HorizontalContentAlignment="Stretch" Margin="6" Visibility="Collapsed"/>
         </Grid>
       </Border>

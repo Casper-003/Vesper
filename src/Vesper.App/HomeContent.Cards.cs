@@ -25,11 +25,22 @@ public sealed partial class HomeContent
         double t = spacious ? largeScale : 0.0;
 
         // 16:9 SingingPreview controls
-        double enterBtnSize = spacious ? Math.Round(Lerp(56, 68, t)) : 50;
+        double enterBtnSize = spacious ? Math.Round(Lerp(52, 64, t)) : 46;
+        double glyphSize = spacious ? Math.Round(Lerp(20, 24, t)) : 18;
+        StageActionsPanel.Spacing = spacious ? 12 : 10;
         StageEnterButton.Width = enterBtnSize;
         StageEnterButton.Height = enterBtnSize;
         StageEnterButton.CornerRadius = new CornerRadius(enterBtnSize / 2.0);
-        StagePlayGlyph.FontSize = spacious ? Math.Round(Lerp(22, 26, t)) : 19;
+        StagePauseButton.Width = enterBtnSize;
+        StagePauseButton.Height = enterBtnSize;
+        StagePauseButton.CornerRadius = new CornerRadius(enterBtnSize / 2.0);
+        StagePlayVectorHost.Width = glyphSize;
+        StagePlayVectorHost.Height = glyphSize;
+        StageReturnVectorHost.Width = glyphSize;
+        StageReturnVectorHost.Height = glyphSize;
+        StagePauseIconHost.Width = glyphSize;
+        StagePauseIconHost.Height = glyphSize;
+        StagePlayGlyph.FontSize = glyphSize;
         double ringSize = spacious ? Math.Round(Lerp(24, 28, t)) : 20;
         StageLoadingRing.Width = ringSize;
         StageLoadingRing.Height = ringSize;
@@ -112,6 +123,15 @@ public sealed partial class HomeContent
 
         double controlHeight = spacious ? Math.Round(Lerp(32, 38, t)) : 32;
         double controlFont = spacious ? Math.Round(Lerp(14, 15, t), 1) : 13.5;
+
+        // Group 1: EarMonitoring howling protection sub-row
+        HowlingProtectionPanel.Padding = new Thickness(padX, meterPadY, padX, meterPadY);
+        HowlingProtectionGrid.ColumnSpacing = spacious ? 12 : 10;
+        HowlingProtectionIcon.FontSize = spacious ? Math.Round(Lerp(13.5, 15, t), 1) : 13;
+        HowlingProtectionText.FontSize = meterFont;
+        HowlingProtectionHint.FontSize = spacious ? Math.Round(Lerp(11.5, 12.5, t), 1) : 11;
+        HowlingProtectionHint.Visibility = !narrowLayout && currentDeckWidth >= 420 ? Visibility.Visible : Visibility.Collapsed;
+        HowlingActiveBadgeText.FontSize = spacious ? Math.Round(Lerp(11.5, 12.5, t), 1) : 11;
 
         // Group 1: Reverb compound row
         ReverbMainRow.Padding = new Thickness(padX, padY, padX, padY);

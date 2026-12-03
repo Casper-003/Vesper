@@ -18,6 +18,7 @@ internal sealed class MonitoringPanel : UserControl, IDisposable
     private double bgmVolume;
     private VocalReverbPreset reverbPreset;
     private double reverbIntensity;
+    private bool howlingProtectionEnabled;
     private string statusText = "返听已关闭";
     private string usageText = "";
     private MonitoringInfo? runningInfo;
@@ -43,6 +44,7 @@ internal sealed class MonitoringPanel : UserControl, IDisposable
             : Math.Clamp(double.IsFinite(preferences.ReverbIntensity)
                 ? preferences.ReverbIntensity
                 : VocalReverbPresets.GetRecommendedIntensity(reverbPreset), 0, 100);
+        howlingProtectionEnabled = preferences.HowlingProtectionEnabled;
         UpdateUsage();
         diagnostics.Tick += (_, _) =>
         {
@@ -119,6 +121,20 @@ internal sealed class MonitoringPanel : UserControl, IDisposable
 
     internal VocalReverbPreset ReverbPreset => reverbPreset;
     internal double ReverbIntensity => reverbIntensity;
+
+    internal bool HowlingProtectionEnabled
+    {
+        get => howlingProtectionEnabled;
+        set
+        {
+            if (howlingProtectionEnabled == value) return;
+            howlingProtectionEnabled = value;
+            if (engine is { } current) current.HowlingProtectionEnabled = value;
+            if (!suppressNotifications) NotifyStateChanged();
+        }
+    }
+
+    internal bool IsHowlingSuppressing => engine is { IsHowlingSuppressing: true } && howlingProtectionEnabled && vocalVolume > 0.5;
 
     internal void SelectReverbPreset(VocalReverbPreset preset)
     {
@@ -281,6 +297,7 @@ internal sealed class MonitoringPanel : UserControl, IDisposable
             engine = current;
             current.Gain = (float)(vocalVolume / 100);
             current.SetReverb(reverbPreset, reverbIntensity);
+            current.HowlingProtectionEnabled = howlingProtectionEnabled;
             NotifyStateChanged();
             current.Start();
             MonitoringInfo info = await current.Started;

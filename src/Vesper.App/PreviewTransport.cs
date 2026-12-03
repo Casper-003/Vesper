@@ -19,8 +19,8 @@ internal sealed class PreviewTransport : UserControl
     private readonly Slider progress = new TransportSlider { Minimum = 0, Maximum = 1, MinWidth = 0 };
     private readonly Slider volume = new TransportSlider { Minimum = 0, Maximum = 100, Width = 76 };
     private readonly TextBlock clock = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Button pause = PrimaryIcon("\uE769", "暂停／继续预览");
-    private readonly Button mute = FluentIcon("\uE767", "静音／恢复预览声音");
+    private readonly Button pause = PrimaryIcon("pause", "暂停／继续预览");
+    private readonly Button mute = VectorIcon("volume", 15, "静音／恢复预览声音");
     private readonly Border chrome;
     private readonly bool capsuleMode;
     internal readonly Button ReturnButton = FilledButton("return", "返回到详情页");
@@ -46,15 +46,15 @@ internal sealed class PreviewTransport : UserControl
         AlwaysUseFallback = alwaysUseFallback,
         FallbackColor = theme == ElementTheme.Dark ? Windows.UI.Color.FromArgb(255, 0x2E, 0x2E, 0x33) : Windows.UI.Color.FromArgb(255, 0xFF, 0xFF, 0xFF)
     };
-    internal static Button PrimaryIcon(string glyph, string label)
+    internal static Button PrimaryIcon(string kind, string label)
     {
-        var button = new Button { Content = new FontIcon { Glyph = glyph, FontSize = 13 }, Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(0) };
+        var button = new Button { Content = FluentMediaIcons.Create(kind, 13), Tag = kind, Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(0) };
         AutomationProperties.SetName(button, label); ToolTipService.SetToolTip(button, label);
         return button;
     }
-    internal static Button FluentIcon(string glyph, string label)
+    internal static Button VectorIcon(string kind, double size, string label)
     {
-        var button = new Button { Content = new FontIcon { Glyph = glyph, FontSize = 14 }, Width = 30, Height = 30, Padding = new Thickness(0), CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(0) };
+        var button = new Button { Content = FluentMediaIcons.Create(kind, size), Tag = kind, Width = 30, Height = 30, Padding = new Thickness(0), CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(0) };
         AutomationProperties.SetName(button, label); ToolTipService.SetToolTip(button, label);
         return button;
     }
@@ -64,21 +64,7 @@ internal sealed class PreviewTransport : UserControl
         foreach (string state in new[] { "ButtonBackground", "ButtonBackgroundPointerOver", "ButtonBackgroundPressed", "ButtonBackgroundDisabled" })
             button.Resources[state] = Glass(theme);
     }
-    private static PathIcon FilledIcon(string kind)
-    {
-        string data = kind switch
-        {
-            "return" => "M18,2 L24,7 L18,12 L18,9 L8,9 C4,9 3,11 3,14 C3,17 5,19 8,19 L15,19 L15,22 L8,22 C3,22 0,19 0,14 C0,9 3,6 8,6 L18,6 Z",
-            "pause" => "M3,2 L9,2 L9,22 L3,22 Z M15,2 L21,2 L21,22 L15,22 Z",
-            "stop" => "M3,3 L21,3 L21,21 L3,21 Z",
-            _ => "M5,2 L22,12 L5,22 Z"
-        };
-        var icon = (PathIcon)XamlReader.Load($"<PathIcon xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Width='18' Height='18' Data='{data}'/>");
-        // PathIcon clips to its display box; Width/Height do not scale the
-        // geometry's 24-unit coordinate system automatically.
-        icon.Data.Transform = new ScaleTransform { ScaleX = .75, ScaleY = .75 };
-        return icon;
-    }
+    private static PathIcon FilledIcon(string kind) => FluentMediaIcons.Create(kind, 18);
     private static Button FilledButton(string kind, string label)
     {
         var button = new Button { Content = FilledIcon(kind), Width = 42, Height = 36, Padding = new Thickness(8), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(0) };
@@ -209,19 +195,27 @@ internal sealed class PreviewTransport : UserControl
             if (!dragging) progress.Value = session.Playback.Position.TotalSeconds;
             if (!dragging) volume.Value = session.Playback.Volume * 100;
             bool playing = session.Playback.State == MediaPlaybackState.Playing && !session.Ended;
+            string kind = playing ? "pause" : "play";
             if (capsuleMode)
             {
-                string kind = playing ? "pause" : "play";
                 if (!Equals(pause.Tag, kind))
                 {
-                    var icon = FilledIcon(kind);
                     ElementTheme theme = RequestedTheme == ElementTheme.Default ? ActualTheme : RequestedTheme;
-                    icon.Foreground = new SolidColorBrush(theme == ElementTheme.Dark ? Colors.White : Colors.Black);
-                    pause.Content = icon; pause.Tag = kind;
+                    pause.Content = FluentMediaIcons.Create(kind, 18, new SolidColorBrush(theme == ElementTheme.Dark ? Colors.White : Colors.Black));
+                    pause.Tag = kind;
                 }
             }
-            else ((FontIcon)pause.Content).Glyph = playing ? "\uE769" : "\uE768";
-            ((FontIcon)mute.Content).Glyph = session.Playback.IsMuted ? "\uE74F" : "\uE767";
+            else if (!Equals(pause.Tag, kind))
+            {
+                pause.Content = FluentMediaIcons.Create(kind, 13);
+                pause.Tag = kind;
+            }
+            string muteKind = session.Playback.IsMuted ? "mute" : "volume";
+            if (!Equals(mute.Tag, muteKind))
+            {
+                mute.Content = FluentMediaIcons.Create(muteKind, 15);
+                mute.Tag = muteKind;
+            }
             clock.Text = session.Loading ? "正在准备预览…" : session.Error.Length > 0 ? session.Error
                 : $"{Time(session.Playback.Position)} / {Time(session.Playback.Duration)}" + (session.Singing ? " · 演唱中，预览静音" : session.Ended ? " · 预览结束" : "");
             clock.TextWrapping = TextWrapping.Wrap;

@@ -315,12 +315,14 @@
                   </Grid>
                 </Border>
 
-                <!-- 3. 耳返（复合设置条：主行开关 + 下方常驻电平副条） -->
+                <!-- 3. 耳返（复合设置条：主行开关 + 常驻电平副条 + 独立防啸叫保护子行） -->
                 <Border x:Name="EarMonitoringBorder" Style="{StaticResource BentoSlotCardStyle}">
                   <Grid>
                     <Border x:Name="EarMonitoringHoverLayer" Style="{StaticResource ListRowHoverOverlayStyle}"/>
                     <Grid x:Name="EarMonitoringCard" Background="Transparent">
                       <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="1"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="1"/>
                         <RowDefinition Height="Auto"/>
@@ -354,7 +356,7 @@
                           x:Name="MicLevelPanel"
                           Grid.Row="2"
                           Padding="18,10"
-                          CornerRadius="0,0,7,7"
+                          CornerRadius="0"
                           Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
                         <Grid x:Name="MicLevelGrid" ColumnSpacing="12" VerticalAlignment="Center">
                           <Grid.ColumnDefinitions>
@@ -399,6 +401,56 @@
                               TextTrimming="CharacterEllipsis"
                               TextWrapping="NoWrap"
                               MaxLines="1"/>
+                        </Grid>
+                      </Border>
+
+                      <Border Grid.Row="3" Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" Opacity="0.7"/>
+
+                      <Border
+                          x:Name="HowlingProtectionPanel"
+                          Grid.Row="4"
+                          Padding="18,9"
+                          CornerRadius="0,0,7,7"
+                          Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
+                        <Grid x:Name="HowlingProtectionGrid" ColumnSpacing="12" VerticalAlignment="Center">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                          </Grid.ColumnDefinitions>
+                          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <FontIcon x:Name="HowlingProtectionIcon" Glyph="&#xEA18;" FontSize="13.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="HowlingProtectionText" Text="防啸叫保护" FontSize="12.5" Foreground="{ThemeResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" TextWrapping="NoWrap" MaxLines="1"/>
+                            <TextBlock x:Name="HowlingProtectionHint" Text="外放推荐 · 耳机建议关闭" FontSize="11.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                            <Border
+                                x:Name="HowlingActiveBadge"
+                                Visibility="Collapsed"
+                                CornerRadius="4"
+                                Padding="7,2"
+                                VerticalAlignment="Center"
+                                Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
+                                BorderBrush="{ThemeResource SystemFillColorCautionBrush}"
+                                BorderThickness="1">
+                              <TextBlock
+                                  x:Name="HowlingActiveBadgeText"
+                                  Text="防护中"
+                                  FontSize="11.5"
+                                  FontWeight="SemiBold"
+                                  Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                  TextWrapping="NoWrap"
+                                  MaxLines="1"/>
+                            </Border>
+                          </StackPanel>
+                          <ToggleSwitch
+                              x:Name="HowlingToggleSwitch"
+                              Grid.Column="1"
+                              MinWidth="0"
+                              Padding="0"
+                              OnContent=""
+                              OffContent=""
+                              VerticalAlignment="Center"
+                              Toggled="OnHowlingToggled"
+                              ToolTipService.ToolTip="外放防啸叫保护：微频移＋自适应陷波＋快限幅，戴耳机建议关闭"
+                              AutomationProperties.Name="防啸叫保护"/>
                         </Grid>
                       </Border>
                     </Grid>
@@ -952,27 +1004,73 @@
                     MaxLines="1"/>
               </Border>
 
-              <Button
-                  x:Name="StageEnterButton"
-                  Width="52"
-                  Height="52"
-                  Padding="0"
-                  CornerRadius="26"
-                  BorderThickness="0"
+              <StackPanel
+                  x:Name="StageActionsPanel"
+                  Orientation="Horizontal"
+                  Spacing="12"
                   HorizontalAlignment="Center"
                   VerticalAlignment="Center"
                   Opacity="0"
-                  IsHitTestVisible="False"
-                  Click="OnStageEnterClicked"
-                  GotFocus="OnStageButtonFocusChanged"
-                  LostFocus="OnStageButtonFocusChanged"
-                  ToolTipService.ToolTip="演唱"
-                  AutomationProperties.Name="开始演唱">
-                <Grid>
-                  <FontIcon x:Name="StagePlayGlyph" Glyph="&#xE768;" FontSize="20" Foreground="White"/>
-                  <ProgressRing x:Name="StageLoadingRing" Width="22" Height="22" IsActive="False" Visibility="Collapsed" Foreground="White"/>
-                </Grid>
-              </Button>
+                  IsHitTestVisible="False">
+                <Button
+                    x:Name="StagePauseButton"
+                    Width="52"
+                    Height="52"
+                    Padding="0"
+                    CornerRadius="26"
+                    BorderThickness="0"
+                    Visibility="Collapsed"
+                    Click="OnStagePauseClicked"
+                    GotFocus="OnStageButtonFocusChanged"
+                    LostFocus="OnStageButtonFocusChanged"
+                    ToolTipService.ToolTip="暂停"
+                    AutomationProperties.Name="暂停当前演唱">
+                  <Viewbox x:Name="StagePauseIconHost" Width="20" Height="20">
+                    <Canvas Width="24" Height="24">
+                      <Path
+                          x:Name="StagePauseVector"
+                          Data="M 6.4,4.2 L 8.6,4.2 Q 10.4,4.2 10.4,6 L 10.4,18 Q 10.4,19.8 8.6,19.8 L 6.4,19.8 Q 4.6,19.8 4.6,18 L 4.6,6 Q 4.6,4.2 6.4,4.2 Z M 15.4,4.2 L 17.6,4.2 Q 19.4,4.2 19.4,6 L 19.4,18 Q 19.4,19.8 17.6,19.8 L 15.4,19.8 Q 13.6,19.8 13.6,18 L 13.6,6 Q 13.6,4.2 15.4,4.2 Z"
+                          Fill="White"/>
+                      <Path
+                          x:Name="StageResumeVector"
+                          Visibility="Collapsed"
+                          Data="M 6.8,5.8 Q 6.8,3.4 8.9,4.64 L 18.7,10.56 Q 20.8,12 18.7,13.44 L 8.9,19.36 Q 6.8,20.6 6.8,18.2 Z"
+                          Fill="White"/>
+                    </Canvas>
+                  </Viewbox>
+                </Button>
+                <Button
+                    x:Name="StageEnterButton"
+                    Width="52"
+                    Height="52"
+                    Padding="0"
+                    CornerRadius="26"
+                    BorderThickness="0"
+                    Click="OnStageEnterClicked"
+                    GotFocus="OnStageButtonFocusChanged"
+                    LostFocus="OnStageButtonFocusChanged"
+                    ToolTipService.ToolTip="演唱"
+                    AutomationProperties.Name="开始演唱">
+                  <Grid>
+                    <Viewbox x:Name="StagePlayVectorHost" Width="20" Height="20">
+                      <Canvas Width="24" Height="24">
+                        <Path
+                            Data="M 6.8,5.8 Q 6.8,3.4 8.9,4.64 L 18.7,10.56 Q 20.8,12 18.7,13.44 L 8.9,19.36 Q 6.8,20.6 6.8,18.2 Z"
+                            Fill="White"/>
+                      </Canvas>
+                    </Viewbox>
+                    <Viewbox x:Name="StageReturnVectorHost" Width="20" Height="20" Visibility="Collapsed">
+                      <Canvas Width="24" Height="24">
+                        <Path
+                            Data="F1 M 13.27,5.70 A 1.05,1.05 0 0 1 14.75,4.22 L 21.03,10.50 A 2.12,2.12 0 0 1 21.03,13.50 L 14.75,19.78 A 1.05,1.05 0 0 1 13.27,18.30 L 18.52,13.05 L 4.0,13.05 A 1.05,1.05 0 0 1 4.0,10.95 L 18.52,10.95 Z"
+                            Fill="White"/>
+                      </Canvas>
+                    </Viewbox>
+                    <FontIcon x:Name="StagePlayGlyph" Glyph="&#xE8F1;" FontSize="20" Foreground="White" Visibility="Collapsed"/>
+                    <ProgressRing x:Name="StageLoadingRing" Width="22" Height="22" IsActive="False" Visibility="Collapsed" Foreground="White"/>
+                  </Grid>
+                </Button>
+              </StackPanel>
             </Grid>
           </Border>
         </Grid>
