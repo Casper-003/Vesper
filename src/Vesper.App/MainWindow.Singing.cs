@@ -17,7 +17,7 @@ public sealed partial class MainWindow
     private SingingSession singing = null!;
     private SingingView singingView = null!;
     private readonly DispatcherTimer singingClock = new() { Interval = TimeSpan.FromMilliseconds(200) };
-    private bool singingVisible, singingEntryRequested, singingExitPrompt;
+    private bool singingVisible, singingEntryRequested, singingExitPrompt, syncingSingingShortcuts;
     private int singingPresentationRevision, singingPreviewRevision;
     private AppWindowPresenter? browserPresenter;
     private Rect singingEntryBounds;
@@ -43,6 +43,12 @@ public sealed partial class MainWindow
         singing = new(DispatcherQueue, viewModel.Queue, () => viewModel.Library.Songs.ToArray(), PresentPreparedSingingAsync, EnsurePlaybackLyricsAsync);
         singing.Playback.Attach(singingView.Video);
         SeekDuringSingingSwitch.IsOn = preferences.SingingSeekEnabled;
+        var initialShortcuts = new SingingToolbarShortcuts(
+            ShowLyrics: preferences.ShowSingingLyricsShortcut,
+            ShowMixer: preferences.ShowSingingMixerShortcut,
+            ShowReverb: preferences.ShowSingingReverbShortcut);
+        ApplySingingShortcutsToSettings(initialShortcuts);
+        singingView.ApplyToolbarShortcuts(initialShortcuts);
         ConfigureSingingStageButton();
         singing.Changed += RefreshSinging;
         viewModel.Queue.PropertyChanged += OnSingingQueueChanged;
@@ -52,9 +58,13 @@ public sealed partial class MainWindow
         singingView.ReturnRequested += () => { if (!singingExitPrompt) ReturnToBrowsing(); };
         singingView.PauseRequested += singing.TogglePause;
         singingView.NextRequested += OnSkipSinging;
-        singingView.ManageLyricsRequested += OnManageSingingLyrics;
         singingView.ExitRequested += OnExitSinging;
         singingView.SeekRequested += value => { if (SeekDuringSingingSwitch.IsOn) singing.Seek(value); };
+        singingView.ToolbarShortcutsChanged += OnDrawerToolbarShortcutsChanged;
+        singingView.LyricsSearchRequested += SearchSingingLyricsCandidatesAsync;
+        singingView.LyricsOffsetChanged += SaveSingingLyricsOffsetAsync;
+        singingView.ApplyLyricsCandidateRequested += ApplySingingLyricsCandidateAsync;
+        singingView.SaveManualLyricsRequested += SaveSingingManualLyricsAsync;
         singingClock.Tick += (_, _) =>
         {
             if (singingVisible) singingView.UpdateTime(singing.Playback.Position, singing.Playback.Duration);
@@ -266,7 +276,7 @@ public sealed partial class MainWindow
     private async void OnExitSinging()
     {
         if (singingExitPrompt || closed) return;
-        singingView.CloseMixerFlyout();
+        singingView.CloseDrawer(immediate: true);
         singingExitPrompt = true;
         try
         {
@@ -292,20 +302,98 @@ public sealed partial class MainWindow
         if (e.PropertyName == nameof(MainViewModel.LibraryHero)) RefreshSinging();
     }
 
-    private async void OnManageSingingLyrics()
+    private void ApplySingingShortcutsToSettings(SingingToolbarShortcuts shortcuts)
     {
-        if (closed || singingExitPrompt) return;
-        singingView.CloseMixerFlyout();
-        var song = singing.CurrentSong is { } activeSong ? viewModel.FindSong(activeSong.Id)
-            : viewModel.Queue.Current is { } entry ? viewModel.FindSong(entry.SongId) : null;
-        if (song is null) return;
-        bool updated = await ShowLyricsManageDialogAsync(song, ElementTheme.Dark);
-        if (updated && !closed)
+        syncingSingingShortcuts = true;
+        try
+        {
+            SingingShortcutLyricsCheck.IsChecked = shortcuts.ShowLyrics;
+            SingingShortcutMixerCheck.IsChecked = shortcuts.ShowMixer;
+            SingingShortcutReverbCheck.IsChecked = shortcuts.ShowReverb;
+        }
+        finally { syncingSingingShortcuts = false; }
+    }
+
+    private void OnSingingShortcutsChanged(object sender, RoutedEventArgs e)
+    {
+        if (!ready || syncingSingingShortcuts || singingView is null) return;
+        var next = new SingingToolbarShortcuts(
+            ShowLyrics: SingingShortcutLyricsCheck.IsChecked == true,
+            ShowMixer: SingingShortcutMixerCheck.IsChecked == true,
+            ShowReverb: SingingShortcutReverbCheck.IsChecked == true);
+        singingView.ApplyToolbarShortcuts(next);
+        SavePreferences();
+    }
+
+    private void OnDrawerToolbarShortcutsChanged(SingingToolbarShortcuts next)
+    {
+        if (closed) return;
+        ApplySingingShortcutsToSettings(next);
+        if (ready) SavePreferences();
+    }
+
+    private async Task<IReadOnlyList<LyricsCandidateOption>> SearchSingingLyricsCandidatesAsync(
+        string title, string artist, string album, double durationSeconds, CancellationToken token)
+    {
+        viewModel.BeginMetadataRead();
+        try
+        {
+            var found = await LyricifyService.SearchCandidatesAsync(title, artist, album, durationSeconds, Sources, token);
+            return found.Select(c => new LyricsCandidateOption(c)).ToArray();
+        }
+        finally { viewModel.EndMetadataRead(); }
+    }
+
+    private async Task SaveSingingLyricsOffsetAsync(string songId, int offsetMs)
+    {
+        if (closed || viewModel.ReadOnly) return;
+        await viewModel.SaveLyricsOffsetAsync(songId, offsetMs);
+        if (!closed)
         {
             cachedLyricsSongId = null;
             RefreshSinging();
         }
-        if (!closed) singingView.Interact();
+    }
+
+    private async Task ApplySingingLyricsCandidateAsync(string songId, LyricsCandidate candidate, int offsetMs)
+    {
+        if (closed || viewModel.ReadOnly) return;
+        var song = viewModel.FindSong(songId);
+        if (song is null) return;
+        SongDetails details = viewModel.GetSongDetails(songId);
+        SongMetadata meta = details.Effective(song.Title);
+        string fileName = Path.GetFileNameWithoutExtension(song.Song.Sources.Concat(song.Song.KnownSources).FirstOrDefault() ?? song.Song.Title);
+        var lyrics = LrcLibClient.ToLyrics(candidate, meta.DurationSeconds, fileName);
+        await viewModel.SaveManualLyricsAsync(songId, lyrics, offsetMs);
+        if (!closed)
+        {
+            cachedLyricsSongId = null;
+            RefreshSinging();
+        }
+    }
+
+    private async Task SaveSingingManualLyricsAsync(string songId, string rawText, int offsetMs)
+    {
+        if (closed || viewModel.ReadOnly) return;
+        var song = viewModel.FindSong(songId);
+        if (song is null) return;
+        SongDetails details = viewModel.GetSongDetails(songId);
+        SongMetadata meta = details.Effective(song.Title);
+        string edited = rawText.Trim();
+        bool hasWord = LyricifyService.ContainsWordTimings(edited);
+        string plain = LyricifyService.ExtractPlainText(edited);
+        var parsed = LyricifyService.ParseRaw(edited);
+        string synced = parsed.HasLineSync ? (hasWord ? LyricifyService.TryGenerateLrc(edited) : edited) : "";
+        var manualLyrics = new SongLyrics(
+            plain, synced, hasWord ? edited : "", hasWord,
+            "", meta.Title, meta.Artist, meta.DurationSeconds, TimingCompatible: true)
+        { RawFormat = parsed.SourceFormat };
+        await viewModel.SaveManualLyricsAsync(songId, manualLyrics, offsetMs);
+        if (!closed)
+        {
+            cachedLyricsSongId = null;
+            RefreshSinging();
+        }
     }
 
     private void UpdateSingingClockCadence()
@@ -339,6 +427,7 @@ public sealed partial class MainWindow
 
         uint? swatchColor = UpdateStageArtwork(entry, previewSong, hasSong, caption);
         UpdateSingingLyricsStage(entry, previewSong, swatchColor);
+        UpdateSingingLyricsDrawer(entry, previewSong);
         UpdateSingingClockCadence();
 
         singingView.UpdateSongInfo(caption, previewSong?.ArtistDetail ?? "");
@@ -419,6 +508,36 @@ public sealed partial class MainWindow
             offsetMs: details.LyricsOffsetMs,
             loadingLyrics: singing.Loading && cachedParsedLyrics.Lines.Count == 0,
             durationSeconds: durationSeconds);
+    }
+
+    private void UpdateSingingLyricsDrawer(QueueEntry? entry, LibrarySongItem? song)
+    {
+        if (entry is null || song is null)
+        {
+            singingView.UpdateLyricsDrawerSong(new SingingLyricsSnapshot(
+                SongId: null, Title: "", Artist: "", Album: "", DurationSeconds: 0,
+                OffsetMs: 0, RawLyrics: "", IsLyricsStageMode: false, ReadOnly: viewModel.ReadOnly));
+            return;
+        }
+
+        SongDetails details = viewModel.GetSongDetails(song.Song.Id);
+        string rawLyrics = details.OnlineLyrics?.WordLyricsFile is { Length: > 0 } w ? w
+            : details.OnlineLyrics?.SyncedLyrics is { Length: > 0 } s ? s
+            : details.OnlineLyrics?.PlainText is { Length: > 0 } p ? p
+            : details.Local?.Lyrics ?? "";
+        double durationSeconds = singing.Playback.Duration.TotalSeconds > 0
+            ? singing.Playback.Duration.TotalSeconds
+            : song.DurationSeconds;
+        singingView.UpdateLyricsDrawerSong(new SingingLyricsSnapshot(
+            SongId: song.Song.Id,
+            Title: song.Title,
+            Artist: song.ArtistDetail,
+            Album: song.Album,
+            DurationSeconds: durationSeconds,
+            OffsetMs: details.LyricsOffsetMs,
+            RawLyrics: rawLyrics,
+            IsLyricsStageMode: singing.IsLyricsMode,
+            ReadOnly: viewModel.ReadOnly));
     }
 
     private uint? UpdateStageArtwork(QueueEntry? currentEntry, LibrarySongItem? previewSong, bool hasSong, string caption)

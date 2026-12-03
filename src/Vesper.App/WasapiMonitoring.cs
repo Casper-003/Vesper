@@ -24,6 +24,8 @@ internal sealed class WasapiMonitoring : IDisposable
     private readonly Action<Exception> failed;
     private int disposed, launched;
     private float gain = .2f;
+    private int reverbPreset;
+    private float reverbIntensity;
     private float inputPeak;
     public Task<MonitoringInfo> Started => started.Task;
     public Task Finished => finished.Task;
@@ -33,6 +35,13 @@ internal sealed class WasapiMonitoring : IDisposable
     public long OutputShortages { get; private set; }
     public float InputLevel => Volatile.Read(ref inputPeak);
     public float Gain { set => Volatile.Write(ref gain, float.IsFinite(value) ? Math.Clamp(value, 0, 1) : 0); }
+
+    public void SetReverb(VocalReverbPreset preset, double intensity)
+    {
+        Volatile.Write(ref reverbPreset, (int)preset);
+        float value = float.IsFinite((float)intensity) ? Math.Clamp((float)intensity, 0f, 100f) : 0f;
+        Volatile.Write(ref reverbIntensity, value);
+    }
 
     internal static void UpdatePeak(ref float peak, float packetPeak)
     {
@@ -199,11 +208,17 @@ internal sealed class WasapiMonitoring : IDisposable
             }
             return (float)(sample / Channels);
         }
-        internal void Write(nint data, int frame, float sample)
+        internal void Write(nint data, int frame, float sample) => WriteStereo(data, frame, sample, sample);
+
+        internal void WriteStereo(nint data, int frame, float left, float right)
         {
             for (int c = 0; c < Channels; c++)
             {
-                float value = c < 2 ? Math.Clamp(sample, -1, 1) : 0;
+                float value = Channels == 1
+                    ? Math.Clamp((left + right) * 0.5f, -1f, 1f)
+                    : c == 0 ? Math.Clamp(left, -1f, 1f)
+                    : c == 1 ? Math.Clamp(right, -1f, 1f)
+                    : 0f;
                 nint p = data + frame * Bytes + c * Bits / 8;
                 if (Float) Marshal.WriteInt32(p, BitConverter.SingleToInt32Bits(value));
                 else if (Bits == 16) Marshal.WriteInt16(p, (short)Math.Clamp((int)(value * 32767), -32768, 32767));
@@ -282,6 +297,7 @@ internal sealed class WasapiMonitoring : IDisposable
             mmcss = AvSetMmThreadCharacteristics("Pro Audio", out _);
             Check(input.Client.Start());
             var smoother = new MonitoringSignalSmoother(output.Rate);
+            var reverb = new VocalReverb(output.Rate);
             bool outputGap = false;
             int signal;
             while ((signal = WaitHandle.WaitAny(events, 2000)) != 0)
@@ -339,6 +355,7 @@ internal sealed class WasapiMonitoring : IDisposable
                 try
                 {
                     float level = Volatile.Read(ref gain);
+                    reverb.SetParameters((VocalReverbPreset)Volatile.Read(ref reverbPreset), Volatile.Read(ref reverbIntensity));
                     int sourceFrames = buffer.AvailableOutputFrames;
                     bool shortage = false;
                     for (int f = 0; f < available; f++)
@@ -346,7 +363,9 @@ internal sealed class WasapiMonitoring : IDisposable
                         bool missing = f >= sourceFrames;
                         shortage |= missing;
                         if (missing && !outputGap) { smoother.Discontinuity(); outputGap = true; }
-                        output.Write(destination, f, smoother.Process(missing ? 0 : buffer.Read(), level));
+                        float dry = smoother.Process(missing ? 0 : buffer.Read(), level);
+                        reverb.ProcessStereo(dry, out float left, out float right);
+                        output.WriteStereo(destination, f, left, right);
                     }
                     if (shortage) OutputShortages++;
                 }
@@ -363,9 +382,12 @@ internal sealed class WasapiMonitoring : IDisposable
             if (outputStarted && Volatile.Read(ref disposed) != 0)
             {
                 // Bounded shutdown on the audio thread. Fade the last live sample
-                // to zero before releasing the device; this is not steady-state buffering.
+                // and any active reverb tail cleanly to zero before releasing the device.
                 input.Client.Stop(); smoother.Discontinuity();
+                reverb.SetParameters(VocalReverbPreset.Off, 0);
                 int tails = Math.Clamp((int)Math.Ceiling(output.Rate * .002 / output.Period), 1, 4);
+                int totalFadeFrames = Math.Max(1, tails * (int)output.Period);
+                int fadedFrames = 0;
                 for (int block = 0; block < tails && output.Event.WaitOne(50); block++)
                 {
                     uint queued = 0; if (!exclusive) Check(output.Client.GetCurrentPadding(out queued));
@@ -373,7 +395,15 @@ internal sealed class WasapiMonitoring : IDisposable
                         : Math.Min(output.Period, output.Capacity - Math.Min(queued, output.Capacity));
                     if (frames == 0) continue;
                     Check(render.GetBuffer(frames, out nint tail));
-                    try { for (int f = 0; f < frames; f++) output.Write(tail, f, smoother.Process(0, 0)); }
+                    try
+                    {
+                        for (int f = 0; f < frames; f++)
+                        {
+                            float fade = Math.Clamp(1f - (float)fadedFrames++ / totalFadeFrames, 0f, 1f);
+                            reverb.ProcessStereo(smoother.Process(0, 0), out float left, out float right);
+                            output.WriteStereo(tail, f, left * fade, right * fade);
+                        }
+                    }
                     finally { Check(render.ReleaseBuffer(frames, 0)); }
                 }
                 output.Event.WaitOne(50);

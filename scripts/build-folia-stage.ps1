@@ -18,11 +18,25 @@ Copy-Item (Join-Path $adapterRoot 'src\vesperStage.tsx') (Join-Path $foliaRoot '
 Push-Location $foliaRoot
 try {
     if (-not $SkipInstall -and -not (Test-Path (Join-Path $foliaRoot 'node_modules'))) {
-        pnpm install --ignore-scripts
+        if (Get-Command pnpm -ErrorAction SilentlyContinue) {
+            pnpm install --ignore-scripts
+        }
+        elseif (Test-Path (Join-Path $foliaRoot 'package-lock.json')) {
+            npm ci --ignore-scripts
+        }
+        else {
+            npm install --ignore-scripts
+        }
     }
     npx vite build --config vite.vesper.config.ts
 }
 finally {
+    foreach ($copied in @('vesper-stage.html', 'vite.vesper.config.ts', 'src\vesperStage.tsx')) {
+        $target = Join-Path $foliaRoot $copied
+        if (Test-Path $target) {
+            Remove-Item $target -Force
+        }
+    }
     Pop-Location
 }
 

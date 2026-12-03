@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Vesper.Core;
 
 namespace Vesper.App;
 
@@ -15,6 +16,8 @@ internal sealed class MonitoringPanel : UserControl, IDisposable
     private MonitoringMode selectedMode = MonitoringMode.LowLatency;
     private double vocalVolume;
     private double bgmVolume;
+    private VocalReverbPreset reverbPreset;
+    private double reverbIntensity;
     private string statusText = "返听已关闭";
     private string usageText = "";
     private MonitoringInfo? runningInfo;
@@ -34,6 +37,12 @@ internal sealed class MonitoringPanel : UserControl, IDisposable
         uiDispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread() ?? DispatcherQueue;
         vocalVolume = Math.Clamp(double.IsFinite(preferences.VocalVolume) ? preferences.VocalVolume : 20, 0, 100);
         bgmVolume = Math.Clamp(double.IsFinite(preferences.BgmVolume) ? preferences.BgmVolume : 60, 0, 100);
+        reverbPreset = VocalReverbPresets.Parse(preferences.ReverbPreset);
+        reverbIntensity = reverbPreset == VocalReverbPreset.Off
+            ? 0
+            : Math.Clamp(double.IsFinite(preferences.ReverbIntensity)
+                ? preferences.ReverbIntensity
+                : VocalReverbPresets.GetRecommendedIntensity(reverbPreset), 0, 100);
         UpdateUsage();
         diagnostics.Tick += (_, _) =>
         {
@@ -106,6 +115,40 @@ internal sealed class MonitoringPanel : UserControl, IDisposable
             bgmVolume = clamped;
             if (!suppressNotifications) NotifyStateChanged();
         }
+    }
+
+    internal VocalReverbPreset ReverbPreset => reverbPreset;
+    internal double ReverbIntensity => reverbIntensity;
+
+    internal void SelectReverbPreset(VocalReverbPreset preset)
+    {
+        double recommended = VocalReverbPresets.GetRecommendedIntensity(preset);
+        if (reverbPreset == preset && Math.Abs(reverbIntensity - recommended) <= 0.05) return;
+        reverbPreset = preset;
+        reverbIntensity = recommended;
+        if (engine is { } current) current.SetReverb(reverbPreset, reverbIntensity);
+        if (!suppressNotifications) NotifyStateChanged();
+    }
+
+    internal void SetReverbIntensity(double value)
+    {
+        double clamped = Math.Clamp(double.IsFinite(value) ? value : 0, 0, 100);
+        if (reverbPreset == VocalReverbPreset.Off || Math.Abs(reverbIntensity - clamped) <= 0.05) return;
+        reverbIntensity = clamped;
+        if (engine is { } current) current.SetReverb(reverbPreset, reverbIntensity);
+        if (!suppressNotifications) NotifyStateChanged();
+    }
+
+    internal void CycleReverbPreset()
+    {
+        VocalReverbPreset next = reverbPreset switch
+        {
+            VocalReverbPreset.Off => VocalReverbPreset.Soft,
+            VocalReverbPreset.Soft => VocalReverbPreset.Ktv,
+            VocalReverbPreset.Ktv => VocalReverbPreset.Hall,
+            _ => VocalReverbPreset.Off
+        };
+        SelectReverbPreset(next);
     }
 
     internal bool IsMonitoringActive => engine is not null;
@@ -237,6 +280,7 @@ internal sealed class MonitoringPanel : UserControl, IDisposable
                 }));
             engine = current;
             current.Gain = (float)(vocalVolume / 100);
+            current.SetReverb(reverbPreset, reverbIntensity);
             NotifyStateChanged();
             current.Start();
             MonitoringInfo info = await current.Started;

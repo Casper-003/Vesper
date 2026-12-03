@@ -7,6 +7,8 @@ using Windows.UI;
 
 namespace Vesper.App;
 
+internal sealed record FoliaStyleOption(string Id, string Label);
+
 /// <summary>
 /// Folia 原生 WebGL / Canvas 歌词视觉舞台宿主：
 /// 底层使用原生流体取色背景做零闪烁过渡，上层通过 WebView2 虚拟主机加载 Folia 真实视觉引擎（17 种歌词模式与多种着色器背景）。
@@ -67,13 +69,25 @@ internal sealed class FoliaLyricsStage : Grid, IDisposable
     private string? lastSentSongKey;
     private string? lastPostedSongJson;
     private HostSongDto? pendingSong;
+    private string currentMode = "classic";
+    private string currentBackgroundMode = "monet";
+    private string? pendingMode;
+    private string? pendingBgMode;
+    private IReadOnlyList<FoliaStyleOption> availableModes = [];
+    private IReadOnlyList<FoliaStyleOption> availableBackgrounds = [];
     private double lastPositionMs;
     private double lastDurationSeconds;
     private bool lastPaused = true;
 
+    internal string CurrentMode => currentMode;
+    internal string CurrentBackgroundMode => currentBackgroundMode;
+    internal IReadOnlyList<FoliaStyleOption> AvailableModes => availableModes;
+    internal IReadOnlyList<FoliaStyleOption> AvailableBackgrounds => availableBackgrounds;
+
     public event Action<TimeSpan>? SeekRequested;
     public event Action? ManageLyricsRequested;
     public event Action? Interacted;
+    public event Action? StylesChanged;
 
     public FoliaLyricsStage()
     {
@@ -110,6 +124,34 @@ internal sealed class FoliaLyricsStage : Grid, IDisposable
         if (disposed || chromeVisible == visible) return;
         chromeVisible = visible;
         PostEnvelope("chrome", new { controlsVisible = visible });
+    }
+
+    internal void SetVisualMode(string modeId)
+    {
+        if (disposed || string.IsNullOrWhiteSpace(modeId)) return;
+        currentMode = modeId;
+        if (!pageReady)
+        {
+            pendingMode = modeId;
+            StylesChanged?.Invoke();
+            return;
+        }
+        PostEnvelope("set-style", new { mode = modeId });
+        StylesChanged?.Invoke();
+    }
+
+    internal void SetBackgroundMode(string bgModeId)
+    {
+        if (disposed || string.IsNullOrWhiteSpace(bgModeId)) return;
+        currentBackgroundMode = bgModeId;
+        if (!pageReady)
+        {
+            pendingBgMode = bgModeId;
+            StylesChanged?.Invoke();
+            return;
+        }
+        PostEnvelope("set-style", new { bgMode = bgModeId });
+        StylesChanged?.Invoke();
     }
 
     internal void SetSong(
@@ -240,8 +282,25 @@ internal sealed class FoliaLyricsStage : Grid, IDisposable
                     webView.IsHitTestVisible = true;
                     PostEnvelope("active", new { active });
                     PostEnvelope("chrome", new { controlsVisible = chromeVisible });
+                    if (pendingMode is not null || pendingBgMode is not null)
+                    {
+                        PostEnvelope("set-style", new { mode = pendingMode, bgMode = pendingBgMode });
+                        pendingMode = null;
+                        pendingBgMode = null;
+                    }
                     PostSongIfChanged(force: true);
                     PostEnvelope("clock", new HostClockDto(lastPositionMs, lastPaused, lastDurationSeconds));
+                    break;
+                case "styles":
+                    if (doc.RootElement.TryGetProperty("mode", out var modeProp) && modeProp.GetString() is { Length: > 0 } nextMode)
+                        currentMode = nextMode;
+                    if (doc.RootElement.TryGetProperty("bgMode", out var bgProp) && bgProp.GetString() is { Length: > 0 } nextBg)
+                        currentBackgroundMode = nextBg;
+                    if (doc.RootElement.TryGetProperty("modes", out var modesEl) && modesEl.ValueKind == JsonValueKind.Array)
+                        availableModes = ParseStyleOptions(modesEl);
+                    if (doc.RootElement.TryGetProperty("backgrounds", out var bgsEl) && bgsEl.ValueKind == JsonValueKind.Array)
+                        availableBackgrounds = ParseStyleOptions(bgsEl);
+                    StylesChanged?.Invoke();
                     break;
                 case "seek":
                     if (doc.RootElement.TryGetProperty("timeSeconds", out var secProp)
@@ -280,6 +339,20 @@ internal sealed class FoliaLyricsStage : Grid, IDisposable
         if (disposed || !pageReady || webView.CoreWebView2 is null) return;
         string json = JsonSerializer.Serialize(new HostEnvelope<T>(type, payload), JsonOptions);
         webView.CoreWebView2.PostWebMessageAsJson(json);
+    }
+
+    private static IReadOnlyList<FoliaStyleOption> ParseStyleOptions(JsonElement array)
+    {
+        var list = new List<FoliaStyleOption>();
+        foreach (JsonElement item in array.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            string? id = item.TryGetProperty("id", out var idProp) ? idProp.GetString() : null;
+            string? label = item.TryGetProperty("label", out var labelProp) ? labelProp.GetString() : null;
+            if (!string.IsNullOrWhiteSpace(id))
+                list.Add(new FoliaStyleOption(id, string.IsNullOrWhiteSpace(label) ? id : label));
+        }
+        return list;
     }
 
     private static string ToHex(uint argb)

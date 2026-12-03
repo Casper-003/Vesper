@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Vesper.Core;
 using Windows.Foundation;
 using Windows.System;
 using Windows.UI;
@@ -15,7 +16,7 @@ using Windows.UI.Text;
 
 namespace Vesper.App;
 
-internal sealed class SingingView : UserControl, IDisposable
+internal sealed partial class SingingView : UserControl, IDisposable
 {
     private static readonly Color MixerSecondaryTextColor = Color.FromArgb(0xC5, 0xFF, 0xFF, 0xFF);
     private static readonly Color MixerCautionTextColor = Color.FromArgb(0xFF, 0xFC, 0xE1, 0x00);
@@ -26,11 +27,16 @@ internal sealed class SingingView : UserControl, IDisposable
     private readonly SolidColorBrush mixerCautionTextBrush = new(MixerCautionTextColor);
     private readonly SolidColorBrush mixerDividerBrush = new(MixerDividerColor);
     private readonly SolidColorBrush toolbarDividerBrush = new(ToolbarDividerColor);
+    private readonly SolidColorBrush subtleNormalBrush = new(Colors.Transparent);
+    private readonly SolidColorBrush subtleHoverBrush = new(Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF));
+    private readonly SolidColorBrush subtlePressedBrush = new(Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF));
+    private readonly SolidColorBrush subtleActiveBrush = new(Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF));
 
     private sealed class SeekSlider : Slider
     {
         protected override void OnPointerWheelChanged(PointerRoutedEventArgs e) => e.Handled = true;
     }
+
     internal readonly MediaPlayerElement Video = new() { AreTransportControlsEnabled = false, Stretch = Stretch.Uniform };
     private readonly Image firstFrame = new() { Stretch = Stretch.Uniform, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
     private readonly FoliaLyricsStage lyricsStage = new() { Visibility = Visibility.Collapsed };
@@ -43,12 +49,16 @@ internal sealed class SingingView : UserControl, IDisposable
     private readonly TextBlock duration = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Foreground = new SolidColorBrush(Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF)) };
     private readonly TextBlock songTitleText = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Colors.White), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
     private readonly TextBlock songArtistText = new() { FontSize = 12, Foreground = new SolidColorBrush(Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF)), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1, Visibility = Visibility.Collapsed };
+
     internal readonly Button Back = FluentIconButton("\uE72B", "返回选歌");
     internal readonly Button Pause = PrimaryPlayButton("\uE769", "暂停演唱");
     internal readonly Button Next = FluentIconButton("\uE893", "切歌");
-    internal readonly Button LyricsButton = FluentIconButton("\uE90B", "匹配/修改歌词");
+    internal readonly Button ReverbShortcutButton = FluentIconButton("\uE93E", "混响：关闭");
+    internal readonly Button LyricsButton = FluentIconButton("\uE90B", "歌词与效果");
     internal readonly Button MixerButton = FluentIconButton("\uE9E9", "调音");
+    internal readonly Button DrawerOverflowButton = FluentIconButton("\uE712", "演唱面板");
     internal readonly Button ExitButton = FluentIconButton("\uE8BB", "退出本场");
+
     internal readonly Button Start = new() { Content = "开始演唱", HorizontalAlignment = HorizontalAlignment.Center, MinWidth = 120 };
     private readonly TextBlock waitingTitle = new() { FontSize = 28, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center };
     private readonly TextBlock waitingText = new() { FontSize = 16, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 560 };
@@ -56,40 +66,10 @@ internal sealed class SingingView : UserControl, IDisposable
     private readonly ProgressRing loading = new() { Width = 32, Height = 32, IsActive = false, Visibility = Visibility.Collapsed };
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private readonly DispatcherTimer mixerMeterTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
-    private readonly Flyout mixerFlyout = new() { Placement = FlyoutPlacementMode.Top, ShouldConstrainToRootBounds = true };
-    private readonly Button bgmMuteButton = CreateMixerMuteButton("静音伴奏");
-    private readonly FontIcon bgmMuteIcon = new() { Glyph = "\uE994", FontSize = 15 };
-    private readonly TextBlock bgmValueText = CreateTabularText("60%", 12.5, FontWeights.SemiBold, 36);
-    private readonly Slider bgmSlider = CreateMixerSlider("伴奏音量", 60);
-    private readonly Button vocalMuteButton = CreateMixerMuteButton("静音人声");
-    private readonly FontIcon vocalMuteIcon = new() { Glyph = "\uE720", FontSize = 15 };
-    private readonly TextBlock vocalValueText = CreateTabularText("20%", 12.5, FontWeights.SemiBold, 36);
-    private readonly Slider vocalSlider = CreateMixerSlider("人声音量", 20);
-    private readonly ToggleSwitch monitoringToggle = new()
-    {
-        MinWidth = 0, Padding = new Thickness(0), OnContent = "", OffContent = "",
-        IsEnabled = false, VerticalAlignment = VerticalAlignment.Center
-    };
-    private readonly ProgressBar micLevelBar = new()
-    {
-        Minimum = 0, Maximum = 100, Value = 0, Height = 4,
-        CornerRadius = new CornerRadius(2), VerticalAlignment = VerticalAlignment.Center
-    };
-    private readonly TextBlock micLevelPercentText = CreateTabularText("0%", 12, FontWeights.Normal, 32);
-    private readonly TextBlock micLevelStateText = new()
-    {
-        Text = "待机", FontSize = 12, MinWidth = 36, TextAlignment = TextAlignment.Right,
-        Foreground = new SolidColorBrush(MixerSecondaryTextColor), VerticalAlignment = VerticalAlignment.Center
-    };
-    private readonly TextBlock monitoringHintText = new()
-    {
-        FontSize = 11.5, TextWrapping = TextWrapping.Wrap, MaxLines = 2,
-        TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(MixerCautionTextColor),
-        Visibility = Visibility.Collapsed
-    };
+
     private readonly CompositeTransform expansion = new();
     private MonitoringPanel? boundMonitoring;
-    private bool monitoringSubscribed, mixerOpen, syncingMixer;
+    private bool monitoringSubscribed, syncingMixer;
     private double lastNonZeroBgmVolume = 60, lastNonZeroVocalVolume = 20, mixerSmoothedLevel;
     private Storyboard? transition;
     private TaskCompletionSource? transitionCompletion;
@@ -97,9 +77,13 @@ internal sealed class SingingView : UserControl, IDisposable
     private TimeSpan lastPosition, lastLength;
     private long lastInteraction;
     private string pauseLabel = "";
+
     internal bool ControlsVisible => toolbar.Visibility == Visibility.Visible;
     internal bool IsDragging => dragging;
-    internal bool IsMixerOpen => mixerOpen;
+    internal bool IsDrawerOpen => drawerOpen;
+    internal bool IsMixerOpen => drawerOpen && activeDrawerTab == SingingDrawerTab.Tuning;
+    internal SingingDrawerTab ActiveDrawerTab => activeDrawerTab;
+
     public event Action? ReturnRequested, PauseRequested, NextRequested, ExitRequested, StartRequested, ManageLyricsRequested;
     public event Action<TimeSpan>? SeekRequested;
 
@@ -109,6 +93,9 @@ internal sealed class SingingView : UserControl, IDisposable
         layout.Children.Add(Video); layout.Children.Add(firstFrame); layout.Children.Add(lyricsStage);
         waiting.Children.Add(loading); waiting.Children.Add(waitingTitle); waiting.Children.Add(waitingText); waiting.Children.Add(Start);
         layout.Children.Add(waiting);
+
+        InitializeDrawerOverlay();
+
         var backdropGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
         backdropGrad.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x00, 0, 0, 0), Offset = 0.0 });
         backdropGrad.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x88, 0, 0, 0), Offset = 0.55 });
@@ -148,9 +135,12 @@ internal sealed class SingingView : UserControl, IDisposable
         central.Children.Add(Pause); central.Children.Add(Next); Grid.SetColumn(central, 1); buttons.Children.Add(central);
 
         var rightTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        LyricsButton.Visibility = Visibility.Collapsed;
+        ReverbShortcutButton.Visibility = Visibility.Collapsed;
+        DrawerOverflowButton.Visibility = Visibility.Collapsed;
+        rightTools.Children.Add(ReverbShortcutButton);
         rightTools.Children.Add(LyricsButton);
         rightTools.Children.Add(MixerButton);
+        rightTools.Children.Add(DrawerOverflowButton);
         var exitSeparator = new Border
         {
             Width = 1, Height = 20, CornerRadius = new CornerRadius(0.5),
@@ -163,16 +153,25 @@ internal sealed class SingingView : UserControl, IDisposable
         rightGroup.Children.Add(ExitButton);
         Grid.SetColumn(rightGroup, 2); buttons.Children.Add(rightGroup);
         Grid.SetRow(buttons, 1); toolbar.Children.Add(buttons); layout.Children.Add(toolbar);
-        ConfigureMixerFlyout();
+
+        AttachDrawerToLayout();
         RenderTransform = expansion; RenderTransformOrigin = new Point(.5, .5);
         TabFocusNavigation = KeyboardNavigationMode.Cycle;
         Back.Click += (_, _) => ReturnRequested?.Invoke();
         Pause.Click += (_, _) => PauseRequested?.Invoke();
         Next.Click += (_, _) => NextRequested?.Invoke();
-        LyricsButton.Click += (_, _) => ManageLyricsRequested?.Invoke();
+        ReverbShortcutButton.Click += (_, _) => { Interact(); boundMonitoring?.CycleReverbPreset(); };
+        LyricsButton.Click += (_, _) => ToggleDrawer(SingingDrawerTab.Lyrics);
+        MixerButton.Click += (_, _) => ToggleDrawer(SingingDrawerTab.Tuning);
+        DrawerOverflowButton.Click += (_, _) => ToggleDrawer(activeDrawerTab);
         ExitButton.Click += (_, _) => ExitRequested?.Invoke();
         Start.Click += (_, _) => StartRequested?.Invoke();
-        lyricsStage.ManageLyricsRequested += () => ManageLyricsRequested?.Invoke();
+        lyricsStage.ManageLyricsRequested += () =>
+        {
+            ManageLyricsRequested?.Invoke();
+            OpenDrawer(SingingDrawerTab.Lyrics);
+        };
+        lyricsStage.StylesChanged += () => DispatcherQueue?.TryEnqueue(SyncFoliaStyleSection);
         lyricsStage.SeekRequested += value => { if (allowSeek) { Interact(); SeekRequested?.Invoke(value); } };
         lyricsStage.Interacted += Interact;
         Progress.ValueChanged += (_, _) => { if (!syncing && allowSeek) { Interact(); SeekRequested?.Invoke(TimeSpan.FromSeconds(Progress.Value)); } };
@@ -192,7 +191,7 @@ internal sealed class SingingView : UserControl, IDisposable
             Interact();
             if (e.Key == VirtualKey.Escape)
             {
-                if (mixerOpen) CloseMixerFlyout();
+                if (drawerOpen) CloseDrawer();
                 else ReturnRequested?.Invoke();
                 e.Handled = true;
             }
@@ -204,17 +203,19 @@ internal sealed class SingingView : UserControl, IDisposable
             timer.Start();
             EnsureMonitoringSubscribed();
             SyncMixerFromMonitoring();
+            SyncToolbarButtonStates();
         };
         Unloaded += (_, _) =>
         {
             timer.Stop();
-            CloseMixerFlyout();
+            CloseDrawer(immediate: true);
             UnsubscribeMonitoring();
         };
         AutomationProperties.SetName(Progress, "演唱进度");
         AutomationProperties.SetName(readOnlyProgress, "演唱进度，仅显示");
         AutomationProperties.SetName(this, "演唱界面");
         ConfigureFluentToolbarStyles();
+        ApplyToolbarShortcuts(currentShortcuts);
     }
 
     internal void BindMonitoring(MonitoringPanel controller)
@@ -233,7 +234,7 @@ internal sealed class SingingView : UserControl, IDisposable
 
     internal void UnbindMonitoring()
     {
-        CloseMixerFlyout();
+        CloseDrawer(immediate: true);
         UnsubscribeMonitoring();
         boundMonitoring = null;
     }
@@ -252,410 +253,12 @@ internal sealed class SingingView : UserControl, IDisposable
         monitoringSubscribed = false;
     }
 
-    private void ConfigureMixerFlyout()
-    {
-        var presenterStyle = new Style(typeof(FlyoutPresenter));
-        presenterStyle.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, ElementTheme.Dark));
-        presenterStyle.Setters.Add(new Setter(Control.BackgroundProperty, CreateMixerFlyoutMaterial()));
-        presenterStyle.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF))));
-        presenterStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
-        presenterStyle.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(8)));
-        presenterStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(16, 14, 16, 14)));
-        presenterStyle.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 320d));
-        presenterStyle.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 360d));
-        presenterStyle.Setters.Add(new Setter(ScrollViewer.HorizontalScrollModeProperty, ScrollMode.Disabled));
-        presenterStyle.Setters.Add(new Setter(ScrollViewer.VerticalScrollModeProperty, ScrollMode.Disabled));
-        presenterStyle.Setters.Add(new Setter(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled));
-        presenterStyle.Setters.Add(new Setter(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled));
-        mixerFlyout.FlyoutPresenterStyle = presenterStyle;
-
-        bgmMuteButton.Content = bgmMuteIcon;
-        vocalMuteButton.Content = vocalMuteIcon;
-        AutomationProperties.SetName(monitoringToggle, "实时人声耳返");
-        AutomationProperties.SetName(micLevelBar, "麦克风实时电平");
-
-        var content = new StackPanel { Width = 300, Spacing = 12, RequestedTheme = ElementTheme.Dark };
-        content.Children.Add(BuildVolumeRow("伴奏", bgmValueText, bgmMuteButton, bgmSlider));
-        content.Children.Add(BuildVolumeRow("人声", vocalValueText, vocalMuteButton, vocalSlider));
-        content.Children.Add(new Border { Height = 1, Background = mixerDividerBrush, Margin = new Thickness(0, 2, 0, 0) });
-
-        var monitoringSection = new StackPanel { Spacing = 8 };
-        var monitoringHeader = new Grid { ColumnSpacing = 12 };
-        monitoringHeader.ColumnDefinitions.Add(new ColumnDefinition());
-        monitoringHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var monitoringTitle = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        monitoringTitle.Children.Add(new FontIcon { Glyph = "\uE7F6", FontSize = 15, Foreground = mixerSecondaryTextBrush, VerticalAlignment = VerticalAlignment.Center });
-        monitoringTitle.Children.Add(new TextBlock { Text = "耳返", FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-        monitoringHeader.Children.Add(monitoringTitle);
-        Grid.SetColumn(monitoringToggle, 1);
-        monitoringHeader.Children.Add(monitoringToggle);
-        monitoringSection.Children.Add(monitoringHeader);
-
-        var meterRow = new Grid { ColumnSpacing = 10, VerticalAlignment = VerticalAlignment.Center };
-        meterRow.ColumnDefinitions.Add(new ColumnDefinition());
-        meterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        meterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        meterRow.Children.Add(micLevelBar);
-        Grid.SetColumn(micLevelPercentText, 1);
-        meterRow.Children.Add(micLevelPercentText);
-        Grid.SetColumn(micLevelStateText, 2);
-        meterRow.Children.Add(micLevelStateText);
-        monitoringSection.Children.Add(meterRow);
-        monitoringSection.Children.Add(monitoringHintText);
-        content.Children.Add(monitoringSection);
-
-        mixerFlyout.Content = content;
-        MixerButton.Flyout = mixerFlyout;
-
-        bgmSlider.ValueChanged += OnMixerBgmSliderChanged;
-        vocalSlider.ValueChanged += OnMixerVocalSliderChanged;
-        bgmMuteButton.Click += OnMixerBgmMuteClicked;
-        vocalMuteButton.Click += OnMixerVocalMuteClicked;
-        monitoringToggle.Toggled += OnMixerMonitoringToggled;
-
-        mixerFlyout.Opening += (_, _) =>
-        {
-            mixerOpen = true;
-            Interact();
-            if (boundMonitoring is not null) _ = boundMonitoring.EnsureDevicesLoadedAsync();
-            SyncMixerFromMonitoring();
-            SyncMixerMeterTimer();
-        };
-        mixerFlyout.Closed += (_, _) =>
-        {
-            mixerOpen = false;
-            StopMixerMeterTimer(resetMeter: true);
-            if (active)
-            {
-                Interact();
-                RefreshVisibility();
-            }
-        };
-
-        SyncMixerMuteIcons();
-    }
-
-    private static StackPanel BuildVolumeRow(string title, TextBlock valueText, Button muteButton, Slider slider)
-    {
-        var section = new StackPanel { Spacing = 2 };
-        var header = new Grid { ColumnSpacing = 8 };
-        header.ColumnDefinitions.Add(new ColumnDefinition());
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-        Grid.SetColumn(valueText, 1);
-        header.Children.Add(valueText);
-        section.Children.Add(header);
-
-        var controls = new Grid { ColumnSpacing = 10 };
-        controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        controls.ColumnDefinitions.Add(new ColumnDefinition());
-        controls.Children.Add(muteButton);
-        Grid.SetColumn(slider, 1);
-        controls.Children.Add(slider);
-        section.Children.Add(controls);
-        return section;
-    }
-
-    private static Button CreateMixerMuteButton(string automationName)
-    {
-        var button = new Button
-        {
-            Width = 32, Height = 32, Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(4), VerticalAlignment = VerticalAlignment.Center
-        };
-        if (Application.Current?.Resources.TryGetValue("SubtleButtonStyle", out object? styleObj) == true && styleObj is Style subtleStyle)
-            button.Style = subtleStyle;
-        AutomationProperties.SetName(button, automationName);
-        return button;
-    }
-
-    private static Slider CreateMixerSlider(string automationName, double initialValue)
-    {
-        var slider = new Slider
-        {
-            Minimum = 0, Maximum = 100, StepFrequency = 1, Value = initialValue,
-            IsThumbToolTipEnabled = false, VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Stretch
-        };
-        AutomationProperties.SetName(slider, automationName);
-        return slider;
-    }
-
-    private static TextBlock CreateTabularText(string text, double fontSize, FontWeight fontWeight, double minWidth)
-    {
-        var block = new TextBlock
-        {
-            Text = text, FontSize = fontSize, FontWeight = fontWeight, MinWidth = minWidth,
-            TextAlignment = TextAlignment.Right, Foreground = new SolidColorBrush(MixerSecondaryTextColor),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        Typography.SetNumeralAlignment(block, FontNumeralAlignment.Tabular);
-        return block;
-    }
-
-    private static AcrylicBrush CreateMixerFlyoutMaterial() => new()
-    {
-        TintColor = Color.FromArgb(255, 28, 28, 32), TintOpacity = .72,
-        TintLuminosityOpacity = .85, AlwaysUseFallback = false,
-        FallbackColor = Color.FromArgb(255, 36, 36, 40)
-    };
-
-    internal void CloseMixerFlyout()
-    {
-        if (mixerOpen)
-        {
-            mixerOpen = false;
-            mixerFlyout.Hide();
-        }
-        StopMixerMeterTimer(resetMeter: true);
-    }
-
     private void OnMonitoringStateChanged()
     {
-        if (!mixerOpen) return;
+        SyncReverbShortcutAppearance();
+        if (!drawerOpen) return;
         SyncMixerFromMonitoring();
         SyncMixerMeterTimer();
-    }
-
-    private void SyncMixerFromMonitoring()
-    {
-        syncingMixer = true;
-        try
-        {
-            if (boundMonitoring is null)
-            {
-                monitoringToggle.IsOn = false;
-                monitoringToggle.IsEnabled = false;
-                monitoringHintText.Visibility = Visibility.Collapsed;
-                SyncMixerMuteIcons();
-                UpdateMixerMeterStateLabel();
-                return;
-            }
-
-            double bgm = boundMonitoring.BgmVolume;
-            if (Math.Abs(bgmSlider.Value - bgm) > 0.05) bgmSlider.Value = bgm;
-            bgmValueText.Text = $"{Math.Round(bgm):0}%";
-            if (bgm > 0.5) lastNonZeroBgmVolume = bgm;
-
-            double vocal = boundMonitoring.VocalVolume;
-            if (Math.Abs(vocalSlider.Value - vocal) > 0.05) vocalSlider.Value = vocal;
-            vocalValueText.Text = $"{Math.Round(vocal):0}%";
-            if (vocal > 0.5) lastNonZeroVocalVolume = vocal;
-
-            bool toggleOn = boundMonitoring.IsMonitoringActive || boundMonitoring.IsStarting;
-            if (monitoringToggle.IsOn != toggleOn) monitoringToggle.IsOn = toggleOn;
-            monitoringToggle.IsEnabled = boundMonitoring.CanToggleMonitoring;
-
-            SyncMixerMuteIcons();
-            UpdateMixerMeterStateLabel();
-        }
-        finally
-        {
-            syncingMixer = false;
-        }
-    }
-
-    private void SyncMixerMuteIcons()
-    {
-        double bgm = boundMonitoring?.BgmVolume ?? bgmSlider.Value;
-        double vocal = boundMonitoring?.VocalVolume ?? vocalSlider.Value;
-
-        if (bgm <= 0.5)
-        {
-            bgmMuteIcon.Glyph = "\uE74F";
-            ToolTipService.SetToolTip(bgmMuteButton, "取消静音伴奏");
-            AutomationProperties.SetName(bgmMuteButton, "恢复伴奏音量");
-        }
-        else
-        {
-            bgmMuteIcon.Glyph = bgm <= 33 ? "\uE993" : bgm <= 66 ? "\uE994" : "\uE995";
-            ToolTipService.SetToolTip(bgmMuteButton, "静音伴奏");
-            AutomationProperties.SetName(bgmMuteButton, "静音伴奏");
-        }
-
-        if (vocal <= 0.5)
-        {
-            vocalMuteIcon.Glyph = "\uEC54";
-            ToolTipService.SetToolTip(vocalMuteButton, "取消静音人声");
-            AutomationProperties.SetName(vocalMuteButton, "恢复人声音量");
-        }
-        else
-        {
-            vocalMuteIcon.Glyph = "\uE720";
-            ToolTipService.SetToolTip(vocalMuteButton, "静音人声");
-            AutomationProperties.SetName(vocalMuteButton, "静音人声");
-        }
-    }
-
-    private void UpdateMixerMeterStateLabel()
-    {
-        if (boundMonitoring is null)
-        {
-            micLevelStateText.Text = "待机";
-            micLevelStateText.Foreground = mixerSecondaryTextBrush;
-            ToolTipService.SetToolTip(micLevelStateText, null);
-            monitoringHintText.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        bool isActive = boundMonitoring.IsMonitoringActive;
-        string statusText = boundMonitoring.StatusText;
-        bool isCaution = !isActive && !boundMonitoring.IsEnumerating && !boundMonitoring.IsStarting
-            && (boundMonitoring.SelectedInput is null
-                || boundMonitoring.SelectedOutput is null
-                || statusText.Contains("无法", StringComparison.Ordinal)
-                || statusText.Contains("占用", StringComparison.Ordinal)
-                || statusText.Contains("请先", StringComparison.Ordinal)
-                || statusText.Contains("失败", StringComparison.Ordinal)
-                || statusText.Contains("已停止（", StringComparison.Ordinal)
-                || statusText.Contains("独占返听已关闭", StringComparison.Ordinal));
-
-        string shortState = boundMonitoring.IsMonitoringActive ? "耳返"
-            : boundMonitoring.IsStarting ? "准备"
-            : boundMonitoring.IsEnumerating ? "扫描"
-            : boundMonitoring.IsMeterCapturing ? "试麦"
-            : boundMonitoring.SelectedInput is null ? "无麦"
-            : boundMonitoring.SelectedOutput is null ? "无输出"
-            : statusText.Contains("占用", StringComparison.Ordinal) ? "被占用"
-            : statusText.Contains("无法访问", StringComparison.Ordinal) ? "无权限"
-            : statusText.Contains("请先停止", StringComparison.Ordinal) || statusText.Contains("独占返听已关闭", StringComparison.Ordinal) ? "需停播"
-            : isCaution ? "异常"
-            : "待机";
-
-        micLevelStateText.Text = shortState;
-        micLevelStateText.Foreground = isCaution ? mixerCautionTextBrush : mixerSecondaryTextBrush;
-        ToolTipService.SetToolTip(micLevelStateText, (isActive || isCaution) && !string.IsNullOrWhiteSpace(statusText) ? statusText : null);
-
-        if (isCaution && !string.IsNullOrWhiteSpace(statusText))
-        {
-            monitoringHintText.Text = statusText;
-            monitoringHintText.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            monitoringHintText.Visibility = Visibility.Collapsed;
-        }
-    }
-
-    private void SyncMixerMeterTimer()
-    {
-        bool shouldRun = IsLoaded && mixerOpen && boundMonitoring is not null
-            && (boundMonitoring.IsMeterCapturing || mixerSmoothedLevel > 0.002);
-        if (shouldRun)
-        {
-            if (!mixerMeterTimer.IsEnabled) mixerMeterTimer.Start();
-        }
-        else
-        {
-            StopMixerMeterTimer(resetMeter: true);
-        }
-        UpdateMixerMeterStateLabel();
-    }
-
-    private void StopMixerMeterTimer(bool resetMeter)
-    {
-        if (mixerMeterTimer.IsEnabled) mixerMeterTimer.Stop();
-        if (resetMeter)
-        {
-            mixerSmoothedLevel = 0;
-            micLevelBar.Value = 0;
-            micLevelPercentText.Text = "0%";
-        }
-    }
-
-    private void OnMixerMeterTick(object? sender, object e)
-    {
-        if (!mixerOpen || boundMonitoring is null)
-        {
-            StopMixerMeterTimer(resetMeter: true);
-            return;
-        }
-
-        bool capturing = boundMonitoring.IsMeterCapturing;
-        double raw = capturing ? boundMonitoring.ReadNormalizedLevel() : 0;
-        mixerSmoothedLevel = raw >= mixerSmoothedLevel ? raw : Math.Max(raw, mixerSmoothedLevel * 0.84);
-        if (mixerSmoothedLevel < 0.004) mixerSmoothedLevel = 0;
-
-        double percent = Math.Clamp(mixerSmoothedLevel * 100.0, 0, 100);
-        micLevelBar.Value = percent;
-        micLevelPercentText.Text = $"{Math.Round(percent):0}%";
-
-        if (!capturing && mixerSmoothedLevel <= 0)
-        {
-            mixerMeterTimer.Stop();
-            UpdateMixerMeterStateLabel();
-        }
-    }
-
-    private void OnMixerBgmSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
-    {
-        bgmValueText.Text = $"{Math.Round(e.NewValue):0}%";
-        if (syncingMixer) return;
-        Interact();
-        if (e.NewValue > 0.5) lastNonZeroBgmVolume = e.NewValue;
-        if (boundMonitoring is not null) boundMonitoring.BgmVolume = e.NewValue;
-        SyncMixerMuteIcons();
-    }
-
-    private void OnMixerVocalSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
-    {
-        vocalValueText.Text = $"{Math.Round(e.NewValue):0}%";
-        if (syncingMixer) return;
-        Interact();
-        if (e.NewValue > 0.5) lastNonZeroVocalVolume = e.NewValue;
-        if (boundMonitoring is not null) boundMonitoring.VocalVolume = e.NewValue;
-        SyncMixerMuteIcons();
-    }
-
-    private void OnMixerBgmMuteClicked(object sender, RoutedEventArgs e)
-    {
-        Interact();
-        double current = boundMonitoring?.BgmVolume ?? bgmSlider.Value;
-        double next;
-        if (current > 0.5)
-        {
-            lastNonZeroBgmVolume = current;
-            next = 0;
-        }
-        else
-        {
-            next = Math.Clamp(lastNonZeroBgmVolume > 0.5 ? lastNonZeroBgmVolume : 60, 1, 100);
-        }
-        if (boundMonitoring is not null) boundMonitoring.BgmVolume = next;
-        else bgmSlider.Value = next;
-        SyncMixerMuteIcons();
-    }
-
-    private void OnMixerVocalMuteClicked(object sender, RoutedEventArgs e)
-    {
-        Interact();
-        double current = boundMonitoring?.VocalVolume ?? vocalSlider.Value;
-        double next;
-        if (current > 0.5)
-        {
-            lastNonZeroVocalVolume = current;
-            next = 0;
-        }
-        else
-        {
-            next = Math.Clamp(lastNonZeroVocalVolume > 0.5 ? lastNonZeroVocalVolume : 20, 1, 100);
-        }
-        if (boundMonitoring is not null) boundMonitoring.VocalVolume = next;
-        else vocalSlider.Value = next;
-        SyncMixerMuteIcons();
-    }
-
-    private async void OnMixerMonitoringToggled(object sender, RoutedEventArgs e)
-    {
-        if (syncingMixer || boundMonitoring is null) return;
-        Interact();
-        bool desired = monitoringToggle.IsOn;
-        await boundMonitoring.SetMonitoringEnabledAsync(desired);
-        if (boundMonitoring is not null && mixerOpen
-            && monitoringToggle.IsOn != (boundMonitoring.IsMonitoringActive || boundMonitoring.IsStarting))
-        {
-            DispatcherQueue.TryEnqueue(() => { if (mixerOpen) SyncMixerFromMonitoring(); });
-        }
     }
 
     private void ConfigureFluentToolbarStyles()
@@ -663,18 +266,15 @@ internal sealed class SingingView : UserControl, IDisposable
         Start.Style = Application.Current.Resources["AccentButtonStyle"] as Style;
 
         // 无外圈标准 Fluent 透明图标按钮（参考 Windows Media Player 底栏）
-        var subtleNormal = new SolidColorBrush(Colors.Transparent);
-        var subtleHover = new SolidColorBrush(Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF));
-        var subtlePressed = new SolidColorBrush(Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF));
         var subtleDisabled = new SolidColorBrush(Colors.Transparent);
         var transparentBrush = new SolidColorBrush(Colors.Transparent);
 
-        foreach (var button in new[] { Back, Next, LyricsButton, MixerButton })
-            ApplyFluentIconButtonResources(button, subtleNormal, subtleHover, subtlePressed, subtleDisabled, transparentBrush);
+        foreach (var button in new[] { Back, Next, ReverbShortcutButton, LyricsButton, MixerButton, DrawerOverflowButton })
+            ApplyFluentIconButtonResources(button, subtleNormalBrush, subtleHoverBrush, subtlePressedBrush, subtleDisabled, transparentBrush);
 
         ApplyFluentIconButtonResources(
             ExitButton,
-            subtleNormal,
+            subtleNormalBrush,
             new SolidColorBrush(Color.FromArgb(0x36, 0xE8, 0x11, 0x23)),
             new SolidColorBrush(Color.FromArgb(0x24, 0xE8, 0x11, 0x23)),
             subtleDisabled,
@@ -733,33 +333,44 @@ internal sealed class SingingView : UserControl, IDisposable
 
     private static AcrylicBrush Material() => new()
     {
-        TintColor = Windows.UI.Color.FromArgb(255, 28, 28, 32), TintOpacity = .35,
+        TintColor = Color.FromArgb(255, 28, 28, 32), TintOpacity = .35,
         TintLuminosityOpacity = .5, AlwaysUseFallback = false,
-        FallbackColor = Windows.UI.Color.FromArgb(255, 48, 48, 52)
+        FallbackColor = Color.FromArgb(255, 48, 48, 52)
     };
+
     private static Button FluentIconButton(string glyph, string name)
     {
-        var button = new Button { Width = 38, Height = 38, Padding = new Thickness(0), CornerRadius = new CornerRadius(6),
-            Content = new FontIcon { Glyph = glyph, FontSize = 16 } };
+        var button = new Button
+        {
+            Width = 38, Height = 38, Padding = new Thickness(0), CornerRadius = new CornerRadius(6),
+            Content = new FontIcon { Glyph = glyph, FontSize = 16 }
+        };
         AutomationProperties.SetName(button, name); ToolTipService.SetToolTip(button, name);
         return button;
     }
+
     private static Button PrimaryPlayButton(string glyph, string name)
     {
-        var button = new Button { Width = 44, Height = 44, Padding = new Thickness(0), CornerRadius = new CornerRadius(22),
-            Content = new FontIcon { Glyph = glyph, FontSize = 18 } };
+        var button = new Button
+        {
+            Width = 44, Height = 44, Padding = new Thickness(0), CornerRadius = new CornerRadius(22),
+            Content = new FontIcon { Glyph = glyph, FontSize = 18 }
+        };
         AutomationProperties.SetName(button, name); ToolTipService.SetToolTip(button, name);
         return button;
     }
+
     public void Interact() { lastInteraction = Environment.TickCount64; toolbar.Visibility = Visibility.Visible; toolbarBackdrop.Visibility = Visibility.Visible; lyricsStage.SetChromeVisible(true); }
+
     private void RefreshVisibility()
     {
-        bool visible = !active || pinned || dragging || keyboardInControls || mixerOpen || Environment.TickCount64 - lastInteraction < 3000;
+        bool visible = !active || pinned || dragging || keyboardInControls || drawerOpen || Environment.TickCount64 - lastInteraction < 3000;
         var vis = visible ? Visibility.Visible : Visibility.Collapsed;
         toolbar.Visibility = vis;
         toolbarBackdrop.Visibility = vis;
         lyricsStage.SetChromeVisible(visible);
     }
+
     internal void UpdateSongInfo(string title, string artist)
     {
         songTitleText.Text = title;
@@ -768,22 +379,23 @@ internal sealed class SingingView : UserControl, IDisposable
         songArtistText.Text = hasArtist ? artist : "";
         songArtistText.Visibility = hasArtist ? Visibility.Visible : Visibility.Collapsed;
     }
+
     public void SetActive(bool value)
     {
         active = value; dragging = keyboardInControls = false;
-        if (!value) CloseMixerFlyout();
+        if (!value) CloseDrawer(immediate: true);
         else SyncMixerFromMonitoring();
         lyricsStage.SetActive(value && lyricsStage.Visibility == Visibility.Visible);
         if (value) { Interact(); Back.Focus(FocusState.Programmatic); }
     }
+
     internal void UpdateLyricsPresentation(bool showLyricsStage, string songKey, string title, string artist,
         string album, string? coverUrl, uint? dominantArgb, string? rawLyrics, string? translationLyrics,
-        string? rawFormat, Vesper.Core.ParsedLyrics lyrics, int offsetMs, bool loadingLyrics, double durationSeconds)
+        string? rawFormat, ParsedLyrics lyrics, int offsetMs, bool loadingLyrics, double durationSeconds)
     {
         Video.Visibility = showLyricsStage ? Visibility.Collapsed : Visibility.Visible;
         if (showLyricsStage) firstFrame.Visibility = Visibility.Collapsed;
         lyricsStage.Visibility = showLyricsStage ? Visibility.Visible : Visibility.Collapsed;
-        LyricsButton.Visibility = showLyricsStage ? Visibility.Visible : Visibility.Collapsed;
         if (showLyricsStage)
         {
             lyricsStage.SetSong(songKey, title, artist, album, coverUrl, dominantArgb, rawLyrics,
@@ -796,6 +408,7 @@ internal sealed class SingingView : UserControl, IDisposable
             lyricsStage.SetActive(false);
         }
     }
+
     internal void UpdateState(bool hasSong, bool preparing, bool ready, bool paused, int pending, string message, bool canSeek)
     {
         bool resumed = wasPaused && !paused && ready && !preparing;
@@ -827,6 +440,7 @@ internal sealed class SingingView : UserControl, IDisposable
         }
         RefreshVisibility();
     }
+
     internal void UpdateTime(TimeSpan position, TimeSpan length)
     {
         syncing = true;
@@ -843,6 +457,7 @@ internal sealed class SingingView : UserControl, IDisposable
         }
         finally { syncing = false; }
     }
+
     private static string Format(TimeSpan value) => value.TotalHours >= 1 ? value.ToString(@"h\:mm\:ss") : value.ToString(@"m\:ss");
 
     internal async Task PresentFrameAsync(Microsoft.UI.Xaml.Media.Imaging.BitmapImage? image)
@@ -869,6 +484,7 @@ internal sealed class SingingView : UserControl, IDisposable
         expansion.TranslateX = origin.X + origin.Width / 2 - hostSize.Width / 2;
         expansion.TranslateY = origin.Y + origin.Height / 2 - hostSize.Height / 2;
     }
+
     internal async Task ExpandAsync(Rect origin, Size hostSize)
     {
         PrepareExpansion(origin, hostSize);
@@ -876,8 +492,11 @@ internal sealed class SingingView : UserControl, IDisposable
         var storyboard = new Storyboard(); transition = storyboard;
         foreach (var pair in new[] { ("ScaleX", 1d), ("ScaleY", 1d), ("TranslateX", 0d), ("TranslateY", 0d) })
         {
-            var animation = new DoubleAnimation { To = pair.Item2, Duration = TimeSpan.FromMilliseconds(260),
-                EnableDependentAnimation = true, EasingFunction = new ExponentialEase { EasingMode = EasingMode.EaseOut, Exponent = 4.5 } };
+            var animation = new DoubleAnimation
+            {
+                To = pair.Item2, Duration = TimeSpan.FromMilliseconds(260),
+                EnableDependentAnimation = true, EasingFunction = new ExponentialEase { EasingMode = EasingMode.EaseOut, Exponent = 4.5 }
+            };
             Storyboard.SetTarget(animation, expansion); Storyboard.SetTargetProperty(animation, pair.Item1); storyboard.Children.Add(animation);
         }
         var fade = new DoubleAnimation
@@ -896,6 +515,7 @@ internal sealed class SingingView : UserControl, IDisposable
             if (ReferenceEquals(transition, storyboard)) ResetTransition();
         }
     }
+
     internal async Task CollapseAsync(Rect target, Size hostSize)
     {
         ResetTransition();
@@ -930,6 +550,7 @@ internal sealed class SingingView : UserControl, IDisposable
             if (ReferenceEquals(transition, storyboard)) ResetTransition();
         }
     }
+
     internal void ResetTransition()
     {
         transition?.Stop(); transition = null;
@@ -939,9 +560,14 @@ internal sealed class SingingView : UserControl, IDisposable
         expansion.ScaleX = expansion.ScaleY = 1; expansion.TranslateX = expansion.TranslateY = 0;
         Opacity = 1; layout.CornerRadius = new CornerRadius(0);
     }
+
     public void Dispose()
     {
         timer.Stop();
+        drawerSearchCancellation?.Cancel();
+        drawerSearchCancellation?.Dispose();
+        drawerSearchCancellation = null;
+        CloseDrawer(immediate: true);
         UnbindMonitoring();
         ResetTransition();
         lyricsStage.Dispose();
