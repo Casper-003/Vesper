@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.Windows.Storage.Pickers;
 using Windows.Storage;
 using Windows.Storage.FileProperties;
 using Vesper.Core;
@@ -21,6 +22,49 @@ public sealed partial class MainWindow
     private AdditionalSongSources Sources => additionalSources ??= new(lookupHttp, SongLookup, lyricsLookup);
     internal Task<IReadOnlyList<SongMatch>> SearchSongSourcesAsync(string title, CancellationToken token) => Sources.SearchMetadata(title, token);
     internal Task<SongMetadata> GetSongSourceMetadataAsync(SongMatch match, CancellationToken token) => Sources.GetMetadata(match, token);
+
+    internal async Task<bool> AssociateLocalInstrumentalAsync(string songId)
+    {
+        if (closed || viewModel.ReadOnly) return false;
+        var picker = new FileOpenPicker(AppWindow.Id) { CommitButtonText = "关联伴奏" };
+        foreach (string ext in new[] { ".flac", ".wav", ".mp3", ".m4a", ".ogg", ".opus", ".ape", ".wma", ".aac", ".mp4", ".mkv", ".webm" })
+            picker.FileTypeFilter.Add(ext);
+
+        var picked = await picker.PickSingleFileAsync();
+        if (closed || picked is null || string.IsNullOrWhiteSpace(picked.Path) || !File.Exists(picked.Path))
+            return false;
+
+        string chosenPath = Path.GetFullPath(picked.Path);
+        await viewModel.SaveSongAudioPreferencesAsync(songId, audio => audio with
+        {
+            ManualInstrumentalPath = chosenPath,
+            AutoInstrumentalDismissed = false,
+            PreferredSource = AccompanimentSourceKind.ManualLocal,
+            RememberedAccompanimentOn = true
+        }, "已关联本地伴奏");
+
+        OnSongAudioPreferencesMutated(songId, enableAccompaniment: true, chosenPath);
+        return true;
+    }
+
+    internal async Task<bool> ClearLocalInstrumentalAsync(string songId)
+    {
+        if (closed || viewModel.ReadOnly) return false;
+        await viewModel.SaveSongAudioPreferencesAsync(songId, audio => audio with
+        {
+            ManualInstrumentalPath = null,
+            AutoInstrumentalDismissed = true,
+            PreferredSource = audio.PreferredSource is AccompanimentSourceKind.ManualLocal or AccompanimentSourceKind.AutoLocal
+                ? AccompanimentSourceKind.Auto
+                : audio.PreferredSource,
+            RememberedAccompanimentOn = audio.PreferredSource is AccompanimentSourceKind.AudioTrack or AccompanimentSourceKind.Channel
+                ? audio.RememberedAccompanimentOn
+                : false
+        }, "已解除伴奏关联");
+
+        OnSongAudioPreferencesMutated(songId, enableAccompaniment: false, null);
+        return true;
+    }
     private AutomaticSongLookup AutomaticLookup => automaticLookup ??= new(Sources.SearchMetadata, Sources.GetMetadata,
         (title, token) => Sources.SearchLyrics(title, token), Sources.SearchLyricsWithArtist);
     private readonly HashSet<string> videoLookups = [];

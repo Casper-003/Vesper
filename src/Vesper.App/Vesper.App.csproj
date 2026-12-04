@@ -18,6 +18,7 @@
     <SelfContained>true</SelfContained>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>Assets\Vesper.ico</ApplicationIcon>
     <VersionPrefix>0.1.0</VersionPrefix>
     <VersionSuffix>beta.1</VersionSuffix>
@@ -29,8 +30,11 @@
     <Description>面向 Windows 的本地家庭 KTV 软件</Description>
     <RepositoryUrl>https://github.com/Casper-003/Vesper</RepositoryUrl>
     <PackageLicenseExpression>AGPL-3.0-or-later</PackageLicenseExpression>
+    <Microsoft_AI_DirectML_SkipDebugLayerCopy>true</Microsoft_AI_DirectML_SkipDebugLayerCopy>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="FFmpeg.AutoGen" Version="8.1.0" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.24.4" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2705" />
     <ProjectReference Include="../Vesper.Core/Vesper.Core.csproj" />
@@ -43,9 +47,20 @@
     <None Include="Assets\VesperMono.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="Assets\VesperLogo.svg" />
     <None Include="Assets\VesperLogo.png" />
+    <None Include="..\..\local-data\ffmpeg\$(RuntimeIdentifier)\*.dll"
+          Link="ffmpeg\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+    <None Update="ThirdParty\FFmpeg.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="ThirdParty\folia-major.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="ThirdParty\ONNXRuntime.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="ThirdParty\DirectML.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="..\..\LICENSE" Link="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="EnsureFfmpegNativeBinaries" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('..\..\local-data\ffmpeg\$(RuntimeIdentifier)\avcodec-62.dll')"
+           Text="Missing FFmpeg native DLLs for $(RuntimeIdentifier). Run: pwsh -File scripts/fetch-ffmpeg.ps1 -Architectures x64,arm64" />
+  </Target>
   <Target Name="AddUnpackagedWinUiOutputsToPublish"
           AfterTargets="ComputeResolvedFilesToPublishList"
           Condition="'$(WindowsPackageType)' == 'None' and '$(EnableMsixTooling)' != 'true'">

@@ -97,6 +97,13 @@ if (-not (Test-Path $foliaEntry)) {
     throw "Missing FoliaStage bundle at '$foliaEntry'. Run scripts/build-folia-stage.ps1 first."
 }
 
+$archKeys = ($targets | ForEach-Object { $_.Key })
+Write-Host "Ensuring FFmpeg LGPL binaries ($($archKeys -join ', '))..."
+& (Join-Path $PSScriptRoot 'fetch-ffmpeg.ps1') -Architectures $archKeys
+if ($LASTEXITCODE -ne 0) {
+    throw "fetch-ffmpeg.ps1 failed with exit code $LASTEXITCODE."
+}
+
 if (-not $SkipChecks) {
     Write-Host 'Running Vesper.Core.Checks (Release)...'
     dotnet run --project $checksProj -c Release -- /nr:false
@@ -118,9 +125,19 @@ $requiredFiles = @(
     'Assets\Vesper.ico',
     'Assets\VesperMono.ico',
     'Assets\FoliaStage\vesper-stage.html',
+    'ThirdParty\FFmpeg.LICENSE.txt',
     'ThirdParty\folia-major.LICENSE.txt',
     'ThirdParty\Lyricify.Lyrics.Helper.LICENSE.txt',
-    'ThirdParty\ToolGood.Words.LICENSE.txt'
+    'ThirdParty\SoundTouch.Net.LICENSE.txt',
+    'ThirdParty\ToolGood.Words.LICENSE.txt',
+    'ThirdParty\ONNXRuntime.LICENSE.txt',
+    'ThirdParty\DirectML.LICENSE.txt',
+    'onnxruntime.dll',
+    'DirectML.dll',
+    'ffmpeg\avutil-60.dll',
+    'ffmpeg\swresample-6.dll',
+    'ffmpeg\avcodec-62.dll',
+    'ffmpeg\avformat-62.dll'
 )
 
 $results = [System.Collections.Generic.List[pscustomobject]]::new()
@@ -169,7 +186,7 @@ foreach ($target in $targets) {
         throw "Unexpected Vesper.App.exe ProductVersion '$productVersion' in $($target.Rid) (expected prefix '$Version')."
     }
 
-    foreach ($peName in @('Vesper.App.exe', 'Microsoft.UI.Xaml.dll')) {
+    foreach ($peName in @('Vesper.App.exe', 'Microsoft.UI.Xaml.dll', 'onnxruntime.dll', 'DirectML.dll', 'ffmpeg\avcodec-62.dll')) {
         $pePath = Join-Path $stageDir $peName
         $machine = Get-PeMachine $pePath
         if ($machine -ne $target.ExpectedPeMachine) {

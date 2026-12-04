@@ -31,7 +31,8 @@ public sealed partial class MainWindow : Window
     private Windows.UI.Color appliedAccent;
     private int themeSignals, themeRepaints;
     private readonly DispatcherTimer audioPreferenceSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    private (double Bgm, double Vocal, VocalReverbPreset ReverbPreset, double ReverbIntensity, bool HowlingProtection) savedAudioPrefs;
+    private (double Bgm, double Vocal, VocalReverbPreset ReverbPreset, double ReverbIntensity, bool HowlingProtection,
+        string InputId, string OutputId, MonitoringMode Mode) savedAudioPrefs;
     private nint taskbarIconHandle;
     private nint titleBarIconHandle;
     private bool windowActive = true;
@@ -65,13 +66,16 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
         SetTitleBar(AppTitleBar);
+        InitializeWin10WindowChrome();
         InitializeBrowserCardTransition();
         ApplyWindowIcons();
+        monitoring = new MonitoringPanel(preferences, () => viewModel.Queue.Current is not null || preview?.SongId is not null
+            || singingEntryRequested || previewEntryRequested);
         InitializePreview();
         InitializeSinging(preferences);
-        monitoring = new MonitoringPanel(preferences, () => viewModel.Queue.Current is not null || preview.SongId is not null
-            || singingEntryRequested || previewEntryRequested);
-        savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume, monitoring.ReverbPreset, monitoring.ReverbIntensity, monitoring.HowlingProtectionEnabled);
+        InitializeSeparation(preferences);
+        savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume, monitoring.ReverbPreset, monitoring.ReverbIntensity,
+            monitoring.HowlingProtectionEnabled, monitoring.PreferredInputId, monitoring.PreferredOutputId, monitoring.SelectedMode);
         SyncPlaybackVolumes(force: true);
         UpdateSettingsAudioDiagnostics();
         audioPreferenceSaveTimer.Tick += (_, _) =>
@@ -113,7 +117,7 @@ public sealed partial class MainWindow : Window
             SavePreferences();
         });
         systemUi.ColorValuesChanged += OnSystemColorsChanged;
-        Closed += (_, _) => { closed = true; DisposeTrayIcon(); DisposeWindowIcons(); ResetBrowserCardTransition(); responsivenessTrace?.Dispose(); systemUi.ColorValuesChanged -= OnSystemColorsChanged; CloseSearchPresentation(); CloseQueuePresentation(); CloseOverviewScrollbars(); CloseLibraryPresentation(); };
+        Closed += (_, _) => { closed = true; DisposeWin10WindowChrome(); DisposeTrayIcon(); DisposeWindowIcons(); ResetBrowserCardTransition(); responsivenessTrace?.Dispose(); systemUi.ColorValuesChanged -= OnSystemColorsChanged; CloseSearchPresentation(); CloseQueuePresentation(); CloseOverviewScrollbars(); CloseLibraryPresentation(); };
         Activated += (_, args) =>
         {
             windowActive = args.WindowActivationState != WindowActivationState.Deactivated;
@@ -127,9 +131,14 @@ public sealed partial class MainWindow : Window
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         if (Navigation.SettingsItem is NavigationViewItem settingsItem) settingsItem.Content = "设置";
-        ApplyTheme(); UpdateTitleLayout();
+        ApplyTheme(); UpdateTitleLayout(); SyncWin10BridgeBounds();
         if (IsIsolatedUiCheck()) PageLoading.Visibility = Visibility.Collapsed;
         else if (!canSave && Environment.GetEnvironmentVariable("VESPER_PAGE_CHECK_PATH") is not { Length: > 0 }) PreferenceNotice.IsOpen = true;
+        if (Environment.GetEnvironmentVariable("VESPER_CHROME_CHECK_PATH") is { Length: > 0 } chromeCheckPath)
+        {
+            if (!libraryInitialized) { libraryInitialized = true; await RunWindowChromeChecksAsync(chromeCheckPath); }
+            return;
+        }
         if (Environment.GetEnvironmentVariable("VESPER_COLOR_CHECK_PATH") is { Length: > 0 } colorCheckPath)
         {
             if (!libraryInitialized) { libraryInitialized = true; await RunColorChecksAsync(colorCheckPath); }
@@ -277,7 +286,8 @@ public sealed partial class MainWindow : Window
         SyncPlaybackVolumes();
         UpdateSettingsAudioDiagnostics();
         UpdateTrayIconState();
-        var current = (monitoring.BgmVolume, monitoring.VocalVolume, monitoring.ReverbPreset, monitoring.ReverbIntensity, monitoring.HowlingProtectionEnabled);
+        var current = (monitoring.BgmVolume, monitoring.VocalVolume, monitoring.ReverbPreset, monitoring.ReverbIntensity,
+            monitoring.HowlingProtectionEnabled, monitoring.PreferredInputId, monitoring.PreferredOutputId, monitoring.SelectedMode);
         if (ready && current != savedAudioPrefs)
         {
             savedAudioPrefs = current;
@@ -311,17 +321,24 @@ public sealed partial class MainWindow : Window
         SettingsAudioOutputText.Text = monitoring.IsEnumerating ? "正在扫描…"
             : monitoring.SelectedOutput is { } output ? $"{output.Name}（共 {monitoring.OutputDevices.Count} 台）" : "未检测到输出设备";
         SettingsAudioModeText.Text = monitoring.SelectedMode == MonitoringMode.Exclusive
-            ? "WASAPI 独占模式" : "WASAPI 共享低延迟";
+            ? "WASAPI 独占混音" : "WASAPI 共享低延迟";
         if (monitoring.RunningInfo is { } info)
         {
-            double inMs = info.InputPeriod * 1000d / Math.Max(1, info.InputRate);
             double outMs = info.OutputPeriod * 1000d / Math.Max(1, info.OutputRate);
-            string rawTag = info.Raw ? " · RAW" : "";
-            SettingsAudioEngineText.Text = $"输入 {info.InputRate} Hz / {info.InputPeriod} 帧（{inMs:F1} ms） · 输出 {info.OutputRate} Hz / {info.OutputPeriod} 帧（{outMs:F1} ms）{rawTag} · 采集中断 {monitoring.CaptureDiscontinuities} / 输出缺帧 {monitoring.OutputShortages}";
+            string rawTag = info.Exclusive ? " · 独占" : info.Raw ? " · RAW" : "";
+            if (info.InputPeriod > 0)
+            {
+                double inMs = info.InputPeriod * 1000d / Math.Max(1, info.InputRate);
+                SettingsAudioEngineText.Text = $"输入 {info.InputRate} Hz / {info.InputPeriod} 帧（{inMs:F1} ms） · 输出 {info.OutputRate} Hz / {info.OutputPeriod} 帧（{outMs:F1} ms）{rawTag} · 采集中断 {monitoring.CaptureDiscontinuities} / 输出缺帧 {monitoring.OutputShortages}";
+            }
+            else
+            {
+                SettingsAudioEngineText.Text = $"音频输出运行中 · 输出 {info.OutputRate} Hz / {info.OutputPeriod} 帧（{outMs:F1} ms）{rawTag}";
+            }
         }
         else
         {
-            SettingsAudioEngineText.Text = "未运行（开启耳返后显示实际采样率与硬件周期）";
+            SettingsAudioEngineText.Text = "未运行（开启耳返或播放音频后显示实际采样率与硬件周期）";
         }
 
         SettingsAudioModeNote.Text = monitoring.UsageText;
@@ -341,7 +358,8 @@ public sealed partial class MainWindow : Window
         {
             Directory.CreateDirectory(Path.GetDirectoryName(preferencesPath)!);
             string temporary = preferencesPath + ".tmp";
-            savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume, monitoring.ReverbPreset, monitoring.ReverbIntensity, monitoring.HowlingProtectionEnabled);
+            savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume, monitoring.ReverbPreset, monitoring.ReverbIntensity,
+                monitoring.HowlingProtectionEnabled, monitoring.PreferredInputId, monitoring.PreferredOutputId, monitoring.SelectedMode);
             File.WriteAllText(temporary, JsonSerializer.Serialize(new ShellPreferences(Navigation.IsPaneOpen,
                 SystemAccent.IsChecked == true, viewModel.HideUnavailable, SeekDuringSingingSwitch.IsOn,
                 LinkRightPanels: LinkRightPanelsSwitch.IsOn, 0.382,
@@ -356,7 +374,17 @@ public sealed partial class MainWindow : Window
                 SingingReturnKey: SingingKeyBindings.ToStorageName(singingKeyBindings.ReturnKey),
                 SingingPreviousKey: SingingKeyBindings.ToStorageName(singingKeyBindings.PreviousKey),
                 SingingNextKey: SingingKeyBindings.ToStorageName(singingKeyBindings.NextKey),
-                SingingPauseKey: SingingKeyBindings.ToStorageName(singingKeyBindings.PauseKey))));
+                SingingPauseKey: SingingKeyBindings.ToStorageName(singingKeyBindings.PauseKey),
+                ShowSingingAccompanimentShortcut: SingingShortcutAccompanimentCheck.IsChecked == true,
+                ShowSingingKeyShiftShortcut: SingingShortcutKeyShiftCheck.IsChecked == true,
+                SelectedInputDeviceId: monitoring.PreferredInputId,
+                SelectedOutputDeviceId: monitoring.PreferredOutputId,
+                AudioMode: monitoring.SelectedMode == MonitoringMode.Exclusive ? "Exclusive" : "LowLatency",
+                SeparationModelId: separationCoordinator?.SelectedModelId ?? SeparationModelCatalog.Default.Id,
+                AutoPreSeparateNextSong: separationCoordinator?.AutoPreSeparateNextSong ?? false,
+                SeparatedCacheLimitGb: separationCoordinator?.CacheLimitGb ?? SeparationCacheLimits.DefaultCacheLimitGb,
+                SeparatedCacheDirectory: customSeparatedCacheDirectory,
+                ArtworkCacheLimitMb: artworkCacheLimitMb)));
             File.Move(temporary, preferencesPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -401,6 +429,7 @@ public sealed partial class MainWindow : Window
         {
             _ = monitoring.EnsureDevicesLoadedAsync();
             UpdateSettingsAudioDiagnostics();
+            RefreshSettingsCacheAndModelUi();
         }
         else
         {
@@ -442,6 +471,11 @@ public sealed partial class MainWindow : Window
         Root.UpdateLayout();
         double scale = Root.XamlRoot.RasterizationScale;
         ApplyWindowMinimumSize(scale);
+        if (singingVisible)
+        {
+            AppWindow.TitleBar.SetDragRectangles([]);
+            return;
+        }
         double left = HistoryArea.TransformToVisual(Root).TransformPoint(default).X + HistoryArea.ActualWidth;
         double right = Root.ActualWidth - AppWindow.TitleBar.RightInset / scale;
         var regions = new List<RectInt32>();

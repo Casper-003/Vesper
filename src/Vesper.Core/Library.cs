@@ -5,8 +5,10 @@ namespace Vesper.Core;
 public sealed record Song(string Id, string Title, List<string> Sources)
 {
     public List<string> KnownSources { get; init; } = [];
+    public List<string> AutoInstrumentalPaths { get; init; } = [];
     public string Artist => "未知艺人";
     public string? AvailablePath => Sources.FirstOrDefault(File.Exists);
+    public string? AvailableAutoInstrumentalPath => AutoInstrumentalPaths.FirstOrDefault(File.Exists);
     public bool IsAvailable => AvailablePath is not null;
 }
 

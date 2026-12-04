@@ -11,4 +11,14 @@ public sealed record ShellPreferences(bool PaneOpen = true, bool SystemAccent = 
     string SingingReturnKey = "Back",
     string SingingPreviousKey = "PageUp",
     string SingingNextKey = "PageDown",
-    string SingingPauseKey = "Space");
+    string SingingPauseKey = "Space",
+    bool ShowSingingAccompanimentShortcut = true,
+    bool ShowSingingKeyShiftShortcut = false,
+    string SelectedInputDeviceId = "",
+    string SelectedOutputDeviceId = "",
+    string AudioMode = "LowLatency",
+    string SeparationModelId = "kara_2",
+    bool AutoPreSeparateNextSong = false,
+    int SeparatedCacheLimitGb = 2,
+    string SeparatedCacheDirectory = "",
+    int ArtworkCacheLimitMb = 512);

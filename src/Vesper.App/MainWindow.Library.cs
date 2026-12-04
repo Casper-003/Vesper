@@ -192,7 +192,11 @@ public sealed partial class MainWindow
         }
         int previousCount = viewModel.Queue.Pending.Count;
         viewModel.AddToQueue(song);
-        if (viewModel.Queue.Pending.Count > previousCount) ShowQueueAdded(song, origin);
+        if (viewModel.Queue.Pending.Count > previousCount)
+        {
+            ShowQueueAdded(song, origin);
+            MaybeScheduleQueuePreSeparation();
+        }
     }
 
     private void OnSongRowLoaded(object sender, RoutedEventArgs e)

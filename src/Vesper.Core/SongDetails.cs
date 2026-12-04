@@ -16,6 +16,22 @@ public sealed record MusicArtistCredit(string Name, string Role = "performer", I
 
 public sealed record SongCorrections(string Title, string Artist, string Album, DateTimeOffset ModifiedAt);
 
+public enum AccompanimentMode { Original = 0, Accompaniment = 1, GuideVocal25 = 2 }
+public enum AccompanimentSourceKind { Auto = 0, ManualLocal = 1, AutoLocal = 2, AudioTrack = 3, Channel = 4, AiCache = 5 }
+public enum StereoChannelMode { Stereo = 0, LeftOnly = 1, RightOnly = 2 }
+
+public sealed record SongAudioPreferences(
+    string? ManualInstrumentalPath = null,
+    bool AutoInstrumentalDismissed = false,
+    AccompanimentSourceKind PreferredSource = AccompanimentSourceKind.Auto,
+    int? PreferredOriginalTrackIndex = null,
+    int? PreferredAccompanimentTrackIndex = null,
+    StereoChannelMode PreferredChannelMode = StereoChannelMode.Stereo,
+    bool? RememberedAccompanimentOn = null,
+    bool RememberKeyShift = false,
+    int SavedSemitones = 0,
+    AccompanimentMode? PreferredAccompanimentTier = null);
+
 // 资料与扫描得到的文件记录分开保存，扫描快照不能覆盖用户刚刚完成的修正。
 public sealed record SongDetails(SongMetadata? Local = null, SongMetadata? Online = null,
     SongCorrections? Corrections = null, MusicVideoMatch? Video = null, SongLyrics? OnlineLyrics = null, SongLookupState? Lookup = null)
@@ -24,6 +40,7 @@ public sealed record SongDetails(SongMetadata? Local = null, SongMetadata? Onlin
     public string LocalResolution { get; init; } = "";
     public SongAssetState? Assets { get; init; }
     public SongVideoLookupState? VideoLookup { get; init; }
+    public SongAudioPreferences? Audio { get; init; }
     public int LyricsOffsetMs { get; init; }
     public bool LyricsManualOverride { get; init; }
     public SongMetadata Effective(string fallbackTitle)
@@ -118,6 +135,7 @@ public sealed record SongDetails(SongMetadata? Local = null, SongMetadata? Onlin
         LocalResolution = LocalResolution.Length > 0 ? LocalResolution : other.LocalResolution,
         Assets = Assets ?? other.Assets,
         VideoLookup = VideoLookup ?? other.VideoLookup,
+        Audio = Audio ?? other.Audio,
         LyricsOffsetMs = LyricsOffsetMs != 0 ? LyricsOffsetMs : other.LyricsOffsetMs,
         LyricsManualOverride = LyricsManualOverride || other.LyricsManualOverride
     };

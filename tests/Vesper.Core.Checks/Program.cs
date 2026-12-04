@@ -149,6 +149,8 @@ try
     Check(roundTripPrefs is { HideUnavailable: false, SingingExitKey: "F10", SingingReturnKey: "B", SingingPreviousKey: "Left", SingingNextKey: "Right", SingingPauseKey: "P" },
         "设置中的隐藏不可用选项与自定义演唱快捷键均可保存并恢复");
     await LibraryScanChecks.RunAsync(root, Check);
+    await LocalInstrumentalMatcherChecks.RunAsync(root, Check);
+    AudioEngineCoreChecks.Run(Check);
     await FavoriteChecks.RunAsync(root, Check);
     await SongDetailsChecks.RunAsync(root, Check);
     ListCoverChecks.Run(Check);
@@ -172,6 +174,7 @@ try
     await AdditionalSourceChecks.RunAsync(Check);
     await AdditionalSourceCancellationChecks.RunAsync(Check);
     await AdditionalSourceCacheBoundChecks.RunAsync(Check);
+    await Vesper.Core.Checks.SeparationCoreChecks.RunAsync(root, Check);
     LyricsDisplayChecks.Run(Check);
     await OverviewChecks.RunAsync(root, Check);
     MatroskaChecks.Run(Check);

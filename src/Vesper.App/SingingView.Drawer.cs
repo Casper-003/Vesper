@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Vesper.App.Audio;
 using Vesper.Core;
 using Windows.Foundation;
 using Windows.System;
@@ -24,9 +25,37 @@ internal enum SingingDrawerTab
 }
 
 internal sealed record SingingToolbarShortcuts(
+    bool ShowAccompaniment = true,
+    bool ShowKeyShift = false,
     bool ShowLyrics = true,
     bool ShowMixer = true,
     bool ShowReverb = false);
+
+internal sealed record SingingAudioSnapshot(
+    string? SongId,
+    bool HasSong,
+    bool ReadOnly,
+    AccompanimentMode AccompanimentMode,
+    AccompanimentSourceKind ActiveSourceKind,
+    bool HasExternalInstrumental,
+    string? ExternalInstrumentalName,
+    bool ExternalIsManual,
+    IReadOnlyList<FfmpegAudioTrackInfo> Tracks,
+    int ActiveTrackIndex,
+    StereoChannelMode ChannelMode,
+    int KeyShiftSemitones,
+    bool RememberKeyShift,
+    bool IsUsingCompatibilityFallback,
+    string FallbackReason,
+    bool SupportsThreeTierGuide = false,
+    bool HasAiCache = false,
+    string? AiCachedModelId = null,
+    bool AiCacheMatchesSelectedModel = false,
+    string SelectedModelId = "kara_2",
+    string SelectedModelShortLabel = "KTV 留和声 (KARA_2)",
+    double SelectedModelSizeMb = 50.3,
+    bool IsSelectedModelDownloaded = false,
+    SeparationJobProgress? ActiveSeparationJob = null);
 
 internal sealed record SingingLyricsSnapshot(
     string? SongId,
@@ -70,6 +99,8 @@ internal sealed partial class SingingView
     private readonly StackPanel tabStrip = new() { Orientation = Orientation.Horizontal, Spacing = 14, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button closeDrawerButton = CreateDrawerHeaderIconButton("\uE711", "关闭面板");
 
+    private readonly CheckBox shortcutAccompanimentCheck = new() { Content = "原/伴唱", IsChecked = true };
+    private readonly CheckBox shortcutKeyShiftCheck = new() { Content = "升降调", IsChecked = false };
     private readonly CheckBox shortcutLyricsCheck = new() { Content = "歌词与效果", IsChecked = true };
     private readonly CheckBox shortcutMixerCheck = new() { Content = "调音", IsChecked = true };
     private readonly CheckBox shortcutReverbCheck = new() { Content = "混响（一键切换预设）", IsChecked = false };
@@ -107,7 +138,90 @@ internal sealed partial class SingingView
         Visibility = Visibility.Collapsed
     };
 
-    // Tuning tab controls
+    // Tuning tab controls — 4B Accompaniment & Key Shift + 4A/4A+ Volume, Monitoring, Reverb
+    private readonly List<string> tuningCardTitles = [];
+    private readonly Border fallbackBanner = new()
+    {
+        Visibility = Visibility.Collapsed,
+        CornerRadius = new CornerRadius(6),
+        Padding = new Thickness(10, 8, 10, 8),
+        BorderThickness = new Thickness(1),
+        BorderBrush = new SolidColorBrush(Color.FromArgb(0x60, 0xFC, 0xE1, 0x00)),
+        Background = new SolidColorBrush(Color.FromArgb(0x1E, 0xFC, 0xE1, 0x00))
+    };
+    private readonly TextBlock fallbackReasonText = new()
+    {
+        FontSize = 11.5,
+        TextWrapping = TextWrapping.Wrap,
+        Foreground = new SolidColorBrush(MixerCautionTextColor)
+    };
+
+    private readonly Button accompOffButton = new() { Content = "伴唱", HorizontalAlignment = HorizontalAlignment.Stretch, Height = 30, Padding = new Thickness(0), FontSize = 12, CornerRadius = new CornerRadius(4) };
+    private readonly Button accompGuideButton = new() { Content = "弱导唱 25%", HorizontalAlignment = HorizontalAlignment.Stretch, Height = 30, Padding = new Thickness(0), FontSize = 11.5, CornerRadius = new CornerRadius(4), Visibility = Visibility.Collapsed };
+    private readonly Button accompOrigButton = new() { Content = "原唱", HorizontalAlignment = HorizontalAlignment.Stretch, Height = 30, Padding = new Thickness(0), FontSize = 12, CornerRadius = new CornerRadius(4) };
+    private readonly ColumnDefinition accompGuideCol = new() { Width = new GridLength(0) };
+    private readonly TextBlock accompSourceBadgeText = new() { FontSize = 11.5, Foreground = new SolidColorBrush(MixerSecondaryTextColor), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
+    private readonly Grid trackSelectorRow = new() { ColumnSpacing = 8, Visibility = Visibility.Collapsed };
+    private readonly ComboBox audioTrackCombo = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly Dictionary<StereoChannelMode, Button> channelButtons = [];
+    private readonly TextBlock localInstrumentalNameText = new() { FontSize = 11.5, Foreground = new SolidColorBrush(MixerSecondaryTextColor), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button associateInstrumentalButton = new() { Content = "关联伴奏", FontSize = 11.5, Padding = new Thickness(8, 3, 8, 3), MinHeight = 0, CornerRadius = new CornerRadius(5) };
+    private readonly Button clearInstrumentalButton = new() { Content = "解除", FontSize = 11.5, Padding = new Thickness(8, 3, 8, 3), MinHeight = 0, CornerRadius = new CornerRadius(5), Visibility = Visibility.Collapsed };
+
+    private readonly TextBlock aiStatusText = new() { FontSize = 11.5, Foreground = new SolidColorBrush(MixerSecondaryTextColor), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 2, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button generateAiButton = new() { Content = "一键生成伴奏", FontSize = 11.5, Padding = new Thickness(9, 4, 9, 4), MinHeight = 0, CornerRadius = new CornerRadius(5) };
+    private readonly Button switchToAiButton = new() { Content = "切至 AI 伴奏", FontSize = 11.5, Padding = new Thickness(8, 4, 8, 4), MinHeight = 0, CornerRadius = new CornerRadius(5), Visibility = Visibility.Collapsed };
+    private readonly Button regenerateAiButton = new() { Content = "用当前模型重新生成", FontSize = 11.5, Padding = new Thickness(8, 4, 8, 4), MinHeight = 0, CornerRadius = new CornerRadius(5), Visibility = Visibility.Collapsed };
+    private readonly Border inlineDownloadConfirmPanel = new()
+    {
+        Visibility = Visibility.Collapsed,
+        CornerRadius = new CornerRadius(6),
+        Padding = new Thickness(10, 8, 10, 8),
+        BorderThickness = new Thickness(1),
+        BorderBrush = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
+        Background = new SolidColorBrush(Color.FromArgb(0x16, 0x00, 0x00, 0x00))
+    };
+    private readonly TextBlock inlineDownloadConfirmText = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(MixerSecondaryTextColor) };
+    private readonly Button confirmDownloadAiButton = new() { Content = "确认下载并分离", FontSize = 11.5, Padding = new Thickness(10, 4, 10, 4), MinHeight = 0, CornerRadius = new CornerRadius(5) };
+    private readonly Button cancelDownloadConfirmButton = new() { Content = "取消", FontSize = 11.5, Padding = new Thickness(8, 4, 8, 4), MinHeight = 0, CornerRadius = new CornerRadius(5) };
+    private readonly StackPanel aiProgressPanel = new() { Spacing = 5, Visibility = Visibility.Collapsed };
+    private readonly ProgressBar aiProgressBar = new() { Minimum = 0, Maximum = 100, Value = 0, Height = 4, CornerRadius = new CornerRadius(2), VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock aiProgressText = new() { FontSize = 11.5, Foreground = new SolidColorBrush(MixerSecondaryTextColor), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button cancelAiButton = new() { Content = "取消", FontSize = 11.5, Padding = new Thickness(8, 3, 8, 3), MinHeight = 0, CornerRadius = new CornerRadius(5) };
+
+    private readonly TextBlock accompHintText = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(MixerSecondaryTextColor), Visibility = Visibility.Collapsed };
+
+    private readonly Button keyShiftMinusButton = new() { Content = "-1", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, Padding = new Thickness(4, 5, 4, 5), FontSize = 12, MinWidth = 0, CornerRadius = new CornerRadius(6) };
+    private readonly TextBlock keyShiftReadoutText = new() { FontFamily = new FontFamily("Consolas"), FontSize = 13, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Text = "原调 (0)" };
+    private readonly Button keyShiftResetButton = new() { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, Padding = new Thickness(4, 5, 4, 5), MinWidth = 0, CornerRadius = new CornerRadius(6) };
+    private readonly Button keyShiftPlusButton = new() { Content = "+1", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, Padding = new Thickness(4, 5, 4, 5), FontSize = 12, MinWidth = 0, CornerRadius = new CornerRadius(6) };
+    private readonly ToggleSwitch rememberKeyShiftToggle = new() { MinWidth = 0, Padding = new Thickness(0), OnContent = "", OffContent = "", VerticalAlignment = VerticalAlignment.Center };
+
+    private SingingAudioSnapshot currentAudioSnapshot = new(null, false, false, AccompanimentMode.Original, AccompanimentSourceKind.Auto, false, null, false, [], -1, StereoChannelMode.Stereo, 0, false, false, "");
+    private bool syncingAudioControls;
+    private bool awaitingDownloadConfirm;
+    private bool awaitingConfirmForceRegenerate;
+    private string? lastAudioSnapshotSongId;
+
+    internal IReadOnlyList<string> TuningCardTitles => tuningCardTitles;
+    internal bool IsCompatibilityFallbackBannerVisible => fallbackBanner.Visibility == Visibility.Visible;
+    internal TextBlock KeyShiftValueReadout => keyShiftReadoutText;
+    internal Button KeyShiftMinusButton => keyShiftMinusButton;
+    internal Button KeyShiftPlusButton => keyShiftPlusButton;
+    internal Button KeyShiftResetButton => keyShiftResetButton;
+    internal ToggleSwitch RememberKeyShiftToggle => rememberKeyShiftToggle;
+    internal Button AccompanimentOffButton => accompOffButton;
+    internal Button AccompanimentGuideButton => accompGuideButton;
+    internal Button AccompanimentOriginalButton => accompOrigButton;
+    internal Button GenerateAiButton => generateAiButton;
+    internal Button ConfirmDownloadAiButton => confirmDownloadAiButton;
+    internal Button CancelAiButton => cancelAiButton;
+    internal Button RegenerateAiButton => regenerateAiButton;
+    internal ProgressBar AiProgressBar => aiProgressBar;
+    internal TextBlock AiStatusText => aiStatusText;
+    internal Border InlineDownloadConfirmPanel => inlineDownloadConfirmPanel;
+
+    // Tuning tab controls (volume, monitoring, reverb)
     private readonly Button bgmMuteButton = CreateMixerMuteButton("静音伴奏");
     private readonly FontIcon bgmMuteIcon = new() { Glyph = "\uE994", FontSize = 15 };
     private readonly TextBlock bgmValueText = CreateTabularText("60%", 12.5, FontWeights.SemiBold, 38);
@@ -258,6 +372,17 @@ internal sealed partial class SingingView
     public event Func<string, string, string, double, CancellationToken, Task<IReadOnlyList<MainWindow.LyricsCandidateOption>>>? LyricsSearchRequested;
     public event Func<string, int, Task>? LyricsOffsetChanged;
     public event Func<string, LyricsCandidate, int, Task>? ApplyLyricsCandidateRequested;
+    public event Action? AccompanimentShortcutClicked;
+    public event Action<AccompanimentMode>? AccompanimentModeChanged;
+    public event Action<int>? AudioTrackChanged;
+    public event Action<StereoChannelMode>? ChannelModeChanged;
+    public event Action<int>? KeyShiftChanged;
+    public event Action<bool>? RememberKeyShiftChanged;
+    public event Action? AssociateInstrumentalRequested;
+    public event Action? ClearInstrumentalRequested;
+    public event Action<bool>? GenerateAiAccompanimentRequested;
+    public event Action? CancelAiAccompanimentRequested;
+    public event Action? SwitchToAiAccompanimentRequested;
 
     private void InitializeDrawerOverlay()
     {
@@ -330,6 +455,8 @@ internal sealed partial class SingingView
     private void BuildSettingsTabContent()
     {
         var customizeBody = new StackPanel { Spacing = 8 };
+        customizeBody.Children.Add(shortcutAccompanimentCheck);
+        customizeBody.Children.Add(shortcutKeyShiftCheck);
         customizeBody.Children.Add(shortcutLyricsCheck);
         customizeBody.Children.Add(shortcutMixerCheck);
         customizeBody.Children.Add(shortcutReverbCheck);
@@ -342,6 +469,10 @@ internal sealed partial class SingingView
             Margin = new Thickness(0, 4, 0, 0)
         });
 
+        shortcutAccompanimentCheck.Checked += OnShortcutCheckChanged;
+        shortcutAccompanimentCheck.Unchecked += OnShortcutCheckChanged;
+        shortcutKeyShiftCheck.Checked += OnShortcutCheckChanged;
+        shortcutKeyShiftCheck.Unchecked += OnShortcutCheckChanged;
         shortcutLyricsCheck.Checked += OnShortcutCheckChanged;
         shortcutLyricsCheck.Unchecked += OnShortcutCheckChanged;
         shortcutMixerCheck.Checked += OnShortcutCheckChanged;
@@ -565,16 +696,268 @@ internal sealed partial class SingingView
         vocalMuteButton.Content = vocalMuteIcon;
         AutomationProperties.SetName(monitoringToggle, "实时人声耳返");
         AutomationProperties.SetName(micLevelBar, "麦克风实时电平");
+        tuningCardTitles.Clear();
 
         var content = new StackPanel { Spacing = 10, Padding = new Thickness(0, 0, 6, 4) };
 
-        // 1. Volume card
+        // 0. Compatibility fallback notice (collapsed unless playing via MediaPlayer fallback)
+        var fallbackStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        fallbackStack.Children.Add(new FontIcon { Glyph = "\uE7BA", FontSize = 13.5, Foreground = mixerCautionTextBrush, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) });
+        fallbackStack.Children.Add(fallbackReasonText);
+        fallbackBanner.Child = fallbackStack;
+        content.Children.Add(fallbackBanner);
+
+        // 1. Original / Accompaniment card
+        var accompBody = new StackPanel { Spacing = 8 };
+        var accompSegmentHost = new Border
+        {
+            Padding = new Thickness(3),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF)),
+            Background = new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF))
+        };
+        var accompSegmentGrid = new Grid { ColumnSpacing = 4 };
+        accompSegmentGrid.ColumnDefinitions.Add(new ColumnDefinition());
+        accompSegmentGrid.ColumnDefinitions.Add(accompGuideCol);
+        accompSegmentGrid.ColumnDefinitions.Add(new ColumnDefinition());
+        AutomationProperties.SetName(accompOffButton, "切换为纯伴奏或伴唱");
+        AutomationProperties.SetName(accompGuideButton, "切换为弱导唱 25%");
+        AutomationProperties.SetName(accompOrigButton, "切换为原唱");
+        accompOffButton.Click += (_, _) =>
+        {
+            if (syncingAudioControls) return;
+            Interact();
+            bool hasOption = currentAudioSnapshot.SupportsThreeTierGuide
+                || currentAudioSnapshot.HasAiCache
+                || currentAudioSnapshot.HasExternalInstrumental
+                || currentAudioSnapshot.Tracks.Count >= 2
+                || currentAudioSnapshot.ChannelMode != StereoChannelMode.Stereo;
+            if (!hasOption)
+            {
+                accompHintText.Text = "暂无可用伴奏：可点击下方「一键生成伴奏」、切换左/右声道或关联本地伴奏。";
+                accompHintText.Visibility = Visibility.Visible;
+                return;
+            }
+            AccompanimentModeChanged?.Invoke(AccompanimentMode.Accompaniment);
+        };
+        accompGuideButton.Click += (_, _) => { if (!syncingAudioControls) { Interact(); AccompanimentModeChanged?.Invoke(AccompanimentMode.GuideVocal25); } };
+        accompOrigButton.Click += (_, _) => { if (!syncingAudioControls) { Interact(); AccompanimentModeChanged?.Invoke(AccompanimentMode.Original); } };
+        accompSegmentGrid.Children.Add(accompOffButton);
+        Grid.SetColumn(accompGuideButton, 1);
+        accompSegmentGrid.Children.Add(accompGuideButton);
+        Grid.SetColumn(accompOrigButton, 2);
+        accompSegmentGrid.Children.Add(accompOrigButton);
+        accompSegmentHost.Child = accompSegmentGrid;
+        accompBody.Children.Add(accompSegmentHost);
+
+        // AI Accompaniment inline generation & status section
+        Style? accentStyle = Application.Current?.Resources.TryGetValue("AccentButtonStyle", out object? aObj) == true ? aObj as Style : null;
+        Style? subtleStyle = Application.Current?.Resources.TryGetValue("SubtleButtonStyle", out object? sObj) == true ? sObj as Style : null;
+        if (accentStyle is not null) confirmDownloadAiButton.Style = accentStyle;
+        if (subtleStyle is not null)
+        {
+            associateInstrumentalButton.Style = subtleStyle;
+            clearInstrumentalButton.Style = subtleStyle;
+            generateAiButton.Style = subtleStyle;
+            switchToAiButton.Style = subtleStyle;
+            regenerateAiButton.Style = subtleStyle;
+            cancelDownloadConfirmButton.Style = subtleStyle;
+            cancelAiButton.Style = subtleStyle;
+        }
+
+        void TriggerAiGeneration(bool forceRegen)
+        {
+            Interact();
+            if (!currentAudioSnapshot.HasSong || currentAudioSnapshot.IsUsingCompatibilityFallback) return;
+            if (!currentAudioSnapshot.IsSelectedModelDownloaded)
+            {
+                awaitingDownloadConfirm = true;
+                awaitingConfirmForceRegenerate = forceRegen;
+                UpdateAudioState(currentAudioSnapshot);
+                return;
+            }
+            awaitingDownloadConfirm = false;
+            GenerateAiAccompanimentRequested?.Invoke(forceRegen);
+        }
+
+        generateAiButton.Click += (_, _) => TriggerAiGeneration(forceRegen: false);
+        regenerateAiButton.Click += (_, _) => TriggerAiGeneration(forceRegen: true);
+        switchToAiButton.Click += (_, _) => { Interact(); SwitchToAiAccompanimentRequested?.Invoke(); };
+        confirmDownloadAiButton.Click += (_, _) =>
+        {
+            Interact();
+            bool regen = awaitingConfirmForceRegenerate;
+            awaitingDownloadConfirm = false;
+            UpdateAudioState(currentAudioSnapshot);
+            GenerateAiAccompanimentRequested?.Invoke(regen);
+        };
+        cancelDownloadConfirmButton.Click += (_, _) =>
+        {
+            Interact();
+            awaitingDownloadConfirm = false;
+            UpdateAudioState(currentAudioSnapshot);
+        };
+        cancelAiButton.Click += (_, _) => { Interact(); CancelAiAccompanimentRequested?.Invoke(); };
+
+        var aiActionRow = new Grid { ColumnSpacing = 6 };
+        aiActionRow.ColumnDefinitions.Add(new ColumnDefinition());
+        aiActionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        aiActionRow.Children.Add(aiStatusText);
+        var aiButtonsStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        aiButtonsStack.Children.Add(switchToAiButton);
+        aiButtonsStack.Children.Add(regenerateAiButton);
+        aiButtonsStack.Children.Add(generateAiButton);
+        Grid.SetColumn(aiButtonsStack, 1);
+        aiActionRow.Children.Add(aiButtonsStack);
+        accompBody.Children.Add(aiActionRow);
+
+        var confirmBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right };
+        confirmBtns.Children.Add(cancelDownloadConfirmButton);
+        confirmBtns.Children.Add(confirmDownloadAiButton);
+        var confirmStack = new StackPanel { Spacing = 8 };
+        confirmStack.Children.Add(inlineDownloadConfirmText);
+        confirmStack.Children.Add(confirmBtns);
+        inlineDownloadConfirmPanel.Child = confirmStack;
+        accompBody.Children.Add(inlineDownloadConfirmPanel);
+
+        var progressRow = new Grid { ColumnSpacing = 8 };
+        progressRow.ColumnDefinitions.Add(new ColumnDefinition());
+        progressRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        progressRow.Children.Add(aiProgressText);
+        Grid.SetColumn(cancelAiButton, 1);
+        progressRow.Children.Add(cancelAiButton);
+        aiProgressPanel.Children.Add(progressRow);
+        aiProgressPanel.Children.Add(aiProgressBar);
+        accompBody.Children.Add(aiProgressPanel);
+
+        trackSelectorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        trackSelectorRow.ColumnDefinitions.Add(new ColumnDefinition());
+        trackSelectorRow.Children.Add(new TextBlock { Text = "音轨", FontSize = 12, Foreground = mixerSecondaryTextBrush, VerticalAlignment = VerticalAlignment.Center });
+        audioTrackCombo.SelectionChanged += (_, _) =>
+        {
+            if (syncingAudioControls) return;
+            if (audioTrackCombo.SelectedItem is FfmpegAudioTrackInfo track)
+            {
+                Interact();
+                AudioTrackChanged?.Invoke(track.StreamIndex);
+            }
+        };
+        Grid.SetColumn(audioTrackCombo, 1);
+        trackSelectorRow.Children.Add(audioTrackCombo);
+        accompBody.Children.Add(trackSelectorRow);
+
+        var channelHost = new Border
+        {
+            Padding = new Thickness(3),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF)),
+            Background = new SolidColorBrush(Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF))
+        };
+        var channelGrid = new Grid { ColumnSpacing = 4 };
+        (StereoChannelMode Mode, string Label)[] channels =
+        [
+            (StereoChannelMode.Stereo, "立体声"),
+            (StereoChannelMode.LeftOnly, "左声道"),
+            (StereoChannelMode.RightOnly, "右声道")
+        ];
+        for (int i = 0; i < channels.Length; i++)
+        {
+            channelGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            (StereoChannelMode chMode, string label) = channels[i];
+            var btn = new Button
+            {
+                Content = label,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Height = 28,
+                Padding = new Thickness(0),
+                FontSize = 11.5,
+                CornerRadius = new CornerRadius(4)
+            };
+            AutomationProperties.SetName(btn, label);
+            btn.Click += (_, _) => { if (!syncingAudioControls) { Interact(); ChannelModeChanged?.Invoke(chMode); } };
+            Grid.SetColumn(btn, i);
+            channelGrid.Children.Add(btn);
+            channelButtons[chMode] = btn;
+        }
+        channelHost.Child = channelGrid;
+        accompBody.Children.Add(channelHost);
+
+        associateInstrumentalButton.Click += (_, _) => { Interact(); AssociateInstrumentalRequested?.Invoke(); };
+        clearInstrumentalButton.Click += (_, _) => { Interact(); ClearInstrumentalRequested?.Invoke(); };
+
+        var localRow = new Grid { ColumnSpacing = 6 };
+        localRow.ColumnDefinitions.Add(new ColumnDefinition());
+        localRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        localRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        localRow.Children.Add(localInstrumentalNameText);
+        Grid.SetColumn(associateInstrumentalButton, 1); localRow.Children.Add(associateInstrumentalButton);
+        Grid.SetColumn(clearInstrumentalButton, 2); localRow.Children.Add(clearInstrumentalButton);
+        accompBody.Children.Add(localRow);
+        accompBody.Children.Add(accompHintText);
+        tuningCardTitles.Add("原 / 伴唱");
+        content.Children.Add(CreateDrawerCard("\uE8D6", "原 / 伴唱", accompBody, headerRight: accompSourceBadgeText));
+
+        // 2. Key Shift card
+        var keyShiftBody = new StackPanel { Spacing = 8 };
+        var keyRow = new Grid { ColumnSpacing = 6 };
+        keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.6, GridUnitType.Star) });
+        keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        keyShiftResetButton.Content = keyShiftReadoutText;
+        ToolTipService.SetToolTip(keyShiftResetButton, "点击恢复原调 (0)");
+        AutomationProperties.SetName(keyShiftMinusButton, "降一调");
+        AutomationProperties.SetName(keyShiftResetButton, "恢复原调");
+        AutomationProperties.SetName(keyShiftPlusButton, "升一调");
+        keyShiftMinusButton.Click += (_, _) =>
+        {
+            if (syncingAudioControls) return;
+            Interact();
+            KeyShiftChanged?.Invoke(Math.Clamp(currentAudioSnapshot.KeyShiftSemitones - 1, PitchShiftProcessor.MinSemitones, PitchShiftProcessor.MaxSemitones));
+        };
+        keyShiftResetButton.Click += (_, _) =>
+        {
+            if (syncingAudioControls) return;
+            Interact();
+            KeyShiftChanged?.Invoke(0);
+        };
+        keyShiftPlusButton.Click += (_, _) =>
+        {
+            if (syncingAudioControls) return;
+            Interact();
+            KeyShiftChanged?.Invoke(Math.Clamp(currentAudioSnapshot.KeyShiftSemitones + 1, PitchShiftProcessor.MinSemitones, PitchShiftProcessor.MaxSemitones));
+        };
+        keyRow.Children.Add(keyShiftMinusButton);
+        Grid.SetColumn(keyShiftResetButton, 1); keyRow.Children.Add(keyShiftResetButton);
+        Grid.SetColumn(keyShiftPlusButton, 2); keyRow.Children.Add(keyShiftPlusButton);
+        keyShiftBody.Children.Add(keyRow);
+
+        var rememberRow = new Grid { ColumnSpacing = 12 };
+        rememberRow.ColumnDefinitions.Add(new ColumnDefinition());
+        rememberRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        rememberRow.Children.Add(new TextBlock { Text = "记住本曲音调", FontSize = 12.5, Foreground = mixerSecondaryTextBrush, VerticalAlignment = VerticalAlignment.Center });
+        AutomationProperties.SetName(rememberKeyShiftToggle, "记住本曲音调");
+        rememberKeyShiftToggle.Toggled += (_, _) =>
+        {
+            if (syncingAudioControls) return;
+            Interact();
+            RememberKeyShiftChanged?.Invoke(rememberKeyShiftToggle.IsOn);
+        };
+        Grid.SetColumn(rememberKeyShiftToggle, 1);
+        rememberRow.Children.Add(rememberKeyShiftToggle);
+        keyShiftBody.Children.Add(rememberRow);
+        tuningCardTitles.Add("伴奏升降调");
+        content.Children.Add(CreateDrawerCard("\uEC4F", "伴奏升降调", keyShiftBody));
+
+        // 3. Volume card
         var volumeBody = new StackPanel { Spacing = 10 };
         volumeBody.Children.Add(BuildVolumeRow("伴奏", bgmValueText, bgmMuteButton, bgmSlider));
         volumeBody.Children.Add(BuildVolumeRow("人声", vocalValueText, vocalMuteButton, vocalSlider));
+        tuningCardTitles.Add("音量");
         content.Children.Add(CreateDrawerCard("\uE767", "音量", volumeBody));
 
-        // 2. Ear-return & howling protection card
+        // 4. Ear-return & howling protection card
         var monitoringBody = new StackPanel { Spacing = 8 };
         var meterRow = new Grid { ColumnSpacing = 10, VerticalAlignment = VerticalAlignment.Center };
         meterRow.ColumnDefinitions.Add(new ColumnDefinition());
@@ -602,9 +985,10 @@ internal sealed partial class SingingView
         Grid.SetColumn(drawerHowlingToggle, 1);
         howlingRow.Children.Add(drawerHowlingToggle);
         monitoringBody.Children.Add(howlingRow);
+        tuningCardTitles.Add("耳返与防护");
         content.Children.Add(CreateDrawerCard("\uE7F6", "耳返与防护", monitoringBody, headerRight: monitoringToggle));
 
-        // 3. Reverb card
+        // 5. Reverb card
         var reverbBody = new StackPanel { Spacing = 10 };
         var presetHost = new Border
         {
@@ -649,6 +1033,7 @@ internal sealed partial class SingingView
         Grid.SetColumn(drawerReverbSlider, 1);
         intensityRow.Children.Add(drawerReverbSlider);
         reverbBody.Children.Add(intensityRow);
+        tuningCardTitles.Add("人声混响");
         content.Children.Add(CreateDrawerCard("\uE93E", "人声混响", reverbBody, headerRight: drawerReverbValueText));
 
         tuningTabScroll.Content = content;
@@ -802,6 +1187,8 @@ internal sealed partial class SingingView
     internal void ApplyToolbarShortcuts(SingingToolbarShortcuts shortcuts)
     {
         currentShortcuts = shortcuts;
+        AccompanimentShortcutButton.Visibility = shortcuts.ShowAccompaniment ? Visibility.Visible : Visibility.Collapsed;
+        KeyShiftShortcutButton.Visibility = shortcuts.ShowKeyShift ? Visibility.Visible : Visibility.Collapsed;
         LyricsButton.Visibility = shortcuts.ShowLyrics ? Visibility.Visible : Visibility.Collapsed;
         MixerButton.Visibility = shortcuts.ShowMixer ? Visibility.Visible : Visibility.Collapsed;
         ReverbShortcutButton.Visibility = shortcuts.ShowReverb ? Visibility.Visible : Visibility.Collapsed;
@@ -810,6 +1197,8 @@ internal sealed partial class SingingView
         syncingShortcuts = true;
         try
         {
+            shortcutAccompanimentCheck.IsChecked = shortcuts.ShowAccompaniment;
+            shortcutKeyShiftCheck.IsChecked = shortcuts.ShowKeyShift;
             shortcutLyricsCheck.IsChecked = shortcuts.ShowLyrics;
             shortcutMixerCheck.IsChecked = shortcuts.ShowMixer;
             shortcutReverbCheck.IsChecked = shortcuts.ShowReverb;
@@ -818,6 +1207,7 @@ internal sealed partial class SingingView
 
         SyncToolbarButtonStates();
         SyncReverbShortcutAppearance();
+        SyncAudioShortcutAppearance();
     }
 
     private void OnShortcutCheckChanged(object sender, RoutedEventArgs e)
@@ -825,11 +1215,246 @@ internal sealed partial class SingingView
         if (syncingShortcuts) return;
         Interact();
         var next = new SingingToolbarShortcuts(
+            ShowAccompaniment: shortcutAccompanimentCheck.IsChecked == true,
+            ShowKeyShift: shortcutKeyShiftCheck.IsChecked == true,
             ShowLyrics: shortcutLyricsCheck.IsChecked == true,
             ShowMixer: shortcutMixerCheck.IsChecked == true,
             ShowReverb: shortcutReverbCheck.IsChecked == true);
         ApplyToolbarShortcuts(next);
         ToolbarShortcutsChanged?.Invoke(next);
+    }
+
+    internal void UpdateAudioState(SingingAudioSnapshot snapshot)
+    {
+        if (!string.Equals(lastAudioSnapshotSongId, snapshot.SongId, StringComparison.Ordinal))
+        {
+            lastAudioSnapshotSongId = snapshot.SongId;
+            awaitingDownloadConfirm = false;
+        }
+        if (snapshot.IsSelectedModelDownloaded || snapshot.ActiveSeparationJob?.IsActive == true)
+            awaitingDownloadConfirm = false;
+
+        currentAudioSnapshot = snapshot;
+        syncingAudioControls = true;
+        try
+        {
+            fallbackBanner.Visibility = snapshot.IsUsingCompatibilityFallback ? Visibility.Visible : Visibility.Collapsed;
+            fallbackReasonText.Text = string.IsNullOrWhiteSpace(snapshot.FallbackReason)
+                ? "当前文件使用系统兼容解码，暂不支持升降调与独占混音"
+                : snapshot.FallbackReason;
+
+            Style? accentStyle = Application.Current?.Resources.TryGetValue("AccentButtonStyle", out object? aObj) == true ? aObj as Style : null;
+            Style? subtleStyle = Application.Current?.Resources.TryGetValue("SubtleButtonStyle", out object? sObj) == true ? sObj as Style : null;
+
+            bool isAccomp = snapshot.AccompanimentMode != AccompanimentMode.Original;
+            bool canControls = snapshot.HasSong && !snapshot.IsUsingCompatibilityFallback;
+            bool hasAccompOption = snapshot.SupportsThreeTierGuide || snapshot.HasAiCache
+                || snapshot.HasExternalInstrumental || snapshot.Tracks.Count >= 2 || snapshot.ChannelMode != StereoChannelMode.Stereo;
+
+            if (snapshot.SupportsThreeTierGuide)
+            {
+                accompGuideCol.Width = new GridLength(1, GridUnitType.Star);
+                accompGuideButton.Visibility = Visibility.Visible;
+                accompOffButton.Content = "纯伴奏";
+                accompGuideButton.Content = "弱导唱 25%";
+                accompOrigButton.Content = "原唱";
+                accompOffButton.IsEnabled = canControls;
+                accompGuideButton.IsEnabled = canControls;
+                accompOrigButton.IsEnabled = snapshot.HasSong;
+                accompOffButton.Style = snapshot.AccompanimentMode == AccompanimentMode.Accompaniment ? accentStyle : subtleStyle;
+                accompGuideButton.Style = snapshot.AccompanimentMode == AccompanimentMode.GuideVocal25 ? accentStyle : subtleStyle;
+                accompOrigButton.Style = snapshot.AccompanimentMode == AccompanimentMode.Original ? accentStyle : subtleStyle;
+            }
+            else
+            {
+                accompGuideCol.Width = new GridLength(0);
+                accompGuideButton.Visibility = Visibility.Collapsed;
+                accompOffButton.Content = "伴唱";
+                accompOrigButton.Content = "原唱";
+                accompOffButton.IsEnabled = canControls;
+                accompOrigButton.IsEnabled = snapshot.HasSong;
+                accompOffButton.Style = isAccomp ? accentStyle : subtleStyle;
+                accompOrigButton.Style = !isAccomp ? accentStyle : subtleStyle;
+            }
+
+            accompSourceBadgeText.Text = snapshot.IsUsingCompatibilityFallback ? "兼容模式"
+                : !snapshot.HasSong ? "无歌曲"
+                : snapshot.AccompanimentMode == AccompanimentMode.GuideVocal25 ? "弱导唱 25%"
+                : !isAccomp ? "原唱"
+                : snapshot.ActiveSourceKind switch
+                {
+                    AccompanimentSourceKind.ManualLocal => "手动伴奏",
+                    AccompanimentSourceKind.AutoLocal => "自动匹配",
+                    AccompanimentSourceKind.AudioTrack => "多音轨",
+                    AccompanimentSourceKind.Channel => snapshot.ChannelMode == StereoChannelMode.LeftOnly ? "左声道" : "右声道",
+                    AccompanimentSourceKind.AiCache => "AI 伴奏",
+                    _ => "伴唱"
+                };
+
+            var job = snapshot.ActiveSeparationJob;
+            bool jobActive = job is { IsActive: true };
+            bool canRunAi = canControls && !snapshot.ReadOnly && !jobActive;
+
+            if (jobActive && job is not null)
+            {
+                aiProgressPanel.Visibility = Visibility.Visible;
+                aiProgressBar.Value = Math.Clamp(job.Progress01 * 100.0, 0, 100);
+                aiProgressText.Text = job.StatusText;
+                cancelAiButton.IsEnabled = true;
+                generateAiButton.Visibility = Visibility.Collapsed;
+                switchToAiButton.Visibility = Visibility.Collapsed;
+                regenerateAiButton.Visibility = Visibility.Collapsed;
+                aiStatusText.Text = $"模型：{SeparationModelCatalog.GetById(job.ModelId).ShortLabel}";
+                aiStatusText.Foreground = mixerSecondaryTextBrush;
+            }
+            else
+            {
+                aiProgressPanel.Visibility = Visibility.Collapsed;
+                if (job?.Stage == SeparationJobStage.Failed)
+                {
+                    aiStatusText.Text = string.IsNullOrWhiteSpace(job.ErrorMessage) ? job.StatusText : $"分离失败：{job.ErrorMessage}";
+                    aiStatusText.Foreground = mixerCautionTextBrush;
+                    generateAiButton.Content = "重试生成";
+                    generateAiButton.Visibility = Visibility.Visible;
+                    generateAiButton.IsEnabled = canRunAi;
+                    switchToAiButton.Visibility = snapshot.HasAiCache && snapshot.ActiveSourceKind != AccompanimentSourceKind.AiCache ? Visibility.Visible : Visibility.Collapsed;
+                    regenerateAiButton.Visibility = Visibility.Collapsed;
+                }
+                else if (snapshot.HasAiCache)
+                {
+                    var cachedModel = SeparationModelCatalog.GetById(snapshot.AiCachedModelId);
+                    aiStatusText.Foreground = mixerSecondaryTextBrush;
+                    if (snapshot.AiCacheMatchesSelectedModel)
+                    {
+                        aiStatusText.Text = $"AI 伴奏已就绪 · {cachedModel.ShortLabel}";
+                        generateAiButton.Visibility = Visibility.Collapsed;
+                        regenerateAiButton.Visibility = Visibility.Collapsed;
+                    }
+                    else
+                    {
+                        aiStatusText.Text = $"AI 伴奏已就绪（{cachedModel.ShortLabel} 缓存）";
+                        generateAiButton.Visibility = Visibility.Collapsed;
+                        regenerateAiButton.Visibility = Visibility.Visible;
+                        regenerateAiButton.IsEnabled = canRunAi;
+                    }
+                    switchToAiButton.Visibility = snapshot.ActiveSourceKind != AccompanimentSourceKind.AiCache && !snapshot.SupportsThreeTierGuide
+                        ? Visibility.Visible : Visibility.Collapsed;
+                    switchToAiButton.IsEnabled = canControls;
+                }
+                else
+                {
+                    aiStatusText.Text = snapshot.HasSong ? "尚未生成 AI 伴奏" : "待播中未载入歌曲";
+                    aiStatusText.Foreground = mixerSecondaryTextBrush;
+                    generateAiButton.Content = "一键生成伴奏";
+                    generateAiButton.Visibility = Visibility.Visible;
+                    generateAiButton.IsEnabled = canRunAi;
+                    switchToAiButton.Visibility = Visibility.Collapsed;
+                    regenerateAiButton.Visibility = Visibility.Collapsed;
+                }
+            }
+
+            if (awaitingDownloadConfirm && canRunAi)
+            {
+                inlineDownloadConfirmText.Text = $"需首次下载 {snapshot.SelectedModelShortLabel} 模型（约 {snapshot.SelectedModelSizeMb:F1} MB，固定存放在 C 盘应用缓存目录防误删），完成后自动开始分离。";
+                inlineDownloadConfirmPanel.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                inlineDownloadConfirmPanel.Visibility = Visibility.Collapsed;
+            }
+
+            bool showTracks = snapshot.Tracks.Count >= 2 && !snapshot.IsUsingCompatibilityFallback;
+            trackSelectorRow.Visibility = showTracks ? Visibility.Visible : Visibility.Collapsed;
+            if (showTracks)
+            {
+                audioTrackCombo.DisplayMemberPath = nameof(FfmpegAudioTrackInfo.DisplayName);
+                audioTrackCombo.ItemsSource = snapshot.Tracks;
+                audioTrackCombo.SelectedItem = snapshot.Tracks.FirstOrDefault(t => t.StreamIndex == snapshot.ActiveTrackIndex)
+                    ?? snapshot.Tracks.FirstOrDefault();
+                audioTrackCombo.IsEnabled = !snapshot.ReadOnly;
+            }
+            else
+            {
+                audioTrackCombo.ItemsSource = null;
+            }
+
+            foreach ((StereoChannelMode ch, Button btn) in channelButtons)
+            {
+                btn.IsEnabled = canControls;
+                btn.Style = snapshot.ChannelMode == ch ? accentStyle : subtleStyle;
+            }
+
+            localInstrumentalNameText.Text = snapshot.HasExternalInstrumental && !string.IsNullOrWhiteSpace(snapshot.ExternalInstrumentalName)
+                ? (snapshot.ExternalIsManual ? $"手动：{snapshot.ExternalInstrumentalName}" : $"自动：{snapshot.ExternalInstrumentalName}")
+                : "未关联本地伴奏";
+            associateInstrumentalButton.IsEnabled = snapshot.HasSong && !snapshot.ReadOnly && !snapshot.IsUsingCompatibilityFallback;
+            clearInstrumentalButton.Visibility = snapshot.HasExternalInstrumental && !snapshot.ReadOnly ? Visibility.Visible : Visibility.Collapsed;
+
+            if (snapshot.HasSong && !snapshot.IsUsingCompatibilityFallback && !hasAccompOption)
+            {
+                accompHintText.Text = "可一键生成离线 AI 伴奏（支持纯伴奏 / 弱导唱 25% / 原唱 0ms 切换），或选择左/右声道、关联本地伴奏。";
+                accompHintText.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                accompHintText.Visibility = Visibility.Collapsed;
+            }
+
+            bool keyEnabled = canControls;
+            int semi = snapshot.KeyShiftSemitones;
+            keyShiftReadoutText.Text = semi == 0 ? "原调 (0)" : semi > 0 ? $"+{semi} 半音" : $"{semi} 半音";
+            keyShiftMinusButton.IsEnabled = keyEnabled && semi > PitchShiftProcessor.MinSemitones;
+            keyShiftPlusButton.IsEnabled = keyEnabled && semi < PitchShiftProcessor.MaxSemitones;
+            keyShiftResetButton.IsEnabled = keyEnabled && semi != 0;
+            rememberKeyShiftToggle.IsEnabled = snapshot.HasSong && !snapshot.ReadOnly;
+            if (rememberKeyShiftToggle.IsOn != snapshot.RememberKeyShift)
+                rememberKeyShiftToggle.IsOn = snapshot.RememberKeyShift;
+
+            SyncAudioShortcutAppearance();
+        }
+        finally
+        {
+            syncingAudioControls = false;
+        }
+    }
+
+    private void SyncAudioShortcutAppearance()
+    {
+        bool hasSong = currentAudioSnapshot.HasSong;
+        bool isAccomp = currentAudioSnapshot.AccompanimentMode != AccompanimentMode.Original;
+        bool hasAccompOption = currentAudioSnapshot.SupportsThreeTierGuide || currentAudioSnapshot.HasAiCache
+            || currentAudioSnapshot.HasExternalInstrumental || currentAudioSnapshot.Tracks.Count >= 2 || currentAudioSnapshot.ChannelMode != StereoChannelMode.Stereo;
+        SetButtonActiveSurface(AccompanimentShortcutButton, hasSong && isAccomp);
+        string accompTip = !hasSong ? "原/伴唱"
+            : currentAudioSnapshot.IsUsingCompatibilityFallback ? "当前文件使用兼容解码，暂不支持切伴奏"
+            : currentAudioSnapshot.AccompanimentMode == AccompanimentMode.GuideVocal25 ? "弱导唱 (25%) · 点击切回原唱"
+            : isAccomp ? "纯伴奏中 · 点击切回原唱"
+            : hasAccompOption ? "原唱中 · 点击切换伴唱"
+            : "暂无可用伴奏 · 点击打开调音面板一键生成 AI 伴奏或选声道";
+        ToolTipService.SetToolTip(AccompanimentShortcutButton, accompTip);
+        AutomationProperties.SetName(AccompanimentShortcutButton, accompTip);
+
+        int semi = currentAudioSnapshot.KeyShiftSemitones;
+        SetButtonActiveSurface(KeyShiftShortcutButton, hasSong && semi != 0);
+        if (semi == 0)
+        {
+            if (KeyShiftShortcutButton.Content is not PathIcon)
+                KeyShiftShortcutButton.Content = FluentMediaIcons.Create("key-shift", 16);
+        }
+        else
+        {
+            KeyShiftShortcutButton.Content = new TextBlock
+            {
+                Text = semi > 0 ? $"+{semi}" : semi.ToString(),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+        }
+        string keyTip = semi == 0 ? "伴奏升降调：原调" : $"伴奏升降调：{(semi > 0 ? $"+{semi}" : semi)} 半音";
+        ToolTipService.SetToolTip(KeyShiftShortcutButton, keyTip);
+        AutomationProperties.SetName(KeyShiftShortcutButton, keyTip);
     }
 
     internal void ToggleDrawer(SingingDrawerTab tab)
