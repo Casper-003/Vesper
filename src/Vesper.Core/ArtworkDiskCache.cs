@@ -19,12 +19,15 @@ public sealed class ArtworkDiskCache(HttpClient client, string directory, TimePr
     int foregroundConcurrency = 4, int backgroundConcurrency = 2)
 {
     public const long MaximumBytes = 8 * 1024 * 1024;
+    public const long DefaultMaxBytes = 512L * 1024 * 1024;
     private const int BufferSize = 16 * 1024;
     private readonly DownloadGate downloadGate = new(foregroundConcurrency, backgroundConcurrency);
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
     // A fixed number of locks coalesces identical URLs without growing a task/key cache
     // for every image in a large library. Collisions only delay another download.
     private readonly SemaphoreSlim[] stripes = Enumerable.Range(0, 16).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    public string DirectoryPath => directory;
 
     private sealed class DownloadGate
     {
@@ -203,13 +206,17 @@ public sealed class ArtworkDiskCache(HttpClient client, string directory, TimePr
     public bool TryGetCachedThumbnailPath(Uri url, out string path)
     {
         path = GetThumbnailCachePath(url);
-        return IsCached(path);
+        if (!IsCached(path)) return false;
+        TouchWriteTimeIfStale(path);
+        return true;
     }
 
     public bool TryGetCachedLocalThumbnailPath(string filePath, long fileLength, long modifiedUtcTicks, out string path)
     {
         path = GetLocalThumbnailCachePath(filePath, fileLength, modifiedUtcTicks);
-        return IsCached(path);
+        if (!IsCached(path)) return false;
+        TouchWriteTimeIfStale(path);
+        return true;
     }
 
     public bool HasLocalThumbnailMissingMarker(string filePath, long fileLength, long modifiedUtcTicks)
@@ -268,7 +275,11 @@ public sealed class ArtworkDiskCache(HttpClient client, string directory, TimePr
     {
         string path = GetCachePath(url);
         token.ThrowIfCancellationRequested();
-        if (IsCached(path)) return path;
+        if (IsCached(path))
+        {
+            TouchWriteTimeIfStale(path);
+            return path;
+        }
         // Acquire the priority gate before the lock stripe so waiting background
         // work never causes priority inversion for foreground downloads.
         await downloadGate.WaitAsync(priority, token).ConfigureAwait(false);
@@ -393,5 +404,117 @@ public sealed class ArtworkDiskCache(HttpClient client, string directory, TimePr
         try { File.Delete(path); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+    }
+
+    private void TouchWriteTimeIfStale(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists) return;
+            DateTime nowUtc = clock.GetUtcNow().UtcDateTime;
+            if (nowUtc - info.LastWriteTimeUtc >= TimeSpan.FromHours(1))
+                info.LastWriteTimeUtc = nowUtc;
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    public (long TotalBytes, int FileCount) GetUsageStats()
+    {
+        if (!Directory.Exists(directory)) return (0, 0);
+        long total = 0;
+        int count = 0;
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+            {
+                if (file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
+                try
+                {
+                    var info = new FileInfo(file);
+                    if (info.Exists)
+                    {
+                        total += info.Length;
+                        count++;
+                    }
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return (total, count);
+    }
+
+    public (long FreedBytes, int DeletedFiles) EnforceLruLimit(long maxBytes = DefaultMaxBytes)
+    {
+        if (maxBytes <= 0 || !Directory.Exists(directory)) return (0, 0);
+        var entries = new List<(string Path, long Length, DateTime LastWriteUtc)>();
+        long total = 0;
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+            {
+                if (file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
+                try
+                {
+                    var info = new FileInfo(file);
+                    if (!info.Exists) continue;
+                    total += info.Length;
+                    entries.Add((file, info.Length, info.LastWriteTimeUtc));
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+        catch (IOException) { return (0, 0); }
+        catch (UnauthorizedAccessException) { return (0, 0); }
+
+        if (total <= maxBytes) return (0, 0);
+
+        long freed = 0;
+        int deleted = 0;
+        foreach (var item in entries.OrderBy(e => e.LastWriteUtc))
+        {
+            if (total <= maxBytes) break;
+            try
+            {
+                File.Delete(item.Path);
+                total -= item.Length;
+                freed += item.Length;
+                deleted++;
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        return (freed, deleted);
+    }
+
+    public (long FreedBytes, int DeletedFiles) ClearAll()
+    {
+        if (!Directory.Exists(directory)) return (0, 0);
+        long freed = 0;
+        int deleted = 0;
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+            {
+                if (file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
+                try
+                {
+                    long len = new FileInfo(file).Length;
+                    File.Delete(file);
+                    freed += len;
+                    deleted++;
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return (freed, deleted);
     }
 }

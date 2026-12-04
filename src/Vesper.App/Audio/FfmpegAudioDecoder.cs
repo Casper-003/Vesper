@@ -63,6 +63,7 @@ internal sealed unsafe class FfmpegAudioDecoder : IDisposable
     public uint VideoHeight { get; }
     public TimeSpan Duration { get; }
     public int ActiveTrackIndex => activeStreamIndex;
+    public double FirstAudioPtsSeconds { get; private set; }
 
     public FfmpegAudioDecoder(string filePath)
     {
@@ -166,6 +167,9 @@ internal sealed unsafe class FfmpegAudioDecoder : IDisposable
         leftoverOffsetFrames = 0;
 
         AVStream* stream = fmtCtx->streams[streamIndex];
+        FirstAudioPtsSeconds = stream->start_time != ffmpeg.AV_NOPTS_VALUE
+            ? Math.Max(0.0, stream->start_time * ffmpeg.av_q2d(stream->time_base))
+            : 0.0;
         AVCodec* decoder = ffmpeg.avcodec_find_decoder(stream->codecpar->codec_id);
         if (decoder is null)
             throw new NotSupportedException($"暂不支持该音频编码：{ffmpeg.avcodec_get_name(stream->codecpar->codec_id)}");
@@ -197,15 +201,21 @@ internal sealed unsafe class FfmpegAudioDecoder : IDisposable
         if (codecCtx is not null) BuildResampler(targetSampleRate);
     }
 
-    public void Seek(TimeSpan position)
+    public void Seek(TimeSpan position) => SeekExact(position.TotalSeconds);
+
+    public void SeekExact(double secondsFromAudioStart)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (codecCtx is null || activeStreamIndex < 0) return;
 
-        double targetSec = Math.Clamp(position.TotalSeconds, 0, Duration > TimeSpan.Zero ? Duration.TotalSeconds : position.TotalSeconds);
+        double maxSec = Duration > TimeSpan.Zero ? Duration.TotalSeconds : Math.Max(0.0, secondsFromAudioStart);
+        double clampedOffset = Math.Clamp(secondsFromAudioStart, 0.0, maxSec);
+        double absoluteTargetSec = FirstAudioPtsSeconds + clampedOffset;
+        double seekBackSec = clampedOffset <= 0.001 ? FirstAudioPtsSeconds : Math.Max(0.0, absoluteTargetSec - 0.05);
+
         AVStream* stream = fmtCtx->streams[activeStreamIndex];
         long targetPts = ffmpeg.av_rescale_q(
-            (long)Math.Round(targetSec * ffmpeg.AV_TIME_BASE),
+            (long)Math.Round(seekBackSec * ffmpeg.AV_TIME_BASE),
             new AVRational { num = 1, den = ffmpeg.AV_TIME_BASE },
             stream->time_base);
 
@@ -219,12 +229,12 @@ internal sealed unsafe class FfmpegAudioDecoder : IDisposable
         leftoverFrames = 0;
         leftoverOffsetFrames = 0;
 
-        if (targetSec <= 0.01) return;
+        if (clampedOffset <= 0.001) return;
 
         double tbSec = ffmpeg.av_q2d(stream->time_base);
-        double thresholdSec = targetSec - 0.015;
+        int codecRate = codecCtx->sample_rate > 0 ? codecCtx->sample_rate : targetSampleRate;
         int discardedPackets = 0;
-        while (discardedPackets < 400)
+        while (discardedPackets < 600)
         {
             int rr = ffmpeg.av_read_frame(fmtCtx, packet);
             if (rr < 0)
@@ -252,21 +262,37 @@ internal sealed unsafe class FfmpegAudioDecoder : IDisposable
                 if (recv < 0) { reachedTarget = true; break; }
 
                 long pts = frame->best_effort_timestamp != ffmpeg.AV_NOPTS_VALUE ? frame->best_effort_timestamp : frame->pts;
-                double frameSec = pts != ffmpeg.AV_NOPTS_VALUE ? pts * tbSec : targetSec;
-                if (frameSec >= thresholdSec)
+                double frameStartSec = pts != ffmpeg.AV_NOPTS_VALUE ? pts * tbSec : absoluteTargetSec;
+                double frameDurationSec = frame->nb_samples / (double)Math.Max(1, codecRate);
+                double frameEndSec = frameStartSec + frameDurationSec;
+
+                if (frameEndSec <= absoluteTargetSec - 0.02)
                 {
-                    // Convert this first target-region frame so we do not drop the landing sample.
+                    ffmpeg.av_frame_unref(frame);
+                }
+                else if (frameEndSec <= absoluteTargetSec)
+                {
+                    // Warm up the resampler across the 20ms pre-roll window without keeping output.
+                    _ = ConvertFrameToScratch(frame);
+                    ffmpeg.av_frame_unref(frame);
+                }
+                else
+                {
                     int converted = ConvertFrameIntoLeftover(frame);
                     ffmpeg.av_frame_unref(frame);
                     if (converted > 0)
                     {
+                        int trimFrames = (int)Math.Round(Math.Max(0.0, absoluteTargetSec - frameStartSec) * targetSampleRate);
+                        leftoverOffsetFrames = Math.Clamp(trimFrames, 0, converted);
+                        if (leftoverOffsetFrames >= converted)
+                        {
+                            leftoverFrames = 0;
+                            leftoverOffsetFrames = 0;
+                            continue;
+                        }
                         reachedTarget = true;
                         break;
                     }
-                }
-                else
-                {
-                    ffmpeg.av_frame_unref(frame);
                 }
             }
 

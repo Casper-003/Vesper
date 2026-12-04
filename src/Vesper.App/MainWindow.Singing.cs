@@ -85,6 +85,9 @@ public sealed partial class MainWindow
         singingView.RememberKeyShiftChanged += OnDrawerRememberKeyShiftChanged;
         singingView.AssociateInstrumentalRequested += OnDrawerAssociateInstrumentalRequested;
         singingView.ClearInstrumentalRequested += OnDrawerClearInstrumentalRequested;
+        singingView.GenerateAiAccompanimentRequested += OnDrawerGenerateAiAccompanimentRequested;
+        singingView.CancelAiAccompanimentRequested += OnDrawerCancelAiAccompanimentRequested;
+        singingView.SwitchToAiAccompanimentRequested += OnDrawerSwitchToAiAccompanimentRequested;
         singingClock.Tick += (_, _) =>
         {
             if (singingVisible) singingView.UpdateTime(singing.Playback.Position, singing.Playback.Duration);
@@ -260,6 +263,9 @@ public sealed partial class MainWindow
         UpdateHomeConsoleActiveState();
         browserPresenter = AppWindow.Presenter;
         AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+        AppWindow.TitleBar.SetDragRectangles([]);
+        SyncWin10BridgeBounds();
+        DispatcherQueue.TryEnqueue(SyncWin10BridgeBounds);
         Navigation.IsEnabled = false; BackButton.IsEnabled = ForwardButton.IsEnabled = false;
         singingView.Visibility = Visibility.Visible;
         if (monitoring is not null) singingView.BindMonitoring(monitoring);
@@ -276,6 +282,8 @@ public sealed partial class MainWindow
         singingView.SetActive(false);
         if (browserPresenter is not null) AppWindow.SetPresenter(browserPresenter);
         browserPresenter = null;
+        SyncWin10BridgeBounds();
+        DispatcherQueue.TryEnqueue(SyncWin10BridgeBounds);
         Navigation.IsEnabled = true; BackButton.IsEnabled = ContentFrame.CanGoBack; ForwardButton.IsEnabled = ContentFrame.CanGoForward;
         Root.UpdateLayout();
         Size hostSize = new(Math.Max(1, Root.ActualWidth), Math.Max(1, Root.ActualHeight));
@@ -553,7 +561,7 @@ public sealed partial class MainWindow
         SingingPreviewCaptionBar.Visibility = caption.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         uint? swatchColor = UpdateStageArtwork(entry, previewSong, hasSong, caption, isPaused);
-        if (!singing.Ready || singing.Loading || singing.CurrentSong is null)
+        if (!singing.Ready || singing.CurrentSong is null)
             appliedAudioPolicySong = null;
         else if (!ReferenceEquals(appliedAudioPolicySong, singing.CurrentSong))
         {
@@ -831,11 +839,12 @@ public sealed partial class MainWindow
         RefreshSinging(); SavePreferences();
     }
 
-    private (string? ManualPath, string? AutoPath, int OrigTrack, int AccompTrack, bool HasMultiTrack) ResolveSongAudioResources(Song song, SongAudioPreferences audio)
+    private (string? ManualPath, string? AutoPath, SeparatedCacheHit? AiHit, int OrigTrack, int AccompTrack, bool HasMultiTrack) ResolveSongAudioResources(Song song, SongAudioPreferences audio)
     {
         string? manualPath = !string.IsNullOrWhiteSpace(audio.ManualInstrumentalPath) && File.Exists(audio.ManualInstrumentalPath)
             ? audio.ManualInstrumentalPath : null;
         string? autoPath = !audio.AutoInstrumentalDismissed ? song.AvailableAutoInstrumentalPath : null;
+        SeparatedCacheHit? aiHit = LookupSongAiCache(song);
         var tracks = singing.Playback.Tracks;
         bool hasMultiTrack = tracks.Count >= 2;
         int origTrack = audio.PreferredOriginalTrackIndex is { } savedOrig && tracks.Any(t => t.StreamIndex == savedOrig)
@@ -846,7 +855,7 @@ public sealed partial class MainWindow
             : hasMultiTrack
                 ? (tracks.FirstOrDefault(t => t.StreamIndex != origTrack) ?? tracks[0]).StreamIndex
                 : origTrack;
-        return (manualPath, autoPath, origTrack, accompTrack, hasMultiTrack);
+        return (manualPath, autoPath, aiHit, origTrack, accompTrack, hasMultiTrack);
     }
 
     private void ApplySongAudioPolicy(Song song)
@@ -854,18 +863,35 @@ public sealed partial class MainWindow
         if (singing.Playback.IsUsingCompatibilityFallback) return;
         SongDetails details = viewModel.GetSongDetails(song.Id);
         SongAudioPreferences audio = details.Audio ?? new();
-        var (manualPath, autoPath, origTrack, accompTrack, hasMultiTrack) = ResolveSongAudioResources(song, audio);
+        var (manualPath, autoPath, aiHit, origTrack, accompTrack, hasMultiTrack) = ResolveSongAudioResources(song, audio);
         string? externalPath = manualPath ?? autoPath;
 
         bool wantAccomp = audio.RememberedAccompanimentOn is { } remembered
             ? remembered
-            : sessionPreferAccompaniment && (externalPath is not null || hasMultiTrack);
+            : sessionPreferAccompaniment && (externalPath is not null || aiHit is not null || hasMultiTrack);
 
         int targetTrack = origTrack;
         StereoChannelMode targetChannel = StereoChannelMode.Stereo;
         AccompanimentMode targetMode = AccompanimentMode.Original;
+        bool useAiSyncedBlend = false;
 
-        if (wantAccomp)
+        bool preferAiBlend = aiHit is not null
+            && audio.PreferredSource is AccompanimentSourceKind.AiCache or AccompanimentSourceKind.Auto
+            && !(audio.PreferredSource == AccompanimentSourceKind.Auto && (manualPath is not null || autoPath is not null));
+
+        if (preferAiBlend && aiHit is not null)
+        {
+            // Keep AI dual-stem pipeline mounted even when starting in Original so 0 ms 3-tier switch is instant.
+            useAiSyncedBlend = true;
+            externalPath = aiHit.FilePath;
+            if (wantAccomp)
+            {
+                targetMode = audio.PreferredAccompanimentTier is AccompanimentMode.GuideVocal25
+                    ? AccompanimentMode.GuideVocal25
+                    : AccompanimentMode.Accompaniment;
+            }
+        }
+        else if (wantAccomp)
         {
             StereoChannelMode savedChannel = audio.RememberedAccompanimentOn is not null ? audio.PreferredChannelMode : StereoChannelMode.Stereo;
             if ((audio.PreferredSource == AccompanimentSourceKind.ManualLocal || (audio.PreferredSource == AccompanimentSourceKind.Auto && manualPath is not null)) && manualPath is not null)
@@ -877,6 +903,14 @@ public sealed partial class MainWindow
             {
                 externalPath = autoPath;
                 targetMode = AccompanimentMode.Accompaniment;
+            }
+            else if (aiHit is not null && audio.PreferredSource == AccompanimentSourceKind.AiCache)
+            {
+                useAiSyncedBlend = true;
+                externalPath = aiHit.FilePath;
+                targetMode = audio.PreferredAccompanimentTier is AccompanimentMode.GuideVocal25
+                    ? AccompanimentMode.GuideVocal25
+                    : AccompanimentMode.Accompaniment;
             }
             else if ((audio.PreferredSource == AccompanimentSourceKind.AudioTrack || (audio.PreferredSource == AccompanimentSourceKind.Auto && hasMultiTrack)) && hasMultiTrack)
             {
@@ -897,16 +931,20 @@ public sealed partial class MainWindow
                 channelMode: targetChannel,
                 accompanimentMode: targetMode,
                 externalInstrumentalPath: externalPath,
-                updateExternalPath: true);
+                updateExternalPath: true,
+                isAiSyncedBlend: useAiSyncedBlend);
         }
 
         int targetSemitones = audio.RememberKeyShift ? Math.Clamp(audio.SavedSemitones, PitchShiftProcessor.MinSemitones, PitchShiftProcessor.MaxSemitones) : 0;
         singing.Playback.SetKeyShift(targetSemitones);
+        MaybeScheduleQueuePreSeparation();
     }
 
     private void UpdateSingingAudioDrawer()
     {
         if (closed || singing is null || singingView is null) return;
+        var (selectedModelId, selectedModelShortLabel, selectedModelSizeMb, isModelDownloaded, _) = GetSeparationModelSnapshot();
+
         Song? song = singing.CurrentSong;
         if (song is null || !singing.Ready)
         {
@@ -916,18 +954,27 @@ public sealed partial class MainWindow
                 HasExternalInstrumental: false, ExternalInstrumentalName: null, ExternalIsManual: false,
                 Tracks: [], ActiveTrackIndex: -1, ChannelMode: StereoChannelMode.Stereo,
                 KeyShiftSemitones: 0, RememberKeyShift: false,
-                IsUsingCompatibilityFallback: false, FallbackReason: ""));
+                IsUsingCompatibilityFallback: false, FallbackReason: "",
+                SupportsThreeTierGuide: false, HasAiCache: false, AiCachedModelId: null, AiCacheMatchesSelectedModel: false,
+                SelectedModelId: selectedModelId, SelectedModelShortLabel: selectedModelShortLabel,
+                SelectedModelSizeMb: selectedModelSizeMb, IsSelectedModelDownloaded: isModelDownloaded,
+                ActiveSeparationJob: null));
             return;
         }
 
         SongDetails details = viewModel.GetSongDetails(song.Id);
         SongAudioPreferences audio = details.Audio ?? new();
-        var (manualPath, autoPath, _, _, hasMultiTrack) = ResolveSongAudioResources(song, audio);
+        var (manualPath, autoPath, aiHit, _, _, hasMultiTrack) = ResolveSongAudioResources(song, audio);
         string? externalPath = manualPath ?? autoPath;
 
         AccompanimentMode mode = singing.Playback.AccompanimentMode;
+        bool isAiBlend = singing.Playback.IsAiBlendActive;
         AccompanimentSourceKind sourceKind = AccompanimentSourceKind.Auto;
-        if (mode != AccompanimentMode.Original)
+        if (isAiBlend)
+        {
+            sourceKind = AccompanimentSourceKind.AiCache;
+        }
+        else if (mode != AccompanimentMode.Original)
         {
             if (singing.Playback.ExternalInstrumentalPath is { Length: > 0 })
                 sourceKind = manualPath is not null ? AccompanimentSourceKind.ManualLocal : AccompanimentSourceKind.AutoLocal;
@@ -952,7 +999,16 @@ public sealed partial class MainWindow
             KeyShiftSemitones: singing.Playback.KeyShiftSemitones,
             RememberKeyShift: audio.RememberKeyShift,
             IsUsingCompatibilityFallback: singing.Playback.IsUsingCompatibilityFallback,
-            FallbackReason: singing.Playback.CompatibilityFallbackReason));
+            FallbackReason: singing.Playback.CompatibilityFallbackReason,
+            SupportsThreeTierGuide: isAiBlend || aiHit is not null,
+            HasAiCache: aiHit is not null,
+            AiCachedModelId: aiHit?.ModelId,
+            AiCacheMatchesSelectedModel: aiHit?.MatchesPreferredModel ?? false,
+            SelectedModelId: selectedModelId,
+            SelectedModelShortLabel: selectedModelShortLabel,
+            SelectedModelSizeMb: selectedModelSizeMb,
+            IsSelectedModelDownloaded: isModelDownloaded,
+            ActiveSeparationJob: GetSongSeparationJob(song.Id)));
     }
 
     private async void OnAccompanimentShortcutClicked()
@@ -965,8 +1021,8 @@ public sealed partial class MainWindow
         }
 
         SongAudioPreferences audio = viewModel.GetSongDetails(song.Id).Audio ?? new();
-        var (manualPath, autoPath, _, _, hasMultiTrack) = ResolveSongAudioResources(song, audio);
-        bool hasExternal = (manualPath ?? autoPath) is not null;
+        var (manualPath, autoPath, aiHit, _, _, hasMultiTrack) = ResolveSongAudioResources(song, audio);
+        bool hasExternal = (manualPath ?? autoPath) is not null || aiHit is not null;
         bool hasChannel = singing.Playback.ChannelMode != StereoChannelMode.Stereo || audio.PreferredChannelMode != StereoChannelMode.Stereo;
 
         if (singing.Playback.AccompanimentMode == AccompanimentMode.Original && !hasExternal && !hasMultiTrack && !hasChannel)
@@ -975,9 +1031,17 @@ public sealed partial class MainWindow
             return;
         }
 
-        AccompanimentMode nextMode = singing.Playback.AccompanimentMode == AccompanimentMode.Original
-            ? AccompanimentMode.Accompaniment
-            : AccompanimentMode.Original;
+        AccompanimentMode nextMode;
+        if (singing.Playback.AccompanimentMode == AccompanimentMode.Original)
+        {
+            nextMode = (singing.Playback.IsAiBlendActive || aiHit is not null) && audio.PreferredAccompanimentTier is AccompanimentMode.GuideVocal25
+                ? AccompanimentMode.GuideVocal25
+                : AccompanimentMode.Accompaniment;
+        }
+        else
+        {
+            nextMode = AccompanimentMode.Original;
+        }
         await ApplyDrawerAccompanimentModeAsync(nextMode);
     }
 
@@ -989,7 +1053,7 @@ public sealed partial class MainWindow
         if (closed || singing.CurrentSong is not { } song || !singing.Ready || singing.Playback.IsUsingCompatibilityFallback) return;
 
         SongAudioPreferences audio = viewModel.GetSongDetails(song.Id).Audio ?? new();
-        var (manualPath, autoPath, origTrack, accompTrack, hasMultiTrack) = ResolveSongAudioResources(song, audio);
+        var (manualPath, autoPath, aiHit, origTrack, accompTrack, hasMultiTrack) = ResolveSongAudioResources(song, audio);
         string? externalPath = manualPath ?? autoPath;
 
         bool wantAccomp = mode != AccompanimentMode.Original;
@@ -998,9 +1062,21 @@ public sealed partial class MainWindow
         int targetTrack = origTrack;
         StereoChannelMode targetChannel = StereoChannelMode.Stereo;
         AccompanimentSourceKind sourceKind = audio.PreferredSource;
+        bool useAiSyncedBlend = singing.Playback.IsAiBlendActive;
 
-        if (wantAccomp)
+        if (mode == AccompanimentMode.GuideVocal25 && aiHit is not null)
         {
+            useAiSyncedBlend = true;
+            externalPath = aiHit.FilePath;
+            sourceKind = AccompanimentSourceKind.AiCache;
+        }
+        else if (useAiSyncedBlend && aiHit is not null && sourceKind == AccompanimentSourceKind.AiCache)
+        {
+            externalPath = aiHit.FilePath;
+        }
+        else if (wantAccomp)
+        {
+            useAiSyncedBlend = false;
             if (manualPath is not null && (audio.PreferredSource == AccompanimentSourceKind.ManualLocal || audio.PreferredSource == AccompanimentSourceKind.Auto))
             {
                 externalPath = manualPath;
@@ -1010,6 +1086,12 @@ public sealed partial class MainWindow
             {
                 externalPath = autoPath;
                 sourceKind = AccompanimentSourceKind.AutoLocal;
+            }
+            else if (aiHit is not null && (audio.PreferredSource == AccompanimentSourceKind.AiCache || audio.PreferredSource == AccompanimentSourceKind.Auto))
+            {
+                useAiSyncedBlend = true;
+                externalPath = aiHit.FilePath;
+                sourceKind = AccompanimentSourceKind.AiCache;
             }
             else if (hasMultiTrack && (audio.PreferredSource == AccompanimentSourceKind.AudioTrack || audio.PreferredSource == AccompanimentSourceKind.Auto))
             {
@@ -1027,6 +1109,16 @@ public sealed partial class MainWindow
                 sourceKind = AccompanimentSourceKind.Channel;
             }
         }
+        else if (aiHit is not null && audio.PreferredSource is AccompanimentSourceKind.AiCache or AccompanimentSourceKind.Auto && manualPath is null && autoPath is null)
+        {
+            // Keep AI dual-stem pipeline mounted on Original so 0 ms switching back stays instant.
+            useAiSyncedBlend = true;
+            externalPath = aiHit.FilePath;
+        }
+        else
+        {
+            useAiSyncedBlend = false;
+        }
 
         if (targetTrack >= 0)
         {
@@ -1035,7 +1127,8 @@ public sealed partial class MainWindow
                 channelMode: targetChannel,
                 accompanimentMode: mode,
                 externalInstrumentalPath: externalPath,
-                updateExternalPath: true);
+                updateExternalPath: true,
+                isAiSyncedBlend: useAiSyncedBlend);
         }
 
         if (!viewModel.ReadOnly)
@@ -1043,7 +1136,55 @@ public sealed partial class MainWindow
             await viewModel.SaveSongAudioPreferencesAsync(song.Id, prev => prev with
             {
                 PreferredSource = sourceKind,
-                RememberedAccompanimentOn = wantAccomp
+                RememberedAccompanimentOn = wantAccomp,
+                PreferredAccompanimentTier = wantAccomp ? mode : prev.PreferredAccompanimentTier
+            });
+        }
+        UpdateSingingAudioDrawer();
+    }
+
+    private void OnDrawerGenerateAiAccompanimentRequested(bool forceRegenerate)
+    {
+        if (closed || singing.CurrentSong is not { } song) return;
+        RequestSongAiSeparation(song, forceRegenerate);
+        UpdateSingingAudioDrawer();
+    }
+
+    private void OnDrawerCancelAiAccompanimentRequested()
+    {
+        if (closed || singing.CurrentSong is not { } song) return;
+        CancelSongAiSeparation(song.Id);
+        UpdateSingingAudioDrawer();
+    }
+
+    private async void OnDrawerSwitchToAiAccompanimentRequested()
+    {
+        if (closed || singing.CurrentSong is not { } song || !singing.Ready || singing.Playback.IsUsingCompatibilityFallback) return;
+        var aiHit = LookupSongAiCache(song);
+        if (aiHit is null) return;
+
+        SongAudioPreferences audio = viewModel.GetSongDetails(song.Id).Audio ?? new();
+        var (_, _, _, origTrack, _, _) = ResolveSongAudioResources(song, audio);
+        AccompanimentMode tier = audio.PreferredAccompanimentTier is AccompanimentMode.GuideVocal25
+            ? AccompanimentMode.GuideVocal25
+            : AccompanimentMode.Accompaniment;
+        sessionPreferAccompaniment = true;
+
+        singing.Playback.SetAudioConfiguration(
+            trackIndex: origTrack >= 0 ? origTrack : null,
+            channelMode: StereoChannelMode.Stereo,
+            accompanimentMode: tier,
+            externalInstrumentalPath: aiHit.FilePath,
+            updateExternalPath: true,
+            isAiSyncedBlend: true);
+
+        if (!viewModel.ReadOnly)
+        {
+            await viewModel.SaveSongAudioPreferencesAsync(song.Id, prev => prev with
+            {
+                PreferredSource = AccompanimentSourceKind.AiCache,
+                RememberedAccompanimentOn = true,
+                PreferredAccompanimentTier = tier
             });
         }
         UpdateSingingAudioDrawer();

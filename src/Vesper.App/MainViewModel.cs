@@ -45,11 +45,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         get => busy;
         private set { if (busy == value) return; busy = value; Notify(); Notify(nameof(Idle)); Notify(nameof(HasBackgroundActivity)); NotifyActivity(); NotifyState(); }
     }
-    public bool HasBackgroundActivity => Busy || metadataReads > 0 || enrichmentBusy;
+    public bool HasBackgroundActivity => Busy || metadataReads > 0 || enrichmentBusy || separationBusy;
     public bool Idle => !HasBackgroundActivity;
-    public string ActivityLabel => Busy ? activityDetail : enrichmentBusy ? enrichmentLabel : metadataReads > 0 ? "读取歌曲资料" : HasProblem ? "需要注意" : "就绪";
+    public string ActivityLabel => Busy ? activityDetail : separationBusy ? separationLabel : enrichmentBusy ? enrichmentLabel : metadataReads > 0 ? "读取歌曲资料" : HasProblem ? "需要注意" : "就绪";
     public string ActivityGlyph => HasProblem ? "\uE7BA" : "\uE73E";
     public string ActivityTooltip => Busy ? $"{activityDetail}。可继续添加文件夹、管理目录和点歌。"
+        : separationBusy ? separationTooltip
         : enrichmentBusy ? enrichmentTooltip
         : metadataReads > 0 ? "正在读取歌曲资料或检索歌词，界面可继续操作。"
         : HasProblem ? Problem : LastScanStatistics is { } stats

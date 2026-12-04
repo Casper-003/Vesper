@@ -441,10 +441,76 @@
           </Grid>
           <TextBlock x:Name="SettingsAudioModeNote" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12.5" TextWrapping="Wrap" MaxWidth="560" HorizontalAlignment="Left"/>
           <TextBlock Text="日常人声/伴奏音量、设备切换、共享/独占混音与试麦电平位于首页「调音 / 音频」区；ASIO 与多通道映射将在 Phase 5 开放。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" TextWrapping="Wrap" MaxWidth="560" HorizontalAlignment="Left"/>
+          <TextBlock Text="AI 伴奏分离与缓存" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
+          <Grid HorizontalAlignment="Stretch">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="560"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Border Style="{StaticResource ShellCardStyle}" Padding="16,14" HorizontalAlignment="Stretch">
+              <StackPanel Spacing="10">
+                <TextBlock Text="离线分离模型" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                <ComboBox x:Name="SettingsSeparationModelCombo" HorizontalAlignment="Stretch" SelectionChanged="OnSettingsSeparationModelChanged" AutomationProperties.Name="离线 AI 伴奏分离模型">
+                  <ComboBoxItem Content="UVR_MDXNET_KARA_2 — KTV 留和声（默认，约 50 MB）" Tag="kara_2"/>
+                  <ComboBoxItem Content="UVR-MDX-NET-Inst_HQ_4 — 纯净伴奏（约 56 MB）" Tag="inst_hq_4"/>
+                </ComboBox>
+                <TextBlock x:Name="SettingsSeparationModelHintText" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock x:Name="SettingsSeparationGpuText" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock x:Name="SettingsModelsPathText" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <ToggleSwitch x:Name="SettingsAutoPreSeparateSwitch" Header="入队时自动后台预分离下一首" OnContent="已开启（仅在当前模型已下载且无本地伴奏时自动处理）" OffContent="关闭（仅手动按需分离）" IsOn="False" Toggled="OnSettingsAutoPreSeparateToggled"/>
+              </StackPanel>
+            </Border>
+          </Grid>
+          <Grid HorizontalAlignment="Stretch">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="560"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Border Style="{StaticResource ShellCardStyle}" Padding="16,14" HorizontalAlignment="Stretch">
+              <StackPanel Spacing="10">
+                <Grid ColumnSpacing="12">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <StackPanel Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Text="无损伴奏缓存（FLAC）" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                    <TextBlock x:Name="SettingsSeparatedCacheUsageText" Text="正在统计…" FontSize="12.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                  </StackPanel>
+                  <ComboBox x:Name="SettingsSeparatedCacheLimitCombo" Grid.Column="1" MinWidth="112" VerticalAlignment="Center" SelectionChanged="OnSettingsSeparatedCacheLimitChanged" AutomationProperties.Name="伴奏缓存上限">
+                    <ComboBoxItem Content="1 GB" Tag="1"/>
+                    <ComboBoxItem Content="2 GB（默认）" Tag="2"/>
+                    <ComboBoxItem Content="4 GB" Tag="4"/>
+                    <ComboBoxItem Content="8 GB" Tag="8"/>
+                    <ComboBoxItem Content="不限" Tag="0"/>
+                  </ComboBox>
+                </Grid>
+                <TextBlock x:Name="SettingsSeparatedCachePathText" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button x:Name="SettingsChangeCacheLocationButton" Content="更改位置" Click="OnSettingsChangeCacheLocationClicked"/>
+                  <Button x:Name="SettingsResetCacheLocationButton" Content="恢复默认" Click="OnSettingsResetCacheLocationClicked"/>
+                  <Button x:Name="SettingsClearSeparatedCacheButton" Content="清空伴奏缓存" Click="OnSettingsClearSeparatedCacheClicked"/>
+                </StackPanel>
+                <TextBlock x:Name="SettingsCustomCacheNotice" Text="提示：已迁移至外部自定义目录，日后卸载应用不会自动删除该外部文件夹。" Visibility="Collapsed" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <StackPanel x:Name="SettingsCacheMigrationPanel" Visibility="Collapsed" Spacing="6">
+                  <TextBlock x:Name="SettingsCacheMigrationText" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                  <ProgressBar x:Name="SettingsCacheMigrationBar" Minimum="0" Maximum="100" Value="0"/>
+                </StackPanel>
+                <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="0,4"/>
+                <Grid ColumnSpacing="12">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <StackPanel Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Text="封面与缩略图磁盘缓存" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                    <TextBlock x:Name="SettingsArtworkCacheUsageText" Text="正在统计…" FontSize="12.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                  </StackPanel>
+                  <ComboBox x:Name="SettingsArtworkCacheLimitCombo" Grid.Column="1" MinWidth="112" VerticalAlignment="Center" SelectionChanged="OnSettingsArtworkCacheLimitChanged" AutomationProperties.Name="封面缓存上限">
+                    <ComboBoxItem Content="256 MB" Tag="256"/>
+                    <ComboBoxItem Content="512 MB（默认）" Tag="512"/>
+                    <ComboBoxItem Content="1 GB" Tag="1024"/>
+                    <ComboBoxItem Content="不限" Tag="0"/>
+                  </ComboBox>
+                </Grid>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button x:Name="SettingsClearArtworkCacheButton" Content="清空封面缓存" Click="OnSettingsClearArtworkCacheClicked"/>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </Grid>
           <TextBlock Text="开源与许可" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
           <TextBlock x:Name="AppVersionText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12.5" HorizontalAlignment="Left"/>
           <TextBlock Text="Vesper 依据 GNU AGPL-3.0 开源许可证发布，按“现状”提供且不附带任何担保。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="560" HorizontalAlignment="Left"/>
-          <TextBlock Text="全屏歌词视觉舞台基于 chthollyphile/folia-major（GNU AGPL-3.0）；多源歌词解析使用 Lyricify.Lyrics.Helper（Apache-2.0）；检索拼音转换使用 ToolGood.Words（Apache-2.0）；雾笺笔顺数据源自 AnimCJK（Arphic Public License）。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" TextWrapping="Wrap" MaxWidth="560" HorizontalAlignment="Left"/>
+          <TextBlock Text="全屏歌词视觉舞台基于 chthollyphile/folia-major（GNU AGPL-3.0）；音视频解码与无损缓存编码使用 FFmpeg（LGPL-3.0）与 FFmpeg.AutoGen；实时升降调使用 SoundTouch.Net（LGPL-2.1+）；离线伴奏分离使用 ONNX Runtime（MIT）与 DirectML；多源歌词解析使用 Lyricify.Lyrics.Helper（Apache-2.0）；检索拼音转换使用 ToolGood.Words（Apache-2.0）；雾笺笔顺数据源自 AnimCJK（Arphic Public License）。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" TextWrapping="Wrap" MaxWidth="560" HorizontalAlignment="Left"/>
           <StackPanel Orientation="Horizontal" Spacing="16">
             <HyperlinkButton x:Name="ReportBugLink" Content="反馈问题（GitHub Issues）" Padding="0,2"
                              ToolTipService.ToolTip="将在浏览器打开 GitHub 问题反馈表单，仅预填版本号、架构与 Windows 版本，不包含任何个人或曲库信息"/>

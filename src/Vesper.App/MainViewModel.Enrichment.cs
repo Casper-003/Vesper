@@ -11,6 +11,8 @@ public sealed partial class MainViewModel
     public event EventHandler? LibrarySourcesChanged;
     private bool enrichmentBusy;
     private string enrichmentLabel = "", enrichmentTooltip = "";
+    private bool separationBusy;
+    private string separationLabel = "", separationTooltip = "";
     private readonly CancellationTokenSource backgroundMetadataLifetime = new();
     private Task backgroundMetadataWrite = Task.CompletedTask;
     private TaskCompletionSource? backgroundMetadataFlush;
@@ -23,6 +25,13 @@ public sealed partial class MainViewModel
     {
         if (enrichmentBusy == isBusy && enrichmentLabel == label && enrichmentTooltip == tooltip) return;
         enrichmentBusy = isBusy; enrichmentLabel = label; enrichmentTooltip = tooltip;
+        Notify(nameof(HasBackgroundActivity)); Notify(nameof(Idle)); NotifyActivity();
+    }
+
+    public void SetSeparationActivity(bool isBusy, string label, string tooltip)
+    {
+        if (separationBusy == isBusy && separationLabel == label && separationTooltip == tooltip) return;
+        separationBusy = isBusy; separationLabel = label; separationTooltip = tooltip;
         Notify(nameof(HasBackgroundActivity)); Notify(nameof(Idle)); NotifyActivity();
     }
 

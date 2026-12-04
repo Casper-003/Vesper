@@ -29,7 +29,8 @@ public sealed record SongAudioPreferences(
     StereoChannelMode PreferredChannelMode = StereoChannelMode.Stereo,
     bool? RememberedAccompanimentOn = null,
     bool RememberKeyShift = false,
-    int SavedSemitones = 0);
+    int SavedSemitones = 0,
+    AccompanimentMode? PreferredAccompanimentTier = null);
 
 // 资料与扫描得到的文件记录分开保存，扫描快照不能覆盖用户刚刚完成的修正。
 public sealed record SongDetails(SongMetadata? Local = null, SongMetadata? Online = null,

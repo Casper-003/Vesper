@@ -66,12 +66,14 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
         SetTitleBar(AppTitleBar);
+        InitializeWin10WindowChrome();
         InitializeBrowserCardTransition();
         ApplyWindowIcons();
         monitoring = new MonitoringPanel(preferences, () => viewModel.Queue.Current is not null || preview?.SongId is not null
             || singingEntryRequested || previewEntryRequested);
         InitializePreview();
         InitializeSinging(preferences);
+        InitializeSeparation(preferences);
         savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume, monitoring.ReverbPreset, monitoring.ReverbIntensity,
             monitoring.HowlingProtectionEnabled, monitoring.PreferredInputId, monitoring.PreferredOutputId, monitoring.SelectedMode);
         SyncPlaybackVolumes(force: true);
@@ -115,7 +117,7 @@ public sealed partial class MainWindow : Window
             SavePreferences();
         });
         systemUi.ColorValuesChanged += OnSystemColorsChanged;
-        Closed += (_, _) => { closed = true; DisposeTrayIcon(); DisposeWindowIcons(); ResetBrowserCardTransition(); responsivenessTrace?.Dispose(); systemUi.ColorValuesChanged -= OnSystemColorsChanged; CloseSearchPresentation(); CloseQueuePresentation(); CloseOverviewScrollbars(); CloseLibraryPresentation(); };
+        Closed += (_, _) => { closed = true; DisposeWin10WindowChrome(); DisposeTrayIcon(); DisposeWindowIcons(); ResetBrowserCardTransition(); responsivenessTrace?.Dispose(); systemUi.ColorValuesChanged -= OnSystemColorsChanged; CloseSearchPresentation(); CloseQueuePresentation(); CloseOverviewScrollbars(); CloseLibraryPresentation(); };
         Activated += (_, args) =>
         {
             windowActive = args.WindowActivationState != WindowActivationState.Deactivated;
@@ -129,9 +131,14 @@ public sealed partial class MainWindow : Window
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         if (Navigation.SettingsItem is NavigationViewItem settingsItem) settingsItem.Content = "设置";
-        ApplyTheme(); UpdateTitleLayout();
+        ApplyTheme(); UpdateTitleLayout(); SyncWin10BridgeBounds();
         if (IsIsolatedUiCheck()) PageLoading.Visibility = Visibility.Collapsed;
         else if (!canSave && Environment.GetEnvironmentVariable("VESPER_PAGE_CHECK_PATH") is not { Length: > 0 }) PreferenceNotice.IsOpen = true;
+        if (Environment.GetEnvironmentVariable("VESPER_CHROME_CHECK_PATH") is { Length: > 0 } chromeCheckPath)
+        {
+            if (!libraryInitialized) { libraryInitialized = true; await RunWindowChromeChecksAsync(chromeCheckPath); }
+            return;
+        }
         if (Environment.GetEnvironmentVariable("VESPER_COLOR_CHECK_PATH") is { Length: > 0 } colorCheckPath)
         {
             if (!libraryInitialized) { libraryInitialized = true; await RunColorChecksAsync(colorCheckPath); }
@@ -372,7 +379,12 @@ public sealed partial class MainWindow : Window
                 ShowSingingKeyShiftShortcut: SingingShortcutKeyShiftCheck.IsChecked == true,
                 SelectedInputDeviceId: monitoring.PreferredInputId,
                 SelectedOutputDeviceId: monitoring.PreferredOutputId,
-                AudioMode: monitoring.SelectedMode == MonitoringMode.Exclusive ? "Exclusive" : "LowLatency")));
+                AudioMode: monitoring.SelectedMode == MonitoringMode.Exclusive ? "Exclusive" : "LowLatency",
+                SeparationModelId: separationCoordinator?.SelectedModelId ?? SeparationModelCatalog.Default.Id,
+                AutoPreSeparateNextSong: separationCoordinator?.AutoPreSeparateNextSong ?? false,
+                SeparatedCacheLimitGb: separationCoordinator?.CacheLimitGb ?? SeparationCacheLimits.DefaultCacheLimitGb,
+                SeparatedCacheDirectory: customSeparatedCacheDirectory,
+                ArtworkCacheLimitMb: artworkCacheLimitMb)));
             File.Move(temporary, preferencesPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -417,6 +429,7 @@ public sealed partial class MainWindow : Window
         {
             _ = monitoring.EnsureDevicesLoadedAsync();
             UpdateSettingsAudioDiagnostics();
+            RefreshSettingsCacheAndModelUi();
         }
         else
         {
@@ -458,6 +471,11 @@ public sealed partial class MainWindow : Window
         Root.UpdateLayout();
         double scale = Root.XamlRoot.RasterizationScale;
         ApplyWindowMinimumSize(scale);
+        if (singingVisible)
+        {
+            AppWindow.TitleBar.SetDragRectangles([]);
+            return;
+        }
         double left = HistoryArea.TransformToVisual(Root).TransformPoint(default).X + HistoryArea.ActualWidth;
         double right = Root.ActualWidth - AppWindow.TitleBar.RightInset / scale;
         var regions = new List<RectInt32>();

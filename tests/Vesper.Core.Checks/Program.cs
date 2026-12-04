@@ -174,6 +174,7 @@ try
     await AdditionalSourceChecks.RunAsync(Check);
     await AdditionalSourceCancellationChecks.RunAsync(Check);
     await AdditionalSourceCacheBoundChecks.RunAsync(Check);
+    await Vesper.Core.Checks.SeparationCoreChecks.RunAsync(root, Check);
     LyricsDisplayChecks.Run(Check);
     await OverviewChecks.RunAsync(root, Check);
     MatroskaChecks.Run(Check);

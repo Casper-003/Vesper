@@ -66,6 +66,8 @@ internal sealed class LocalMediaPlayback : IDisposable
     public AccompanimentMode AccompanimentMode => deck?.AccompanimentMode ?? AccompanimentMode.Original;
     public int KeyShiftSemitones => deck?.KeyShiftSemitones ?? 0;
     public string? ExternalInstrumentalPath => deck?.ExternalInstrumentalPath;
+    public bool IsAiBlendActive => deck?.IsAiBlendActive ?? false;
+    public string? AiBlendInstrumentalPath => deck?.AiBlendInstrumentalPath;
     public bool IsUsingCompatibilityFallback => fallbackMode;
     public string CompatibilityFallbackReason => fallbackReason;
 
@@ -132,11 +134,20 @@ internal sealed class LocalMediaPlayback : IDisposable
         StereoChannelMode? channelMode = null,
         AccompanimentMode? accompanimentMode = null,
         string? externalInstrumentalPath = null,
-        bool updateExternalPath = false)
+        bool updateExternalPath = false,
+        bool isAiSyncedBlend = false,
+        bool slowAutoFadeIn = false)
     {
         VerifyAccess();
         if (deck is null) return;
-        deck.SetAudioConfiguration(trackIndex, channelMode, accompanimentMode, externalInstrumentalPath, updateExternalPath);
+        deck.SetAudioConfiguration(trackIndex, channelMode, accompanimentMode, externalInstrumentalPath, updateExternalPath, isAiSyncedBlend, slowAutoFadeIn);
+        StateChanged?.Invoke();
+    }
+
+    public void RebindAiBlendPath(string newPath)
+    {
+        VerifyAccess();
+        deck?.RebindAiBlendPath(newPath);
         StateChanged?.Invoke();
     }
 

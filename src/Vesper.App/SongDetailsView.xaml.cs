@@ -23,6 +23,8 @@ public sealed partial class SongDetailsView : UserControl
     private readonly Dictionary<Hyperlink, (string Id, bool Album)> entityLinkTargets = [];
     private bool entityRefreshQueued;
     private long entityRefreshGeneration;
+    private bool awaitingAiDownloadConfirm;
+    private bool awaitingAiForceRegenerate;
     private LibrarySongItem? Song => DataContext as LibrarySongItem;
 
     public SongDetailsView(MainWindow host, string songId)
@@ -66,8 +68,12 @@ public sealed partial class SongDetailsView : UserControl
         if (current is null)
         {
             AssociateAccompanimentButton.IsEnabled = false;
+            GenerateAiAccompanimentButton.IsEnabled = false;
             ClearAccompanimentButton.Visibility = Visibility.Collapsed;
             AccompanimentStatusText.Text = "暂未关联本地伴奏";
+            AiAccompanimentStatusText.Text = "";
+            AiDownloadConfirmPanel.Visibility = Visibility.Collapsed;
+            AiSeparationProgressPanel.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -93,6 +99,67 @@ public sealed partial class SongDetailsView : UserControl
             AccompanimentStatusText.Text = "暂未关联本地伴奏（同目录含 _inst / (伴奏) 等后缀会自动归并）";
             ClearAccompanimentButton.Visibility = Visibility.Collapsed;
         }
+
+        var (selectedModelId, shortLabel, sizeMb, modelDownloaded, _) = host.GetSeparationModelSnapshot();
+        var job = host.GetSongSeparationJob(current.Song.Id);
+        var aiHit = host.LookupSongAiCache(current.Song);
+        bool jobActive = job is { IsActive: true };
+        bool canRunAi = !host.Model.ReadOnly && current.IsAvailable && !jobActive;
+
+        if (modelDownloaded || jobActive)
+            awaitingAiDownloadConfirm = false;
+
+        if (jobActive && job is not null)
+        {
+            AiSeparationProgressPanel.Visibility = Visibility.Visible;
+            AiSeparationProgressBar.Value = Math.Clamp(job.Progress01 * 100.0, 0, 100);
+            AiSeparationProgressText.Text = job.StatusText;
+            GenerateAiAccompanimentButton.Visibility = Visibility.Collapsed;
+            AiAccompanimentStatusText.Text = $"模型：{SeparationModelCatalog.GetById(job.ModelId).ShortLabel}";
+        }
+        else
+        {
+            AiSeparationProgressPanel.Visibility = Visibility.Collapsed;
+            GenerateAiAccompanimentButton.Visibility = Visibility.Visible;
+            GenerateAiAccompanimentButton.IsEnabled = canRunAi;
+
+            if (job?.Stage == SeparationJobStage.Failed)
+            {
+                GenerateAiAccompanimentButton.Content = "重试生成 AI 伴奏";
+                AiAccompanimentStatusText.Text = string.IsNullOrWhiteSpace(job.ErrorMessage) ? job.StatusText : $"分离失败：{job.ErrorMessage}";
+            }
+            else if (aiHit is not null)
+            {
+                var cachedModel = SeparationModelCatalog.GetById(aiHit.ModelId);
+                if (aiHit.MatchesPreferredModel)
+                {
+                    AiAccompanimentStatusText.Text = $"AI 伴奏已就绪 · {cachedModel.ShortLabel}（演唱时支持纯伴奏 / 弱导唱 25% / 原唱 0ms 切换）";
+                    GenerateAiAccompanimentButton.Visibility = Visibility.Collapsed;
+                }
+                else
+                {
+                    AiAccompanimentStatusText.Text = $"AI 伴奏已就绪（{cachedModel.ShortLabel} 缓存）";
+                    GenerateAiAccompanimentButton.Content = "用当前模型重新生成";
+                }
+            }
+            else
+            {
+                AiAccompanimentStatusText.Text = current.IsAvailable
+                    ? $"尚未生成 AI 伴奏（当前模型：{shortLabel}）"
+                    : "当前歌曲文件不可用，暂无法生成 AI 伴奏";
+                GenerateAiAccompanimentButton.Content = "生成 AI 伴奏";
+            }
+        }
+
+        if (awaitingAiDownloadConfirm && canRunAi)
+        {
+            AiDownloadConfirmText.Text = $"需首次下载 {shortLabel} 模型（约 {sizeMb:F1} MB，固定存放在 C 盘应用缓存目录防止误删），完成后自动开始分离。";
+            AiDownloadConfirmPanel.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            AiDownloadConfirmPanel.Visibility = Visibility.Collapsed;
+        }
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -104,6 +171,8 @@ public sealed partial class SongDetailsView : UserControl
         host.Model.PropertyChanged += OnLibraryChanged;
         host.Model.SearchIndexChanged -= OnCatalogChanged;
         host.Model.SearchIndexChanged += OnCatalogChanged;
+        host.SeparationStateChanged -= OnSeparationStateChanged;
+        host.SeparationStateChanged += OnSeparationStateChanged;
         RefreshSong();
         if (Song is { } song) await host.LoadDetailsAsync(song);
     }
@@ -115,6 +184,7 @@ public sealed partial class SongDetailsView : UserControl
         host.SetPreviewDetails(this, false);
         host.Model.PropertyChanged -= OnLibraryChanged;
         host.Model.SearchIndexChanged -= OnCatalogChanged;
+        host.SeparationStateChanged -= OnSeparationStateChanged;
         if (observedSong is not null) observedSong.PropertyChanged -= OnSongChanged;
         observedSong = null;
         entityRefreshGeneration++;
@@ -277,6 +347,53 @@ public sealed partial class SongDetailsView : UserControl
         if (dialogOpen || Song is not { } song) return;
         await host.ClearLocalInstrumentalAsync(song.Song.Id);
         if (IsLoaded) RefreshSong();
+    }
+
+    private void OnSeparationStateChanged(string? changedSongId)
+    {
+        if (!IsLoaded) return;
+        if (changedSongId is not null && !string.Equals(changedSongId, songId, StringComparison.Ordinal)) return;
+        RefreshAccompanimentSection(Song);
+    }
+
+    private void OnGenerateAiAccompaniment(object sender, RoutedEventArgs e)
+    {
+        if (dialogOpen || Song is not { } song) return;
+        var aiHit = host.LookupSongAiCache(song.Song);
+        bool forceRegen = aiHit is not null && !aiHit.MatchesPreferredModel;
+        var (_, _, _, downloaded, _) = host.GetSeparationModelSnapshot();
+        if (!downloaded)
+        {
+            awaitingAiDownloadConfirm = true;
+            awaitingAiForceRegenerate = forceRegen;
+            RefreshAccompanimentSection(song);
+            return;
+        }
+        awaitingAiDownloadConfirm = false;
+        host.RequestSongAiSeparation(song.Song, forceRegen);
+        RefreshAccompanimentSection(song);
+    }
+
+    private void OnConfirmAiDownload(object sender, RoutedEventArgs e)
+    {
+        if (Song is not { } song) return;
+        bool regen = awaitingAiForceRegenerate;
+        awaitingAiDownloadConfirm = false;
+        host.RequestSongAiSeparation(song.Song, regen);
+        RefreshAccompanimentSection(song);
+    }
+
+    private void OnCancelAiDownloadConfirm(object sender, RoutedEventArgs e)
+    {
+        awaitingAiDownloadConfirm = false;
+        RefreshAccompanimentSection(Song);
+    }
+
+    private void OnCancelAiSeparation(object sender, RoutedEventArgs e)
+    {
+        if (Song is not { } song) return;
+        host.CancelSongAiSeparation(song.Song.Id);
+        RefreshAccompanimentSection(song);
     }
 
     private async void OnEdit(object sender, RoutedEventArgs e)

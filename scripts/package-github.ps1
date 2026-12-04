@@ -130,6 +130,10 @@ $requiredFiles = @(
     'ThirdParty\Lyricify.Lyrics.Helper.LICENSE.txt',
     'ThirdParty\SoundTouch.Net.LICENSE.txt',
     'ThirdParty\ToolGood.Words.LICENSE.txt',
+    'ThirdParty\ONNXRuntime.LICENSE.txt',
+    'ThirdParty\DirectML.LICENSE.txt',
+    'onnxruntime.dll',
+    'DirectML.dll',
     'ffmpeg\avutil-60.dll',
     'ffmpeg\swresample-6.dll',
     'ffmpeg\avcodec-62.dll',
@@ -182,7 +186,7 @@ foreach ($target in $targets) {
         throw "Unexpected Vesper.App.exe ProductVersion '$productVersion' in $($target.Rid) (expected prefix '$Version')."
     }
 
-    foreach ($peName in @('Vesper.App.exe', 'Microsoft.UI.Xaml.dll', 'ffmpeg\avcodec-62.dll')) {
+    foreach ($peName in @('Vesper.App.exe', 'Microsoft.UI.Xaml.dll', 'onnxruntime.dll', 'DirectML.dll', 'ffmpeg\avcodec-62.dll')) {
         $pePath = Join-Path $stageDir $peName
         $machine = Get-PeMachine $pePath
         if ($machine -ne $target.ExpectedPeMachine) {

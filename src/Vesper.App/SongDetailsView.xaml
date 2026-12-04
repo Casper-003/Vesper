@@ -49,12 +49,31 @@
         </StackPanel>
         <StackPanel Spacing="10">
           <Grid ColumnSpacing="8">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <TextBlock Text="伴奏" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center"/>
-            <Button x:Name="AssociateAccompanimentButton" Grid.Column="1" Content="关联本地伴奏" Style="{StaticResource SubtleButtonStyle}" Padding="10,4" Click="OnAssociateAccompaniment" ToolTipService.ToolTip="手动关联本地伴奏文件" AutomationProperties.Name="关联本地伴奏"/>
-            <Button x:Name="ClearAccompanimentButton" Grid.Column="2" Content="解除关联" Style="{StaticResource SubtleButtonStyle}" Padding="10,4" Visibility="Collapsed" Click="OnClearAccompaniment" ToolTipService.ToolTip="解除本地伴奏关联" AutomationProperties.Name="解除本地伴奏关联"/>
+            <Button x:Name="GenerateAiAccompanimentButton" Grid.Column="1" Content="生成 AI 伴奏" Style="{StaticResource SubtleButtonStyle}" Padding="10,4" Click="OnGenerateAiAccompaniment" ToolTipService.ToolTip="离线 AI 分离无损伴奏缓存" AutomationProperties.Name="生成 AI 伴奏"/>
+            <Button x:Name="AssociateAccompanimentButton" Grid.Column="2" Content="关联本地伴奏" Style="{StaticResource SubtleButtonStyle}" Padding="10,4" Click="OnAssociateAccompaniment" ToolTipService.ToolTip="手动关联本地伴奏文件" AutomationProperties.Name="关联本地伴奏"/>
+            <Button x:Name="ClearAccompanimentButton" Grid.Column="3" Content="解除关联" Style="{StaticResource SubtleButtonStyle}" Padding="10,4" Visibility="Collapsed" Click="OnClearAccompaniment" ToolTipService.ToolTip="解除本地伴奏关联" AutomationProperties.Name="解除本地伴奏关联"/>
           </Grid>
           <TextBlock x:Name="AccompanimentStatusText" Text="暂未关联本地伴奏" FontSize="13.5" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          <TextBlock x:Name="AiAccompanimentStatusText" Text="尚未生成 AI 伴奏" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          <Border x:Name="AiDownloadConfirmPanel" Visibility="Collapsed" CornerRadius="6" Padding="12,10" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
+            <StackPanel Spacing="8">
+              <TextBlock x:Name="AiDownloadConfirmText" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+              <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                <Button Content="取消" Style="{StaticResource SubtleButtonStyle}" Padding="10,4" Click="OnCancelAiDownloadConfirm"/>
+                <Button Content="确认下载并分离" Style="{StaticResource AccentButtonStyle}" Padding="12,4" Click="OnConfirmAiDownload"/>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+          <StackPanel x:Name="AiSeparationProgressPanel" Visibility="Collapsed" Spacing="6">
+            <Grid ColumnSpacing="8">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock x:Name="AiSeparationProgressText" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+              <Button x:Name="CancelAiSeparationButton" Grid.Column="1" Content="取消" Style="{StaticResource SubtleButtonStyle}" Padding="10,3" Click="OnCancelAiSeparation"/>
+            </Grid>
+            <ProgressBar x:Name="AiSeparationProgressBar" Minimum="0" Maximum="100" Value="0"/>
+          </StackPanel>
         </StackPanel>
         <StackPanel Spacing="16">
           <Grid ColumnSpacing="8">

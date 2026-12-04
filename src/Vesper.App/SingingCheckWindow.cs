@@ -257,6 +257,212 @@ internal sealed class SingingCheckWindow : Window
                     "内置 FFmpeg 解码器可正常探测音轨、忽略伪视频并重采样输出立体声 float32");
             }
 
+            // 4C FLAC round-trip & zero priming shift check
+            int flacFrames = 44100;
+            float[] origFlacL = new float[flacFrames];
+            float[] origFlacR = new float[flacFrames];
+            for (int i = 0; i < flacFrames; i++)
+            {
+                origFlacL[i] = MathF.Sin(2f * MathF.PI * 440f * i / 44100f) * 0.5f;
+                origFlacR[i] = MathF.Cos(2f * MathF.PI * 330f * i / 44100f) * 0.4f;
+            }
+            string roundTripFlacPath = Path.Combine(directory, "roundtrip.flac");
+            Vesper.App.Audio.FfmpegFlacCodec.EncodeStereoFlac16Bit(roundTripFlacPath, origFlacL, origFlacR, 44100);
+            var (decFlacL, decFlacR) = Vesper.App.Audio.FfmpegFlacCodec.DecodeAllTo44k1StereoFloat32(roundTripFlacPath);
+            float maxFlacErr = 0f;
+            int minFlacLen = Math.Min(flacFrames, decFlacL.Length);
+            for (int i = 0; i < minFlacLen; i++)
+            {
+                maxFlacErr = MathF.Max(maxFlacErr, MathF.Abs(decFlacL[i] - origFlacL[i]));
+                maxFlacErr = MathF.Max(maxFlacErr, MathF.Abs(decFlacR[i] - origFlacR[i]));
+            }
+            Check(decFlacL.Length == flacFrames && maxFlacErr < 1e-4f,
+                $"内置 FFmpeg 16-bit FLAC 编码/解码往返帧数严格一致且误差 {maxFlacErr:E2} < 1e-4");
+
+            // 4C Dual-stem 0 ms blend & SeekExact check
+            string primary48kWav = Path.Combine(directory, "primary-48k.wav");
+            await WriteSyntheticStereoWavAsync(primary48kWav, 48000, 48000 * 2, amplitude: 16384);
+            string silentFlacPath = Path.Combine(directory, "silent-inst.flac");
+            Vesper.App.Audio.FfmpegFlacCodec.EncodeStereoFlac16Bit(silentFlacPath, new float[44100 * 2], new float[44100 * 2], 44100);
+
+            using (var seekProbe = new Vesper.App.Audio.FfmpegAudioDecoder(primary48kWav))
+            {
+                seekProbe.OpenTrack(seekProbe.Tracks[0].StreamIndex, 48000);
+                seekProbe.SeekExact(0.5);
+                var seekPcm = new float[256 * 2];
+                int sr = seekProbe.ReadStereoFrames(seekPcm);
+                float expectedZero = MathF.Sin(2f * MathF.PI * 440f * 0.5f) * 0.5f;
+                Check(sr > 0 && MathF.Abs(seekPcm[0] - expectedZero) < 0.02f,
+                    "FfmpegAudioDecoder.SeekExact 实现精确采样级定位对齐");
+            }
+
+            using (var blendDeck = new Vesper.App.Audio.DecodedAudioDeck(DispatcherQueue, primary48kWav, 48000, enablePitchShift: false))
+            {
+                blendDeck.Start();
+                blendDeck.SetAudioConfiguration(
+                    newAccompanimentMode: AccompanimentMode.Original,
+                    newExternalPath: silentFlacPath,
+                    updateExternalPath: true,
+                    isAiSyncedBlend: true);
+                blendDeck.Play();
+
+                var readBuf = new float[512 * 2];
+                float PeakOf(float[] buf) => buf.Max(MathF.Abs);
+                float peakOrig = 0f;
+                for (int tries = 0; tries < 25; tries++)
+                {
+                    await Task.Delay(25);
+                    blendDeck.ReadMixedFrames(readBuf, 1.0f);
+                    peakOrig = MathF.Max(peakOrig, PeakOf(readBuf));
+                    if (peakOrig > 0.42f) break;
+                }
+
+                blendDeck.SetAudioConfiguration(
+                    newAccompanimentMode: AccompanimentMode.GuideVocal25,
+                    newExternalPath: silentFlacPath,
+                    updateExternalPath: true,
+                    isAiSyncedBlend: true);
+                await Task.Delay(35);
+                var rampBuf = new float[2048 * 2];
+                blendDeck.ReadMixedFrames(rampBuf, 1.0f);
+                await Task.Delay(35);
+                blendDeck.ReadMixedFrames(readBuf, 1.0f);
+                float peakGuide25 = PeakOf(readBuf);
+
+                blendDeck.SetAudioConfiguration(
+                    newAccompanimentMode: AccompanimentMode.Accompaniment,
+                    newExternalPath: silentFlacPath,
+                    updateExternalPath: true,
+                    isAiSyncedBlend: true);
+                await Task.Delay(35);
+                blendDeck.ReadMixedFrames(rampBuf, 1.0f);
+                await Task.Delay(35);
+                blendDeck.ReadMixedFrames(readBuf, 1.0f);
+                float peakInstOnly = PeakOf(readBuf);
+
+                Check(peakOrig > 0.42f && peakGuide25 is > 0.09f and < 0.16f && peakInstOnly < 0.005f,
+                    $"DecodedAudioDeck 双轨 0ms 导唱混合幅度准确 (原唱={peakOrig:F2}, 弱导唱25%={peakGuide25:F2}, 纯伴奏={peakInstOnly:F3})");
+            }
+
+            // 4B/4C Startup prefill continuity check (prevents initial stutter on track switch + immediate Play)
+            using (var startupDeck = new Vesper.App.Audio.DecodedAudioDeck(DispatcherQueue, primary48kWav, 48000, enablePitchShift: false))
+            {
+                startupDeck.Start();
+                startupDeck.SetAudioConfiguration(
+                    newAccompanimentMode: AccompanimentMode.Original,
+                    newExternalPath: silentFlacPath,
+                    updateExternalPath: true,
+                    isAiSyncedBlend: true);
+                startupDeck.Play();
+
+                var callbackBuf = new float[480 * 2]; // 10 ms @ 48 kHz
+                bool sawAudible = false;
+                bool clockHeldDuringPrefill = true;
+                bool monotonicPos = true;
+                int audibleCallbacks = 0;
+                int stutterUnderruns = 0;
+                TimeSpan lastPos = TimeSpan.Zero;
+
+                for (int step = 0; step < 45 && audibleCallbacks < 14; step++)
+                {
+                    await Task.Delay(10);
+                    startupDeck.ReadMixedFrames(callbackBuf, 1.0f);
+                    float peak = callbackBuf.Max(MathF.Abs);
+                    TimeSpan pos = startupDeck.Position;
+
+                    if (!sawAudible)
+                    {
+                        if (peak > 0.01f)
+                        {
+                            sawAudible = true;
+                            audibleCallbacks = 1;
+                            lastPos = pos;
+                        }
+                        else if (pos.TotalSeconds > 0.001)
+                        {
+                            clockHeldDuringPrefill = false;
+                        }
+                    }
+                    else
+                    {
+                        audibleCallbacks++;
+                        if (peak < 0.05f) stutterUnderruns++;
+                        if (pos <= lastPos) monotonicPos = false;
+                        lastPos = pos;
+                    }
+                }
+
+                Check(sawAudible && audibleCallbacks >= 10 && stutterUnderruns == 0 && clockHeldDuringPrefill && monotonicPos,
+                    $"起播预填充门控连续无断帧 (连续回调={audibleCallbacks}, 断帧={stutterUnderruns}, 预填充时钟静止={clockHeldDuringPrefill}, 时钟单调={monotonicPos})");
+            }
+
+            // 4C DXGI GPU adapter detection
+            var gpuChoice = Vesper.App.Audio.DxgiGpuSelector.DetectPreferredAdapter();
+            Check(!string.IsNullOrWhiteSpace(gpuChoice.Description),
+                $"DXGI 图形适配器探测正常完成（{gpuChoice.Description}）");
+
+            // 4C Drawer UI checks: 2-tier vs 3-tier, download confirm, progress/cancel, regenerate
+            var acompModes = new List<AccompanimentMode>();
+            var genRequests = new List<bool>();
+            int cancelRequests = 0;
+            view.AccompanimentModeChanged += m => acompModes.Add(m);
+            view.GenerateAiAccompanimentRequested += regen => genRequests.Add(regen);
+            view.CancelAiAccompanimentRequested += () => cancelRequests++;
+
+            view.UpdateAudioState(new SingingAudioSnapshot(
+                SongId: "s4c", HasSong: true, ReadOnly: false,
+                AccompanimentMode: AccompanimentMode.Original, ActiveSourceKind: AccompanimentSourceKind.Auto,
+                HasExternalInstrumental: false, ExternalInstrumentalName: null, ExternalIsManual: false,
+                Tracks: [], ActiveTrackIndex: -1, ChannelMode: StereoChannelMode.Stereo,
+                KeyShiftSemitones: 0, RememberKeyShift: false,
+                IsUsingCompatibilityFallback: false, FallbackReason: "",
+                SupportsThreeTierGuide: false, HasAiCache: false, AiCachedModelId: null, AiCacheMatchesSelectedModel: false,
+                SelectedModelId: "kara_2", SelectedModelShortLabel: "KTV 留和声 (KARA_2)", SelectedModelSizeMb: 50.3,
+                IsSelectedModelDownloaded: false, ActiveSeparationJob: null));
+            Check(view.AccompanimentGuideButton.Visibility == Visibility.Collapsed
+                && view.InlineDownloadConfirmPanel.Visibility == Visibility.Collapsed,
+                "未生成 AI 伴奏时默认两档原/伴唱布局且折叠下载确认条");
+
+            Invoke(view.GenerateAiButton);
+            Check(view.InlineDownloadConfirmPanel.Visibility == Visibility.Visible && genRequests.Count == 0,
+                "本地缺少模型时点击一键生成先内联确认下载");
+            Invoke(view.ConfirmDownloadAiButton);
+            Check(genRequests.SequenceEqual(new[] { false }) && view.InlineDownloadConfirmPanel.Visibility == Visibility.Collapsed,
+                "确认下载后派发首次分离请求并收起确认条");
+
+            view.UpdateAudioState(new SingingAudioSnapshot(
+                SongId: "s4c", HasSong: true, ReadOnly: false,
+                AccompanimentMode: AccompanimentMode.Original, ActiveSourceKind: AccompanimentSourceKind.Auto,
+                HasExternalInstrumental: false, ExternalInstrumentalName: null, ExternalIsManual: false,
+                Tracks: [], ActiveTrackIndex: -1, ChannelMode: StereoChannelMode.Stereo,
+                KeyShiftSemitones: 0, RememberKeyShift: false,
+                IsUsingCompatibilityFallback: false, FallbackReason: "",
+                SupportsThreeTierGuide: false, HasAiCache: false, AiCachedModelId: null, AiCacheMatchesSelectedModel: false,
+                SelectedModelId: "kara_2", SelectedModelShortLabel: "KTV 留和声 (KARA_2)", SelectedModelSizeMb: 50.3,
+                IsSelectedModelDownloaded: true,
+                ActiveSeparationJob: new SeparationJobProgress("s4c", "测试曲", "kara_2", SeparationJobStage.Separating, 0.56, "AI 分离中 (5/10)")));
+            Check(Math.Abs(view.AiProgressBar.Value - 56.0) < 0.5, "分离进度条实时映射作业进度");
+            Invoke(view.CancelAiButton);
+            Check(cancelRequests == 1, "分离期间可随时点击取消按钮中止作业");
+
+            view.UpdateAudioState(new SingingAudioSnapshot(
+                SongId: "s4c", HasSong: true, ReadOnly: false,
+                AccompanimentMode: AccompanimentMode.GuideVocal25, ActiveSourceKind: AccompanimentSourceKind.AiCache,
+                HasExternalInstrumental: false, ExternalInstrumentalName: null, ExternalIsManual: false,
+                Tracks: [], ActiveTrackIndex: -1, ChannelMode: StereoChannelMode.Stereo,
+                KeyShiftSemitones: 0, RememberKeyShift: false,
+                IsUsingCompatibilityFallback: false, FallbackReason: "",
+                SupportsThreeTierGuide: true, HasAiCache: true, AiCachedModelId: "kara_2", AiCacheMatchesSelectedModel: false,
+                SelectedModelId: "inst_hq_4", SelectedModelShortLabel: "纯净伴奏 (Inst_HQ_4)", SelectedModelSizeMb: 56.3,
+                IsSelectedModelDownloaded: true, ActiveSeparationJob: null));
+            Check(view.AccompanimentGuideButton.Visibility == Visibility.Visible
+                && view.RegenerateAiButton.Visibility == Visibility.Visible,
+                "AI 伴奏缓存展开三档「纯伴奏/弱导唱25%/原唱」且切换模型保留旧缓存并显重新生成");
+            Invoke(view.AccompanimentGuideButton);
+            Invoke(view.RegenerateAiButton);
+            Check(acompModes.Contains(AccompanimentMode.GuideVocal25) && genRequests.LastOrDefault() == true,
+                "三档弱导唱按钮与用当前模型重新生成按钮事件触发正确");
+
             using (var monitoring = new MonitoringPanel(new ShellPreferences(), () => false))
             {
                 view.BindMonitoring(monitoring);
@@ -377,7 +583,7 @@ internal sealed class SingingCheckWindow : Window
         }
     }
 
-    private static async Task WriteSyntheticStereoWavAsync(string path, int sampleRate, int frames)
+    private static async Task WriteSyntheticStereoWavAsync(string path, int sampleRate, int frames, short amplitude = 8000)
     {
         int dataBytes = frames * 4;
         var buffer = new byte[44 + dataBytes];
@@ -395,7 +601,7 @@ internal sealed class SingingCheckWindow : Window
         BitConverter.GetBytes(dataBytes).CopyTo(buffer, 40);
         for (int i = 0; i < frames; i++)
         {
-            short s = (short)(Math.Sin(2 * Math.PI * 440 * i / sampleRate) * 8000);
+            short s = (short)(Math.Sin(2 * Math.PI * 440 * i / sampleRate) * amplitude);
             BitConverter.GetBytes(s).CopyTo(buffer, 44 + i * 4);
             BitConverter.GetBytes(s).CopyTo(buffer, 46 + i * 4);
         }
