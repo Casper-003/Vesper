@@ -57,7 +57,42 @@ public sealed partial class SongDetailsView : UserControl
         }
         DataContext = current;
         EditButton.IsEnabled = SearchButton.IsEnabled = EditLyricsButton.IsEnabled = !host.Model.ReadOnly && Song is not null;
+        RefreshAccompanimentSection(current);
         RefreshEntityLinks();
+    }
+
+    private void RefreshAccompanimentSection(LibrarySongItem? current)
+    {
+        if (current is null)
+        {
+            AssociateAccompanimentButton.IsEnabled = false;
+            ClearAccompanimentButton.Visibility = Visibility.Collapsed;
+            AccompanimentStatusText.Text = "暂未关联本地伴奏";
+            return;
+        }
+
+        SongDetails details = host.Model.GetSongDetails(current.Song.Id);
+        SongAudioPreferences audio = details.Audio ?? new();
+        string? manualPath = !string.IsNullOrWhiteSpace(audio.ManualInstrumentalPath) && File.Exists(audio.ManualInstrumentalPath)
+            ? audio.ManualInstrumentalPath : null;
+        string? autoPath = !audio.AutoInstrumentalDismissed ? current.Song.AvailableAutoInstrumentalPath : null;
+
+        AssociateAccompanimentButton.IsEnabled = !host.Model.ReadOnly;
+        if (manualPath is not null)
+        {
+            AccompanimentStatusText.Text = $"已手动关联：{Path.GetFileName(manualPath)}";
+            ClearAccompanimentButton.Visibility = host.Model.ReadOnly ? Visibility.Collapsed : Visibility.Visible;
+        }
+        else if (autoPath is not null)
+        {
+            AccompanimentStatusText.Text = $"已自动匹配同目录伴奏：{Path.GetFileName(autoPath)}";
+            ClearAccompanimentButton.Visibility = host.Model.ReadOnly ? Visibility.Collapsed : Visibility.Visible;
+        }
+        else
+        {
+            AccompanimentStatusText.Text = "暂未关联本地伴奏（同目录含 _inst / (伴奏) 等后缀会自动归并）";
+            ClearAccompanimentButton.Visibility = Visibility.Collapsed;
+        }
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -227,6 +262,20 @@ public sealed partial class SongDetailsView : UserControl
     {
         if (dialogOpen || Song is not { } song) return;
         await host.ShowLyricsManageDialogAsync(song, ActualTheme);
+        if (IsLoaded) RefreshSong();
+    }
+
+    private async void OnAssociateAccompaniment(object sender, RoutedEventArgs e)
+    {
+        if (dialogOpen || Song is not { } song) return;
+        await host.AssociateLocalInstrumentalAsync(song.Song.Id);
+        if (IsLoaded) RefreshSong();
+    }
+
+    private async void OnClearAccompaniment(object sender, RoutedEventArgs e)
+    {
+        if (dialogOpen || Song is not { } song) return;
+        await host.ClearLocalInstrumentalAsync(song.Song.Id);
         if (IsLoaded) RefreshSong();
     }
 

@@ -8,8 +8,16 @@ internal enum MonitoringMode { LowLatency, Exclusive }
 internal sealed record MonitoringDevice(string Id, string Name) { public override string ToString() => Name; }
 internal sealed record MonitoringInfo(int InputRate, int OutputRate, uint InputPeriod, uint OutputPeriod, bool Raw, bool Exclusive = false)
 {
-    public override string ToString() => $"返听中 · 输入周期 {InputPeriod * 1000d / InputRate:F1} ms / 输出周期 {OutputPeriod * 1000d / OutputRate:F1} ms（非总延迟）"
-        + (Exclusive ? " · 独占干声返听" : Raw ? " · 即到即送，输出最多排队一个周期" : "");
+    public override string ToString()
+    {
+        if (InputPeriod == 0)
+        {
+            return $"音频输出中 · 输出周期 {OutputPeriod * 1000d / Math.Max(1, OutputRate):F1} ms"
+                + (Exclusive ? " · 独占混音中" : Raw ? " · 低延迟" : "");
+        }
+        return $"返听中 · 输入周期 {InputPeriod * 1000d / Math.Max(1, InputRate):F1} ms / 输出周期 {OutputPeriod * 1000d / Math.Max(1, OutputRate):F1} ms（非总延迟）"
+            + (Exclusive ? " · 独占混音中" : Raw ? " · 即到即送，输出最多排队一个周期" : "");
+    }
 }
 
 // COM clients, events, buffers and MMCSS are owned by one dedicated MTA thread.
@@ -106,6 +114,20 @@ internal sealed class WasapiMonitoring : IDisposable
             return result;
         }
         finally { Release(collection); Release(devices); CoUninitialize(); }
+    }
+
+    internal static string? DefaultDeviceId(bool capture)
+    {
+        IDevices? devices = null; IDevice? device = null; bool com = false;
+        try
+        {
+            Check(CoInitializeEx(0, 0)); com = true;
+            devices = (IDevices)new Enumerator();
+            if (devices.GetDefaultAudioEndpoint(capture ? 1 : 0, 0, out device) != 0 || device is null) return null;
+            return device.GetId(out string id) == 0 ? id : null;
+        }
+        catch { return null; }
+        finally { Release(device); Release(devices); if (com) CoUninitialize(); }
     }
 
     // Metadata only: does not initialize/start a capture stream or read samples.

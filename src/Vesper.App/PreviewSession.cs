@@ -7,6 +7,7 @@ namespace Vesper.App;
 // Window lifetime, independent from cached/loaded detail pages and video surfaces.
 internal sealed class PreviewSession : IDisposable
 {
+    private readonly MonitoringPanel? audioHost;
     public LocalMediaPlayback Playback { get; }
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private long revision;
@@ -21,9 +22,10 @@ internal sealed class PreviewSession : IDisposable
     // 预留后台预览留存开关；当前首版仅在详情页前台播放，离开详情页时自动停止。
     public bool BackgroundRetentionEnabled { get; set; }
     public event Action? Changed;
-    public PreviewSession(Microsoft.UI.Dispatching.DispatcherQueue dispatcher)
+    public PreviewSession(Microsoft.UI.Dispatching.DispatcherQueue dispatcher, MonitoringPanel? audioHost = null)
     {
-        Playback = new(dispatcher);
+        this.audioHost = audioHost;
+        Playback = new(dispatcher, audioHost, isSingingChannel: false);
         timer.Tick += (_, _) => Changed?.Invoke();
         // Natural completion returns the detail page to its original play entry.
         Playback.Ended += Close;
@@ -56,6 +58,7 @@ internal sealed class PreviewSession : IDisposable
     {
         if (value && !Singing) Close();
         Singing = value;
+        audioHost?.SetPreviewMutedBySinging(value);
         if (value) Playback.IsMuted = true;
         Changed?.Invoke();
     }

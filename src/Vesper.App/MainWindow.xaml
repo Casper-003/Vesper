@@ -358,6 +358,8 @@
           <TextBlock Text="单独展开时，单开任一卡片将以磨砂浮层覆盖右侧；展开演唱小窗后可点击右上角图钉将其持续固定。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
           <TextBlock Text="全屏底栏快捷按钮" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,0"/>
           <StackPanel Orientation="Horizontal" Spacing="20">
+            <CheckBox x:Name="SingingShortcutAccompanimentCheck" Content="原/伴唱" IsChecked="True" MinWidth="0" Checked="OnSingingShortcutsChanged" Unchecked="OnSingingShortcutsChanged"/>
+            <CheckBox x:Name="SingingShortcutKeyShiftCheck" Content="升降调" IsChecked="False" MinWidth="0" Checked="OnSingingShortcutsChanged" Unchecked="OnSingingShortcutsChanged"/>
             <CheckBox x:Name="SingingShortcutLyricsCheck" Content="歌词与效果" IsChecked="True" MinWidth="0" Checked="OnSingingShortcutsChanged" Unchecked="OnSingingShortcutsChanged"/>
             <CheckBox x:Name="SingingShortcutMixerCheck" Content="调音" IsChecked="True" MinWidth="0" Checked="OnSingingShortcutsChanged" Unchecked="OnSingingShortcutsChanged"/>
             <CheckBox x:Name="SingingShortcutReverbCheck" Content="混响（快捷切换预设）" IsChecked="False" MinWidth="0" Checked="OnSingingShortcutsChanged" Unchecked="OnSingingShortcutsChanged"/>
@@ -438,7 +440,7 @@
             </Border>
           </Grid>
           <TextBlock x:Name="SettingsAudioModeNote" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12.5" TextWrapping="Wrap" MaxWidth="560" HorizontalAlignment="Left"/>
-          <TextBlock Text="日常人声/伴奏音量、设备切换与试麦电平位于首页「调音 / 音频」区；WASAPI 独占混音与 ASIO 进阶配置将在后续阶段开放。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" TextWrapping="Wrap" MaxWidth="560" HorizontalAlignment="Left"/>
+          <TextBlock Text="日常人声/伴奏音量、设备切换、共享/独占混音与试麦电平位于首页「调音 / 音频」区；ASIO 与多通道映射将在 Phase 5 开放。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" TextWrapping="Wrap" MaxWidth="560" HorizontalAlignment="Left"/>
           <TextBlock Text="开源与许可" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
           <TextBlock x:Name="AppVersionText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12.5" HorizontalAlignment="Left"/>
           <TextBlock Text="Vesper 依据 GNU AGPL-3.0 开源许可证发布，按“现状”提供且不附带任何担保。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="560" HorizontalAlignment="Left"/>

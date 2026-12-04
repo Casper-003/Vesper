@@ -186,24 +186,76 @@ internal sealed class SingingCheckWindow : Window
             view.SwitchDrawerTab(SingingDrawerTab.Lyrics);
             Check(view.IsDrawerOpen && view.ActiveDrawerTab == SingingDrawerTab.Lyrics,
                 "从设置选项卡切回原抽屉分页");
-            Check(view.LyricsButton.Visibility == Visibility.Visible
+            view.ApplyToolbarShortcuts(new SingingToolbarShortcuts(ShowAccompaniment: true, ShowKeyShift: false, ShowLyrics: true, ShowMixer: true, ShowReverb: false));
+            Check(view.AccompanimentShortcutButton.Visibility == Visibility.Visible
+                && view.KeyShiftShortcutButton.Visibility == Visibility.Collapsed
+                && view.LyricsButton.Visibility == Visibility.Visible
                 && view.MixerButton.Visibility == Visibility.Visible
                 && view.ReverbShortcutButton.Visibility == Visibility.Collapsed
                 && view.DrawerOverflowButton.Visibility == Visibility.Visible,
-                "默认底栏下歌词、调音与常驻「•••」面板入口并排显示");
-            view.ApplyToolbarShortcuts(new SingingToolbarShortcuts(ShowLyrics: true, ShowMixer: true, ShowReverb: true));
-            Check(view.LyricsButton.Visibility == Visibility.Visible
+                "默认底栏下原/伴唱、歌词、调音与常驻「•••」面板入口并排显示，升降调与混响默认隐藏");
+            view.ApplyToolbarShortcuts(new SingingToolbarShortcuts(ShowAccompaniment: true, ShowKeyShift: true, ShowLyrics: true, ShowMixer: true, ShowReverb: true));
+            Check(view.AccompanimentShortcutButton.Visibility == Visibility.Visible
+                && view.KeyShiftShortcutButton.Visibility == Visibility.Visible
+                && view.LyricsButton.Visibility == Visibility.Visible
                 && view.MixerButton.Visibility == Visibility.Visible
                 && view.ReverbShortcutButton.Visibility == Visibility.Visible
                 && view.DrawerOverflowButton.Visibility == Visibility.Visible,
                 "新增快捷按钮在现有布局基础上并排显示，不占用「•••」图标");
-            view.ApplyToolbarShortcuts(new SingingToolbarShortcuts(ShowLyrics: false, ShowMixer: false, ShowReverb: true));
-            Check(view.LyricsButton.Visibility == Visibility.Collapsed
+            view.ApplyToolbarShortcuts(new SingingToolbarShortcuts(ShowAccompaniment: false, ShowKeyShift: false, ShowLyrics: false, ShowMixer: false, ShowReverb: true));
+            Check(view.AccompanimentShortcutButton.Visibility == Visibility.Collapsed
+                && view.KeyShiftShortcutButton.Visibility == Visibility.Collapsed
+                && view.LyricsButton.Visibility == Visibility.Collapsed
                 && view.MixerButton.Visibility == Visibility.Collapsed
                 && view.ReverbShortcutButton.Visibility == Visibility.Visible
                 && view.DrawerOverflowButton.Visibility == Visibility.Visible,
                 "隐藏部分快捷按钮时仅显已选快捷按钮与常驻「•••」面板入口");
-            view.ApplyToolbarShortcuts(new SingingToolbarShortcuts(ShowLyrics: true, ShowMixer: true, ShowReverb: false));
+            view.ApplyToolbarShortcuts(new SingingToolbarShortcuts(ShowAccompaniment: true, ShowKeyShift: false, ShowLyrics: true, ShowMixer: true, ShowReverb: false));
+
+            Check(view.TuningCardTitles.SequenceEqual(new[] { "原 / 伴唱", "伴奏升降调", "音量", "耳返与防护", "人声混响" }),
+                "调音分页按高频顺序排列：原/伴唱 → 伴奏升降调 → 音量 → 耳返与防护 → 人声混响");
+
+            var keyChanges = new List<int>();
+            bool? rememberedVal = null;
+            view.KeyShiftChanged += v => keyChanges.Add(v);
+            view.RememberKeyShiftChanged += v => rememberedVal = v;
+            view.UpdateAudioState(new SingingAudioSnapshot(
+                SongId: "s1", HasSong: true, ReadOnly: false,
+                AccompanimentMode: AccompanimentMode.Accompaniment, ActiveSourceKind: AccompanimentSourceKind.ManualLocal,
+                HasExternalInstrumental: true, ExternalInstrumentalName: "demo_inst.flac", ExternalIsManual: true,
+                Tracks: [], ActiveTrackIndex: -1, ChannelMode: StereoChannelMode.Stereo,
+                KeyShiftSemitones: 2, RememberKeyShift: false,
+                IsUsingCompatibilityFallback: false, FallbackReason: ""));
+            Check(view.KeyShiftValueReadout.Text == "+2 半音" && !view.IsCompatibilityFallbackBannerVisible,
+                "调音抽屉正确显示当前升降调读数且正常解码不显兼容回退提示");
+            Invoke(view.KeyShiftPlusButton);
+            Invoke(view.KeyShiftMinusButton);
+            Invoke(view.KeyShiftResetButton);
+            view.RememberKeyShiftToggle.IsOn = true;
+            Check(keyChanges.SequenceEqual(new[] { 3, 1, 0 }) && rememberedVal == true,
+                "升降调 +1/-1/点击归零 与记住本曲音调开关事件触发准确");
+
+            view.UpdateAudioState(new SingingAudioSnapshot(
+                SongId: "s1", HasSong: true, ReadOnly: false,
+                AccompanimentMode: AccompanimentMode.Original, ActiveSourceKind: AccompanimentSourceKind.Auto,
+                HasExternalInstrumental: false, ExternalInstrumentalName: null, ExternalIsManual: false,
+                Tracks: [], ActiveTrackIndex: -1, ChannelMode: StereoChannelMode.Stereo,
+                KeyShiftSemitones: 0, RememberKeyShift: false,
+                IsUsingCompatibilityFallback: true, FallbackReason: "当前文件使用系统兼容解码，暂不支持升降调与独占混音"));
+            Check(view.IsCompatibilityFallbackBannerVisible && !view.KeyShiftPlusButton.IsEnabled && !view.KeyShiftMinusButton.IsEnabled,
+                "兼容回退模式下显示轻提示并锁定升降调按钮");
+
+            Check(Vesper.App.Audio.FfmpegRuntime.IsAvailable, "内置 FFmpeg LGPL 解码运行时已随包就绪");
+            string wavPath = Path.Combine(directory, "ffmpeg-probe.wav");
+            await WriteSyntheticStereoWavAsync(wavPath, 44100, 4410);
+            using (var decoder = new Vesper.App.Audio.FfmpegAudioDecoder(wavPath))
+            {
+                decoder.OpenTrack(decoder.Tracks[0].StreamIndex, 48000);
+                var pcm = new float[2048 * 2];
+                int readFrames = decoder.ReadStereoFrames(pcm);
+                Check(decoder.Tracks.Count == 1 && !decoder.HasVideo && readFrames > 0,
+                    "内置 FFmpeg 解码器可正常探测音轨、忽略伪视频并重采样输出立体声 float32");
+            }
 
             using (var monitoring = new MonitoringPanel(new ShellPreferences(), () => false))
             {
@@ -323,5 +375,30 @@ internal sealed class SingingCheckWindow : Window
             }, new JsonSerializerOptions { WriteIndented = true }));
             if (!closed) Close();
         }
+    }
+
+    private static async Task WriteSyntheticStereoWavAsync(string path, int sampleRate, int frames)
+    {
+        int dataBytes = frames * 4;
+        var buffer = new byte[44 + dataBytes];
+        System.Text.Encoding.ASCII.GetBytes("RIFF").CopyTo(buffer, 0);
+        BitConverter.GetBytes(36 + dataBytes).CopyTo(buffer, 4);
+        System.Text.Encoding.ASCII.GetBytes("WAVEfmt ").CopyTo(buffer, 8);
+        BitConverter.GetBytes(16).CopyTo(buffer, 16);
+        BitConverter.GetBytes((short)1).CopyTo(buffer, 20);
+        BitConverter.GetBytes((short)2).CopyTo(buffer, 22);
+        BitConverter.GetBytes(sampleRate).CopyTo(buffer, 24);
+        BitConverter.GetBytes(sampleRate * 4).CopyTo(buffer, 28);
+        BitConverter.GetBytes((short)4).CopyTo(buffer, 32);
+        BitConverter.GetBytes((short)16).CopyTo(buffer, 34);
+        System.Text.Encoding.ASCII.GetBytes("data").CopyTo(buffer, 36);
+        BitConverter.GetBytes(dataBytes).CopyTo(buffer, 40);
+        for (int i = 0; i < frames; i++)
+        {
+            short s = (short)(Math.Sin(2 * Math.PI * 440 * i / sampleRate) * 8000);
+            BitConverter.GetBytes(s).CopyTo(buffer, 44 + i * 4);
+            BitConverter.GetBytes(s).CopyTo(buffer, 46 + i * 4);
+        }
+        await File.WriteAllBytesAsync(path, buffer);
     }
 }

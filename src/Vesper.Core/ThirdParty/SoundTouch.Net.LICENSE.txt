@@ -1,0 +1,21 @@
+SoundTouch.Net (NuGet package: SoundTouch.Net 2.3.2)
+Project: https://github.com/owenosborn/SoundTouch.Net (port of Olli Parviainen's SoundTouch)
+License: GNU Lesser General Public License v2.1 or later (LGPL-2.1-or-later)
+
+Vesper uses SoundTouch.Net unmodified via NuGet package reference for tempo-preserving pitch shifting.
+Under LGPL-2.1-or-later / AGPL-3.0-or-later compatibility, users may replace or relink the library via the open-source Vesper repository (https://github.com/Casper-003/Vesper).
+
+------------------------------------------------------------------------
+GNU LESSER GENERAL PUBLIC LICENSE
+Version 2.1, February 1999
+
+Copyright (C) 1991, 1999 Free Software Foundation, Inc.
+51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
+Everyone is permitted to copy and distribute verbatim copies
+of this license document, but changing it is not allowed.
+
+[This is the first released version of the Lesser GPL. It also counts
+ as the successor of the GNU Library Public License, version 2, hence
+ the version number 2.1.]
+
+Full LGPL-2.1 text is available at: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt

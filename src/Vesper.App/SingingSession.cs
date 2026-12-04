@@ -27,10 +27,11 @@ internal sealed class SingingSession : IDisposable
     public event Action? Changed;
 
     public SingingSession(DispatcherQueue dispatcher, PlaybackQueue queue,
-        Func<IEnumerable<Song>> library, Func<Task> present, Func<Song, CancellationToken, Task>? ensureLyrics = null)
+        Func<IEnumerable<Song>> library, Func<Task> present, Func<Song, CancellationToken, Task>? ensureLyrics = null,
+        MonitoringPanel? audioHost = null)
     {
         this.queue = queue; this.library = library; this.present = present; this.ensureLyrics = ensureLyrics;
-        Playback = new(dispatcher);
+        Playback = new(dispatcher, audioHost, isSingingChannel: true);
         Playback.Ended += OnEnded;
         Playback.Failed += OnFailed;
     }

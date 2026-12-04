@@ -12,7 +12,7 @@ public sealed partial class MainWindow
 
     private void InitializePreview()
     {
-        preview = new(DispatcherQueue);
+        preview = new(DispatcherQueue, monitoring);
         preview.Changed += RoutePreviewSurface;
         viewModel.Queue.PropertyChanged += OnPreviewQueueStateChanged;
         Closed += (_, _) => { viewModel.Queue.PropertyChanged -= OnPreviewQueueStateChanged; preview.Dispose(); };

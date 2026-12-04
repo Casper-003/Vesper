@@ -47,6 +47,15 @@
           <HyperlinkButton Content="{Binding SourceLabel}" NavigateUri="{Binding SourceUrl}" Padding="0" HorizontalAlignment="Left" Visibility="{Binding HasSource, Converter={StaticResource BoolVisibility}}"/>
           <HyperlinkButton Content="查看已匹配的 MV" NavigateUri="{Binding MatchedVideoUrl}" Padding="0" HorizontalAlignment="Left" Visibility="{Binding HasMatchedVideo, Converter={StaticResource BoolVisibility}}"/>
         </StackPanel>
+        <StackPanel Spacing="10">
+          <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock Text="伴奏" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center"/>
+            <Button x:Name="AssociateAccompanimentButton" Grid.Column="1" Content="关联本地伴奏" Style="{StaticResource SubtleButtonStyle}" Padding="10,4" Click="OnAssociateAccompaniment" ToolTipService.ToolTip="手动关联本地伴奏文件" AutomationProperties.Name="关联本地伴奏"/>
+            <Button x:Name="ClearAccompanimentButton" Grid.Column="2" Content="解除关联" Style="{StaticResource SubtleButtonStyle}" Padding="10,4" Visibility="Collapsed" Click="OnClearAccompaniment" ToolTipService.ToolTip="解除本地伴奏关联" AutomationProperties.Name="解除本地伴奏关联"/>
+          </Grid>
+          <TextBlock x:Name="AccompanimentStatusText" Text="暂未关联本地伴奏" FontSize="13.5" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+        </StackPanel>
         <StackPanel Spacing="16">
           <Grid ColumnSpacing="8">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

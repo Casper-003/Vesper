@@ -137,6 +137,11 @@ public sealed partial class MainViewModel
         (current, previous, updated) => current.Video == updated.Video ? current with { Video = previous.Video } : current,
         "已找到匹配的 MV");
 
+    public Task<bool> SaveSongAudioPreferencesAsync(string id, Func<SongAudioPreferences, SongAudioPreferences> update, string? message = null) => SaveDetailsAsync(id,
+        previous => previous with { Audio = update(previous.Audio ?? new()) },
+        (current, previous, updated) => current.Audio == updated.Audio ? current with { Audio = previous.Audio } : current,
+        message);
+
     private async Task<bool> SaveDetailsAsync(string id, Func<SongDetails, SongDetails> change,
         Func<SongDetails, SongDetails, SongDetails, SongDetails> rollback, string? message)
     {

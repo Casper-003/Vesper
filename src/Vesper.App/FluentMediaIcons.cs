@@ -71,6 +71,15 @@ internal static class FluentMediaIcons
     internal const string ReturnData =
         "F1 M 15.27,5.63 A 1.0,1.0 0 0 1 16.68,4.22 L 21.20,8.74 A 1.78,1.78 0 0 1 21.20,11.26 L 16.68,15.78 A 1.0,1.0 0 0 1 15.27,14.37 L 18.64,11.0 L 8.5,11.0 A 3.5,3.5 0 0 0 8.5,18.0 L 14.5,18.0 A 1.0,1.0 0 0 1 14.5,20.0 L 8.5,20.0 A 5.5,5.5 0 0 1 8.5,9.0 L 18.64,9.0 Z";
 
+    internal const string AccompanimentData =
+        "F1 M 9.5,3.5 A 3.2,3.2 0 0 1 12.7,6.7 L 12.7,10.5 A 3.2,3.2 0 0 1 6.3,10.5 L 6.3,6.7 A 3.2,3.2 0 0 1 9.5,3.5 Z " +
+        "M 4.4,10.2 A 0.9,0.9 0 0 1 6.2,10.2 A 3.3,3.3 0 0 0 12.8,10.2 A 0.9,0.9 0 0 1 14.6,10.2 A 5.1,5.1 0 0 1 10.4,15.2 L 10.4,18.2 L 12.5,18.2 A 0.9,0.9 0 0 1 12.5,20.0 L 6.5,20.0 A 0.9,0.9 0 0 1 6.5,18.2 L 8.6,18.2 L 8.6,15.2 A 5.1,5.1 0 0 1 4.4,10.2 Z " +
+        "M 17.6,5.2 A 0.9,0.9 0 0 1 19.4,5.2 L 19.4,16.5 A 2.6,2.6 0 1 1 17.6,14.0 Z";
+
+    internal const string KeyShiftData =
+        "F1 M 7.2,5.0 L 10.4,8.6 A 0.9,0.9 0 0 1 9.1,9.9 L 8.1,8.8 L 8.1,18.8 A 0.9,0.9 0 0 1 6.3,18.8 L 6.3,8.8 L 5.3,9.9 A 0.9,0.9 0 0 1 4.0,8.6 Z " +
+        "M 16.8,19.0 L 13.6,15.4 A 0.9,0.9 0 0 1 14.9,14.1 L 15.9,15.2 L 15.9,5.2 A 0.9,0.9 0 0 1 17.7,5.2 L 17.7,15.2 L 18.7,14.1 A 0.9,0.9 0 0 1 20.0,15.4 Z";
+
     internal static PathIcon Create(string kind, double size, Brush? foreground = null)
     {
         string data = kind switch
@@ -88,6 +97,8 @@ internal static class FluentMediaIcons
             "volume" => VolumeData,
             "mute" => MuteData,
             "return" => ReturnData,
+            "accompaniment" => AccompanimentData,
+            "key-shift" => KeyShiftData,
             _ => PlayData
         };
         string sizeStr = size.ToString(System.Globalization.CultureInfo.InvariantCulture);

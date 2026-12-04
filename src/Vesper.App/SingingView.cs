@@ -54,6 +54,8 @@ internal sealed partial class SingingView : UserControl, IDisposable
     internal readonly Button Previous = FluentVectorIconButton("previous", 16, "上一首");
     internal readonly Button Pause = PrimaryPlayButton("pause", "暂停演唱");
     internal readonly Button Next = FluentVectorIconButton("next", 16, "下一首");
+    internal readonly Button AccompanimentShortcutButton = FluentVectorIconButton("accompaniment", 16, "原/伴唱");
+    internal readonly Button KeyShiftShortcutButton = FluentVectorIconButton("key-shift", 16, "伴奏升降调：原调");
     internal readonly Button ReverbShortcutButton = FluentVectorIconButton("reverb", 16, "混响：关闭");
     internal readonly Button LyricsButton = FluentVectorIconButton("lyrics", 16, "歌词与效果");
     internal readonly Button MixerButton = FluentVectorIconButton("mixer", 16, "调音");
@@ -144,7 +146,10 @@ internal sealed partial class SingingView : UserControl, IDisposable
         central.Children.Add(Previous); central.Children.Add(Pause); central.Children.Add(Next); Grid.SetColumn(central, 1); buttons.Children.Add(central);
 
         var rightTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        KeyShiftShortcutButton.Visibility = Visibility.Collapsed;
         ReverbShortcutButton.Visibility = Visibility.Collapsed;
+        rightTools.Children.Add(AccompanimentShortcutButton);
+        rightTools.Children.Add(KeyShiftShortcutButton);
         rightTools.Children.Add(ReverbShortcutButton);
         rightTools.Children.Add(LyricsButton);
         rightTools.Children.Add(MixerButton);
@@ -171,6 +176,12 @@ internal sealed partial class SingingView : UserControl, IDisposable
         Previous.Click += (_, _) => PreviousRequested?.Invoke();
         Pause.Click += (_, _) => PauseRequested?.Invoke();
         Next.Click += (_, _) => NextRequested?.Invoke();
+        AccompanimentShortcutButton.Click += (_, _) => { Interact(); AccompanimentShortcutClicked?.Invoke(); };
+        KeyShiftShortcutButton.Click += (_, _) =>
+        {
+            OpenDrawer(SingingDrawerTab.Tuning);
+            tuningTabScroll.ChangeView(null, 0, null, true);
+        };
         ReverbShortcutButton.Click += (_, _) => { Interact(); boundMonitoring?.CycleReverbPreset(); };
         LyricsButton.Click += (_, _) => ToggleDrawer(SingingDrawerTab.Lyrics);
         MixerButton.Click += (_, _) => ToggleDrawer(SingingDrawerTab.Tuning);
@@ -277,7 +288,7 @@ internal sealed partial class SingingView : UserControl, IDisposable
         var subtleDisabled = new SolidColorBrush(Colors.Transparent);
         var transparentBrush = new SolidColorBrush(Colors.Transparent);
 
-        foreach (var button in new[] { Back, Previous, Next, ReverbShortcutButton, LyricsButton, MixerButton, DrawerOverflowButton })
+        foreach (var button in new[] { Back, Previous, Next, AccompanimentShortcutButton, KeyShiftShortcutButton, ReverbShortcutButton, LyricsButton, MixerButton, DrawerOverflowButton })
             ApplyFluentIconButtonResources(button, subtleNormalBrush, subtleHoverBrush, subtlePressedBrush, subtleDisabled, transparentBrush);
 
         ApplyFluentIconButtonResources(
