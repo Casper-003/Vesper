@@ -86,8 +86,9 @@ else {
 }
 
 if ($RebuildFoliaStage) {
+    $global:LASTEXITCODE = 0
     & (Join-Path $PSScriptRoot 'build-folia-stage.ps1')
-    if ($LASTEXITCODE -ne 0) {
+    if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
         throw "build-folia-stage.ps1 failed with exit code $LASTEXITCODE."
     }
 }
@@ -99,8 +100,9 @@ if (-not (Test-Path $foliaEntry)) {
 
 $archKeys = ($targets | ForEach-Object { $_.Key })
 Write-Host "Ensuring FFmpeg LGPL binaries ($($archKeys -join ', '))..."
+$global:LASTEXITCODE = 0
 & (Join-Path $PSScriptRoot 'fetch-ffmpeg.ps1') -Architectures $archKeys
-if ($LASTEXITCODE -ne 0) {
+if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
     throw "fetch-ffmpeg.ps1 failed with exit code $LASTEXITCODE."
 }
 
