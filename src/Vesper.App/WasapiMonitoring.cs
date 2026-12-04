@@ -26,6 +26,8 @@ internal sealed class WasapiMonitoring : IDisposable
     private float gain = .2f;
     private int reverbPreset;
     private float reverbIntensity;
+    private int howlingProtectionEnabled;
+    private int howlingSuppressing;
     private float inputPeak;
     public Task<MonitoringInfo> Started => started.Task;
     public Task Finished => finished.Task;
@@ -35,6 +37,8 @@ internal sealed class WasapiMonitoring : IDisposable
     public long OutputShortages { get; private set; }
     public float InputLevel => Volatile.Read(ref inputPeak);
     public float Gain { set => Volatile.Write(ref gain, float.IsFinite(value) ? Math.Clamp(value, 0, 1) : 0); }
+    public bool HowlingProtectionEnabled { set => Volatile.Write(ref howlingProtectionEnabled, value ? 1 : 0); }
+    public bool IsHowlingSuppressing => Volatile.Read(ref howlingSuppressing) != 0;
 
     public void SetReverb(VocalReverbPreset preset, double intensity)
     {
@@ -297,6 +301,7 @@ internal sealed class WasapiMonitoring : IDisposable
             mmcss = AvSetMmThreadCharacteristics("Pro Audio", out _);
             Check(input.Client.Start());
             var smoother = new MonitoringSignalSmoother(output.Rate);
+            var howling = new HowlingProtector(output.Rate);
             var reverb = new VocalReverb(output.Rate);
             bool outputGap = false;
             int signal;
@@ -355,6 +360,8 @@ internal sealed class WasapiMonitoring : IDisposable
                 try
                 {
                     float level = Volatile.Read(ref gain);
+                    bool howlingOn = Volatile.Read(ref howlingProtectionEnabled) != 0;
+                    bool allowHowlingDetect = howlingOn && level > 1e-5f;
                     reverb.SetParameters((VocalReverbPreset)Volatile.Read(ref reverbPreset), Volatile.Read(ref reverbIntensity));
                     int sourceFrames = buffer.AvailableOutputFrames;
                     bool shortage = false;
@@ -363,10 +370,14 @@ internal sealed class WasapiMonitoring : IDisposable
                         bool missing = f >= sourceFrames;
                         shortage |= missing;
                         if (missing && !outputGap) { smoother.Discontinuity(); outputGap = true; }
-                        float dry = smoother.Process(missing ? 0 : buffer.Read(), level);
+                        float raw = missing ? 0f : buffer.Read();
+                        // Dry Audio Tap anchor (pre-fader, pre-howling, pre-reverb).
+                        float guarded = howling.Process(raw, howlingOn, allowHowlingDetect && !missing);
+                        float dry = smoother.Process(guarded, level);
                         reverb.ProcessStereo(dry, out float left, out float right);
                         output.WriteStereo(destination, f, left, right);
                     }
+                    Volatile.Write(ref howlingSuppressing, (howlingOn && level > 1e-5f && howling.IsSuppressing) ? 1 : 0);
                     if (shortage) OutputShortages++;
                 }
                 finally { Check(render.ReleaseBuffer(available, 0)); }
@@ -426,6 +437,7 @@ internal sealed class WasapiMonitoring : IDisposable
             finally
             {
                 Volatile.Write(ref inputPeak, 0f);
+                Volatile.Write(ref howlingSuppressing, 0);
                 if (mmcss != 0) AvRevertMmThreadCharacteristics(mmcss);
                 if (com) CoUninitialize();
                 started.TrySetCanceled();

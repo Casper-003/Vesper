@@ -31,7 +31,7 @@ public sealed partial class MainWindow : Window
     private Windows.UI.Color appliedAccent;
     private int themeSignals, themeRepaints;
     private readonly DispatcherTimer audioPreferenceSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    private (double Bgm, double Vocal, VocalReverbPreset ReverbPreset, double ReverbIntensity) savedAudioPrefs;
+    private (double Bgm, double Vocal, VocalReverbPreset ReverbPreset, double ReverbIntensity, bool HowlingProtection) savedAudioPrefs;
     private nint taskbarIconHandle;
     private nint titleBarIconHandle;
     private bool windowActive = true;
@@ -71,7 +71,7 @@ public sealed partial class MainWindow : Window
         InitializeSinging(preferences);
         monitoring = new MonitoringPanel(preferences, () => viewModel.Queue.Current is not null || preview.SongId is not null
             || singingEntryRequested || previewEntryRequested);
-        savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume, monitoring.ReverbPreset, monitoring.ReverbIntensity);
+        savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume, monitoring.ReverbPreset, monitoring.ReverbIntensity, monitoring.HowlingProtectionEnabled);
         SyncPlaybackVolumes(force: true);
         UpdateSettingsAudioDiagnostics();
         audioPreferenceSaveTimer.Tick += (_, _) =>
@@ -277,7 +277,7 @@ public sealed partial class MainWindow : Window
         SyncPlaybackVolumes();
         UpdateSettingsAudioDiagnostics();
         UpdateTrayIconState();
-        var current = (monitoring.BgmVolume, monitoring.VocalVolume, monitoring.ReverbPreset, monitoring.ReverbIntensity);
+        var current = (monitoring.BgmVolume, monitoring.VocalVolume, monitoring.ReverbPreset, monitoring.ReverbIntensity, monitoring.HowlingProtectionEnabled);
         if (ready && current != savedAudioPrefs)
         {
             savedAudioPrefs = current;
@@ -341,7 +341,7 @@ public sealed partial class MainWindow : Window
         {
             Directory.CreateDirectory(Path.GetDirectoryName(preferencesPath)!);
             string temporary = preferencesPath + ".tmp";
-            savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume, monitoring.ReverbPreset, monitoring.ReverbIntensity);
+            savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume, monitoring.ReverbPreset, monitoring.ReverbIntensity, monitoring.HowlingProtectionEnabled);
             File.WriteAllText(temporary, JsonSerializer.Serialize(new ShellPreferences(Navigation.IsPaneOpen,
                 SystemAccent.IsChecked == true, viewModel.HideUnavailable, SeekDuringSingingSwitch.IsOn,
                 LinkRightPanels: LinkRightPanelsSwitch.IsOn, 0.382,
@@ -350,7 +350,13 @@ public sealed partial class MainWindow : Window
                 ReverbPreset: VocalReverbPresets.ToStorageName(monitoring.ReverbPreset), ReverbIntensity: monitoring.ReverbIntensity,
                 ShowSingingLyricsShortcut: SingingShortcutLyricsCheck.IsChecked == true,
                 ShowSingingMixerShortcut: SingingShortcutMixerCheck.IsChecked == true,
-                ShowSingingReverbShortcut: SingingShortcutReverbCheck.IsChecked == true)));
+                ShowSingingReverbShortcut: SingingShortcutReverbCheck.IsChecked == true,
+                HowlingProtectionEnabled: monitoring.HowlingProtectionEnabled,
+                SingingExitKey: SingingKeyBindings.ToStorageName(singingKeyBindings.ExitKey),
+                SingingReturnKey: SingingKeyBindings.ToStorageName(singingKeyBindings.ReturnKey),
+                SingingPreviousKey: SingingKeyBindings.ToStorageName(singingKeyBindings.PreviousKey),
+                SingingNextKey: SingingKeyBindings.ToStorageName(singingKeyBindings.NextKey),
+                SingingPauseKey: SingingKeyBindings.ToStorageName(singingKeyBindings.PauseKey))));
             File.Move(temporary, preferencesPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -395,6 +401,10 @@ public sealed partial class MainWindow : Window
         {
             _ = monitoring.EnsureDevicesLoadedAsync();
             UpdateSettingsAudioDiagnostics();
+        }
+        else
+        {
+            CancelSettingsShortcutCapture();
         }
         ApplyPendingBrowserCardTransition();
         DispatcherQueue.TryEnqueue(UpdateTitleLayout);

@@ -338,7 +338,7 @@
             <primitives:ScrollBar x:Name="FavoriteScrollBar" Margin="1,0" Orientation="Vertical" IndicatorMode="None" IsTabStop="False" AutomationProperties.Name="收藏滚动条"/>
           </Grid>
         </Grid>
-        <ScrollViewer x:Name="AppearancePanel" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+        <ScrollViewer x:Name="AppearancePanel" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed" PreviewKeyDown="OnSettingsShortcutPreviewKeyDown">
         <StackPanel x:Name="AppearanceContent" Spacing="12" Padding="28,24,28,32">
           <TextBlock Text="设置" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,16"/>
           <TextBlock Text="强调色" Style="{StaticResource SubtitleTextBlockStyle}"/>
@@ -362,7 +362,45 @@
             <CheckBox x:Name="SingingShortcutMixerCheck" Content="调音" IsChecked="True" MinWidth="0" Checked="OnSingingShortcutsChanged" Unchecked="OnSingingShortcutsChanged"/>
             <CheckBox x:Name="SingingShortcutReverbCheck" Content="混响（快捷切换预设）" IsChecked="False" MinWidth="0" Checked="OnSingingShortcutsChanged" Unchecked="OnSingingShortcutsChanged"/>
           </StackPanel>
-          <TextBlock Text="取消勾选的按钮仍可在全屏右侧抽屉中随时使用；若全部隐藏，底栏会自动保留面板入口。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
+          <TextBlock Text="勾选后直接显示在全屏底栏右侧；未勾选的功能仍可随时点击底栏「•••」打开右侧面板使用。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
+          <TextBlock Text="全屏演唱快捷键" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,10,0,0"/>
+          <Grid HorizontalAlignment="Stretch">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="560"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Border Style="{StaticResource ShellCardStyle}" Padding="16,12" HorizontalAlignment="Stretch">
+              <StackPanel Spacing="8">
+                <Grid ColumnSpacing="12">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <TextBlock Text="暂停 / 继续" VerticalAlignment="Center"/>
+                  <Button x:Name="SettingsKeyPauseButton" Grid.Column="1" MinWidth="92" Height="30" Padding="10,0" CornerRadius="5" FontFamily="Consolas" FontSize="12.5" Tag="TogglePause" Click="OnSettingsShortcutKeyClicked" ToolTipService.ToolTip="点击后按下新按键修改快捷键" AutomationProperties.Name="暂停或继续快捷键"/>
+                </Grid>
+                <Grid ColumnSpacing="12">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <TextBlock Text="上一首" VerticalAlignment="Center"/>
+                  <Button x:Name="SettingsKeyPreviousButton" Grid.Column="1" MinWidth="92" Height="30" Padding="10,0" CornerRadius="5" FontFamily="Consolas" FontSize="12.5" Tag="PreviousSong" Click="OnSettingsShortcutKeyClicked" ToolTipService.ToolTip="点击后按下新按键修改快捷键" AutomationProperties.Name="上一首快捷键"/>
+                </Grid>
+                <Grid ColumnSpacing="12">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <TextBlock Text="下一首" VerticalAlignment="Center"/>
+                  <Button x:Name="SettingsKeyNextButton" Grid.Column="1" MinWidth="92" Height="30" Padding="10,0" CornerRadius="5" FontFamily="Consolas" FontSize="12.5" Tag="NextSong" Click="OnSettingsShortcutKeyClicked" ToolTipService.ToolTip="点击后按下新按键修改快捷键" AutomationProperties.Name="下一首快捷键"/>
+                </Grid>
+                <Grid ColumnSpacing="12">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <TextBlock Text="暂时退出找歌" VerticalAlignment="Center"/>
+                  <Button x:Name="SettingsKeyReturnButton" Grid.Column="1" MinWidth="92" Height="30" Padding="10,0" CornerRadius="5" FontFamily="Consolas" FontSize="12.5" Tag="ReturnToBrowse" Click="OnSettingsShortcutKeyClicked" ToolTipService.ToolTip="点击后按下新按键修改快捷键" AutomationProperties.Name="暂时退出找歌快捷键"/>
+                </Grid>
+                <Grid ColumnSpacing="12">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <TextBlock Text="退出演唱（带确认弹窗）" VerticalAlignment="Center"/>
+                  <Button x:Name="SettingsKeyExitButton" Grid.Column="1" MinWidth="92" Height="30" Padding="10,0" CornerRadius="5" FontFamily="Consolas" FontSize="12.5" Tag="ExitSinging" Click="OnSettingsShortcutKeyClicked" ToolTipService.ToolTip="点击后按下新按键修改快捷键" AutomationProperties.Name="退出演唱快捷键"/>
+                </Grid>
+                <Grid ColumnSpacing="12" Margin="0,2,0,0">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <TextBlock Text="点击按键后按下新键即可改绑；也可在全屏右侧抽屉「设置」页随时调整。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                  <Button x:Name="SettingsResetShortcutsButton" Grid.Column="1" Content="恢复默认" Click="OnSettingsResetShortcutsClicked"/>
+                </Grid>
+              </StackPanel>
+            </Border>
+          </Grid>
           <TextBlock Text="窗口与后台" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
           <ToggleSwitch x:Name="CloseToTraySwitch" Header="关闭窗口时最小化到系统托盘" OnContent="最小化到托盘" OffContent="直接退出" IsOn="True" Toggled="OnCloseToTrayPreferenceChanged"/>
           <TextBlock Text="防止 K 歌或待播期间误点关闭；退入后台后继续播放与耳返，可从系统托盘图标恢复或退出。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
@@ -457,12 +495,31 @@
                   </Border.Background>
                   <TextBlock x:Name="SingingPreviewCaption" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="White"/>
                 </Border>
-                <Button x:Name="SingingStagePlayButton" Width="56" Height="56" Padding="0" CornerRadius="28" BorderThickness="0" HorizontalAlignment="Center" VerticalAlignment="Center" Click="OnSingingStagePlayClick" ToolTipService.ToolTip="演唱" AutomationProperties.Name="开始演唱">
-                  <Grid>
-                    <FontIcon x:Name="SingingStagePlayGlyph" Glyph="&#xE768;" FontSize="22" Foreground="White"/>
-                    <ProgressRing x:Name="SingingStageLoadingRing" Width="24" Height="24" IsActive="False" Visibility="Collapsed" Foreground="White"/>
-                  </Grid>
-                </Button>
+                <StackPanel x:Name="SingingStageActionsPanel" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Button x:Name="SingingStagePauseButton" Width="56" Height="56" Padding="0" CornerRadius="28" BorderThickness="0" Visibility="Collapsed" Click="OnSingingStagePauseClick" ToolTipService.ToolTip="暂停" AutomationProperties.Name="暂停当前演唱">
+                    <Viewbox Width="20" Height="20">
+                      <Canvas Width="24" Height="24">
+                        <Path x:Name="SingingStagePauseVector" Data="M 6.4,4.2 L 8.6,4.2 Q 10.4,4.2 10.4,6 L 10.4,18 Q 10.4,19.8 8.6,19.8 L 6.4,19.8 Q 4.6,19.8 4.6,18 L 4.6,6 Q 4.6,4.2 6.4,4.2 Z M 15.4,4.2 L 17.6,4.2 Q 19.4,4.2 19.4,6 L 19.4,18 Q 19.4,19.8 17.6,19.8 L 15.4,19.8 Q 13.6,19.8 13.6,18 L 13.6,6 Q 13.6,4.2 15.4,4.2 Z" Fill="White"/>
+                        <Path x:Name="SingingStageResumeVector" Visibility="Collapsed" Data="M 6.8,5.8 Q 6.8,3.4 8.9,4.64 L 18.7,10.56 Q 20.8,12 18.7,13.44 L 8.9,19.36 Q 6.8,20.6 6.8,18.2 Z" Fill="White"/>
+                      </Canvas>
+                    </Viewbox>
+                  </Button>
+                  <Button x:Name="SingingStagePlayButton" Width="56" Height="56" Padding="0" CornerRadius="28" BorderThickness="0" Click="OnSingingStagePlayClick" ToolTipService.ToolTip="演唱" AutomationProperties.Name="开始演唱">
+                    <Grid>
+                      <Viewbox x:Name="SingingStagePlayVectorHost" Width="22" Height="22">
+                        <Canvas Width="24" Height="24">
+                          <Path Data="M 6.8,5.8 Q 6.8,3.4 8.9,4.64 L 18.7,10.56 Q 20.8,12 18.7,13.44 L 8.9,19.36 Q 6.8,20.6 6.8,18.2 Z" Fill="White"/>
+                        </Canvas>
+                      </Viewbox>
+                      <Viewbox x:Name="SingingStageReturnVectorHost" Width="20" Height="20" Visibility="Collapsed">
+                        <Canvas Width="24" Height="24">
+                          <Path Data="F1 M 13.27,5.70 A 1.05,1.05 0 0 1 14.75,4.22 L 21.03,10.50 A 2.12,2.12 0 0 1 21.03,13.50 L 14.75,19.78 A 1.05,1.05 0 0 1 13.27,18.30 L 18.52,13.05 L 4.0,13.05 A 1.05,1.05 0 0 1 4.0,10.95 L 18.52,10.95 Z" Fill="White"/>
+                        </Canvas>
+                      </Viewbox>
+                      <ProgressRing x:Name="SingingStageLoadingRing" Width="24" Height="24" IsActive="False" Visibility="Collapsed" Foreground="White"/>
+                    </Grid>
+                  </Button>
+                </StackPanel>
                 <Button x:Name="SingingCollapseButton" Width="32" Height="32" Margin="6" Padding="0" CornerRadius="{ThemeResource ControlCornerRadius}" BorderThickness="0" HorizontalAlignment="Left" VerticalAlignment="Top" Opacity="0" Click="OnSingingRailToggle" GotFocus="OnRightPanelCollapseFocusChanged" LostFocus="OnRightPanelCollapseFocusChanged" ToolTipService.ToolTip="收起" AutomationProperties.Name="收起演唱入口">
                   <FontIcon Glyph="&#xE76C;" FontSize="14" Foreground="White"/>
                 </Button>

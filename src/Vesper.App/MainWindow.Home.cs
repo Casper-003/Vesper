@@ -10,6 +10,7 @@ public sealed partial class MainWindow
     {
         HomeSections.Bind(monitoring);
         HomeSections.StartSingingRequested += OnHomeStartSingingRequested;
+        HomeSections.ToggleSingingPauseRequested += OnHomeToggleSingingPauseRequested;
         HomeSections.AudioDiagnosticsRequested += OnHomeAudioDiagnosticsRequested;
         HomeSections.AddFolderRequested += OnHomeAddFolderRequested;
         viewModel.PropertyChanged += OnHomeLibraryPropertyChanged;
@@ -23,6 +24,7 @@ public sealed partial class MainWindow
         Closed += (_, _) =>
         {
             HomeSections.StartSingingRequested -= OnHomeStartSingingRequested;
+            HomeSections.ToggleSingingPauseRequested -= OnHomeToggleSingingPauseRequested;
             HomeSections.AudioDiagnosticsRequested -= OnHomeAudioDiagnosticsRequested;
             HomeSections.AddFolderRequested -= OnHomeAddFolderRequested;
             viewModel.PropertyChanged -= OnHomeLibraryPropertyChanged;
@@ -86,6 +88,8 @@ public sealed partial class MainWindow
         }
         OnEnterSinging();
     }
+
+    private void OnHomeToggleSingingPauseRequested() => OnSingingStagePauseTriggered();
 
     private void UpdateHomeConsoleActiveState()
     {

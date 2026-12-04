@@ -4,11 +4,13 @@ using Vesper.App;
 if (args.Contains("--monitoring-checks", StringComparer.Ordinal))
 {
     int monitoringChecks = 0;
-    MonitoringBufferChecks.Run((passed, description) =>
+    void MonitoringCheck(bool passed, string description)
     {
         if (!passed) throw new InvalidOperationException(description);
         Console.WriteLine("PASS: " + description); monitoringChecks++;
-    });
+    }
+    MonitoringBufferChecks.Run(MonitoringCheck);
+    HowlingProtectorChecks.Run(MonitoringCheck);
     Console.WriteLine($"{monitoringChecks} monitoring checks passed.");
     return;
 }
@@ -79,6 +81,29 @@ try
     queue.Add(next);
     Check(queue.State == PlaybackState.Idle && queue.Current is null,
         "队列从空变为非空不会自动开唱");
+    string histDir = Path.Combine(root, "hist-extra");
+    Directory.CreateDirectory(histDir);
+    string histFile = Path.Combine(histDir, "历史曲目.mp4");
+    await File.WriteAllTextAsync(histFile, "history media bytes");
+    Song histFirst = new("hist-first", "历史曲目", [histFile]);
+    Song[] histCatalog = [histFirst, next];
+    var historyQueue = new PlaybackQueue();
+    QueueEntry firstHistEntry = historyQueue.Add(histFirst);
+    QueueEntry secondHistEntry = historyQueue.Add(next);
+    Check(historyQueue.StartNext(histCatalog, out _)?.Id == histFirst.Id && !historyQueue.HasPrevious,
+        "首曲开唱时尚无上一首历史");
+    Check(historyQueue.StartNext(histCatalog, out _)?.Id == next.Id && historyQueue.HasPrevious && historyQueue.HistoryCount == 1,
+        "切至下一首后记录上一首历史");
+    Check(historyQueue.StartPrevious(histCatalog, out _)?.Id == histFirst.Id
+        && historyQueue.Current?.Id == firstHistEntry.Id
+        && historyQueue.Pending.Count == 1 && historyQueue.Pending[0].Id == secondHistEntry.Id
+        && !historyQueue.HasPrevious,
+        "切回上一首恢复原曲目并将当前歌退回待播队首");
+    Check(historyQueue.StartNext(histCatalog, out _)?.Id == next.Id && historyQueue.HasPrevious,
+        "切回上一首后再按下一首可无缝续播原当前曲目");
+    historyQueue.ExitSession();
+    Check(!historyQueue.HasPrevious && historyQueue.HistoryCount == 0,
+        "退出本场清空上一首历史记录");
     QueueChecks.Run(other, Check);
     await QueueChecks.RunPersistenceAsync(root, Check);
     await File.WriteAllTextAsync(Path.Combine(root, "data", "library.json"), "{ broken json");
@@ -116,17 +141,20 @@ try
         && await File.ReadAllTextAsync(uiStore) == originalRecord,
         "结构损坏的曲库进入只读状态，拒绝导入且保留原记录");
     var legacyPreferences = System.Text.Json.JsonSerializer.Deserialize<ShellPreferences>("{\"PaneOpen\":false,\"SystemAccent\":true}");
-    Check(legacyPreferences is { PaneOpen: false, SystemAccent: true, HideUnavailable: true },
-        "旧偏好记录保留主题和导航选择，新增隐藏不可用选项默认开启");
-    string preferenceJson = System.Text.Json.JsonSerializer.Serialize(new ShellPreferences(false, true, false));
-    Check(System.Text.Json.JsonSerializer.Deserialize<ShellPreferences>(preferenceJson)?.HideUnavailable == false,
-        "设置中的隐藏不可用选项可保存并恢复为关闭状态");
+    Check(legacyPreferences is { PaneOpen: false, SystemAccent: true, HideUnavailable: true, SingingExitKey: "Escape", SingingReturnKey: "Back", SingingPreviousKey: "PageUp", SingingNextKey: "PageDown", SingingPauseKey: "Space" },
+        "旧偏好记录保留主题和导航选择，新增隐藏不可用与默认演唱快捷键均正确补全");
+    string preferenceJson = System.Text.Json.JsonSerializer.Serialize(new ShellPreferences(false, true, false,
+        SingingExitKey: "F10", SingingReturnKey: "B", SingingPreviousKey: "Left", SingingNextKey: "Right", SingingPauseKey: "P"));
+    var roundTripPrefs = System.Text.Json.JsonSerializer.Deserialize<ShellPreferences>(preferenceJson);
+    Check(roundTripPrefs is { HideUnavailable: false, SingingExitKey: "F10", SingingReturnKey: "B", SingingPreviousKey: "Left", SingingNextKey: "Right", SingingPauseKey: "P" },
+        "设置中的隐藏不可用选项与自定义演唱快捷键均可保存并恢复");
     await LibraryScanChecks.RunAsync(root, Check);
     await FavoriteChecks.RunAsync(root, Check);
     await SongDetailsChecks.RunAsync(root, Check);
     ListCoverChecks.Run(Check);
     MonitoringBufferChecks.Run(Check);
     VocalReverbChecks.Run(Check);
+    HowlingProtectorChecks.Run(Check);
     HeroPaletteChecks.Run(Check);
     await CatalogChecks.RunAsync(root, Check);
     AlbumTrackLayoutChecks.Run(Check);

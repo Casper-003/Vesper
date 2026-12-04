@@ -11,6 +11,7 @@ using Windows.Media.MediaProperties;
 using Windows.Media.Playback;
 using Windows.Media.Transcoding;
 using Windows.Storage;
+using Windows.System;
 
 namespace Vesper.App;
 
@@ -22,7 +23,7 @@ internal sealed class SingingCheckWindow : Window
     private readonly List<Song> songs = [];
     private readonly SingingSession session;
     private bool started, closed, allowSeek = true, interruptPresentation;
-    private int presentations, seekRequests;
+    private int presentations, seekRequests, returnRequests, exitRequests;
 
     internal SingingCheckWindow(string reportPath)
     {
@@ -49,8 +50,11 @@ internal sealed class SingingCheckWindow : Window
         session.Changed += Refresh;
         queue.PropertyChanged += (_, _) => Refresh();
         view.PauseRequested += session.TogglePause;
+        view.PreviousRequested += async () => await session.PreviousAsync();
         view.NextRequested += async () => await session.NextAsync();
         view.StartRequested += async () => await session.NextAsync();
+        view.ReturnRequested += () => returnRequests++;
+        view.ExitRequested += () => exitRequests++;
         view.SeekRequested += value => { seekRequests++; session.Seek(value); };
         view.Loaded += async (_, _) => { if (!started) { started = true; view.SetActive(true); await RunAsync(reportPath); } };
         Closed += (_, _) => { closed = true; session.Dispose(); view.Dispose(); };
@@ -59,7 +63,7 @@ internal sealed class SingingCheckWindow : Window
     private void Refresh()
     {
         view.UpdateState(queue.Current is not null, session.Loading, session.Ready,
-            queue.State == PlaybackState.Paused, queue.Pending.Count, session.Message, allowSeek);
+            queue.State == PlaybackState.Paused, queue.Pending.Count, session.Message, allowSeek, canGoPrevious: queue.HasPrevious);
         view.UpdateTime(session.Playback.Position, session.Playback.Duration);
     }
 
@@ -157,7 +161,16 @@ internal sealed class SingingCheckWindow : Window
             Check(presentations == 1 && queue.Current?.SongId == "singing-one", "返回浏览时同一播放器继续推进，不重新准备");
             await Until(() => !view.ControlsVisible);
             Check(!view.ControlsVisible, "播放中闲置三秒隐藏操作栏");
-            view.Interact(); Check(view.ControlsVisible, "再次操作呼出控制栏");
+            view.Interact();
+            int chromeRev = view.ChromeAnimationRevision;
+            for (int i = 0; i < 16; i++)
+            {
+                await Task.Delay(20);
+                view.Interact();
+            }
+            Check(view.ChromeAnimationRevision == chromeRev && view.ControlsVisible
+                && view.ToolbarElement.Visibility == Visibility.Visible && view.ToolbarElement.Opacity >= 0.99,
+                "控制栏淡入期间连续移动指针不重启或卡顿动画，滑入完成可正常交互");
 
             view.OpenDrawer(SingingDrawerTab.Tuning);
             Check(view.IsDrawerOpen && view.ActiveDrawerTab == SingingDrawerTab.Tuning && view.ControlsVisible,
@@ -167,13 +180,45 @@ internal sealed class SingingCheckWindow : Window
             view.OpenDrawer(SingingDrawerTab.Lyrics);
             Check(view.IsDrawerOpen && view.ActiveDrawerTab == SingingDrawerTab.Lyrics,
                 "全屏右侧抽屉支持切换至歌词与效果分页");
+            view.SwitchDrawerTab(SingingDrawerTab.Settings);
+            Check(view.IsDrawerOpen && view.ActiveDrawerTab == SingingDrawerTab.Settings,
+                "设置已独立成为抽屉并列选项卡并可平滑切入");
+            view.SwitchDrawerTab(SingingDrawerTab.Lyrics);
+            Check(view.IsDrawerOpen && view.ActiveDrawerTab == SingingDrawerTab.Lyrics,
+                "从设置选项卡切回原抽屉分页");
+            Check(view.LyricsButton.Visibility == Visibility.Visible
+                && view.MixerButton.Visibility == Visibility.Visible
+                && view.ReverbShortcutButton.Visibility == Visibility.Collapsed
+                && view.DrawerOverflowButton.Visibility == Visibility.Visible,
+                "默认底栏下歌词、调音与常驻「•••」面板入口并排显示");
+            view.ApplyToolbarShortcuts(new SingingToolbarShortcuts(ShowLyrics: true, ShowMixer: true, ShowReverb: true));
+            Check(view.LyricsButton.Visibility == Visibility.Visible
+                && view.MixerButton.Visibility == Visibility.Visible
+                && view.ReverbShortcutButton.Visibility == Visibility.Visible
+                && view.DrawerOverflowButton.Visibility == Visibility.Visible,
+                "新增快捷按钮在现有布局基础上并排显示，不占用「•••」图标");
             view.ApplyToolbarShortcuts(new SingingToolbarShortcuts(ShowLyrics: false, ShowMixer: false, ShowReverb: true));
             Check(view.LyricsButton.Visibility == Visibility.Collapsed
                 && view.MixerButton.Visibility == Visibility.Collapsed
                 && view.ReverbShortcutButton.Visibility == Visibility.Visible
                 && view.DrawerOverflowButton.Visibility == Visibility.Visible,
-                "底栏支持自定义快捷按钮显隐，全部隐藏时自动保留面板入口");
+                "隐藏部分快捷按钮时仅显已选快捷按钮与常驻「•••」面板入口");
             view.ApplyToolbarShortcuts(new SingingToolbarShortcuts(ShowLyrics: true, ShowMixer: true, ShowReverb: false));
+
+            using (var monitoring = new MonitoringPanel(new ShellPreferences(), () => false))
+            {
+                view.BindMonitoring(monitoring);
+                Check(!monitoring.HowlingProtectionEnabled && !view.HowlingToggle.IsOn,
+                    "全屏抽屉调音分页防啸叫开关默认关闭");
+                monitoring.HowlingProtectionEnabled = true;
+                Check(view.HowlingToggle.IsOn,
+                    "控制器开启防啸叫后抽屉内开关实时同步开启");
+                view.HowlingToggle.IsOn = false;
+                Check(!monitoring.HowlingProtectionEnabled,
+                    "抽屉内关闭防啸叫开关实时回写控制器状态");
+                view.UnbindMonitoring();
+            }
+
             view.CloseDrawer(immediate: true);
             Check(!view.IsDrawerOpen, "关闭右侧抽屉后恢复舞台交互");
 
@@ -183,10 +228,16 @@ internal sealed class SingingCheckWindow : Window
             Invoke(view.Next);
             await Until(() => queue.Current?.SongId == "singing-two" && session.Ready && !session.Loading);
             Check(queue.Pending.Count == 0 && presentations == 2, "切歌按钮进入待播下一首");
+            Invoke(view.Previous);
+            await Until(() => queue.Current?.SongId == "singing-one" && session.Ready && !session.Loading);
+            Check(queue.Pending.Count == 1 && queue.Pending[0].SongId == "singing-two" && presentations == 3,
+                "底栏「上一首」按钮切回上一首并将当前歌退回待播队首");
+            Invoke(view.Next);
+            await Until(() => queue.Current?.SongId == "singing-two" && session.Ready && !session.Loading);
             queue.Add(songs[0]); view.Visibility = Visibility.Collapsed;
             session.Seek(session.Playback.Duration - TimeSpan.FromMilliseconds(250));
             await Until(() => queue.Current?.SongId == "singing-one" && session.Ready && !session.Loading);
-            Check(view.Visibility == Visibility.Collapsed && presentations == 3, "浏览期间自然结束自动下一首，不主动显示演唱画面");
+            Check(view.Visibility == Visibility.Collapsed && presentations == 5, "浏览期间自然结束自动下一首，不主动显示演唱画面");
             view.Visibility = Visibility.Visible;
             session.Seek(session.Playback.Duration - TimeSpan.FromMilliseconds(250));
             await Until(() => queue.Current is null && !session.Ready);
@@ -206,6 +257,49 @@ internal sealed class SingingCheckWindow : Window
             Task preparing = session.NextAsync(); session.Exit(); await preparing;
             Check(queue.Current is null && !session.Ready && !session.Loading && queue.Pending.Count == 2,
                 "准备期间退出，晚到结果不能复活播放或消耗队列");
+
+            // Keyboard shortcut & previous-song flow checks
+            Check(SingingKeyBindings.Defaults.ExitKey == VirtualKey.Escape
+                && SingingKeyBindings.Defaults.ReturnKey == VirtualKey.Back
+                && SingingKeyBindings.Defaults.PreviousKey == VirtualKey.PageUp
+                && SingingKeyBindings.Defaults.NextKey == VirtualKey.PageDown
+                && SingingKeyBindings.Defaults.PauseKey == VirtualKey.Space
+                && !SingingKeyBindings.IsBindable(VirtualKey.LeftShift),
+                "默认演唱快捷键为 Esc/Backspace/PgUp/PgDn/Space 且拒绝单独修饰键");
+            SingingKeyBindings swapped = SingingKeyBindings.Defaults.WithKey(SingingShortcutAction.TogglePause, VirtualKey.PageDown);
+            Check(swapped.PauseKey == VirtualKey.PageDown && swapped.NextKey == VirtualKey.Space,
+                "自定义快捷键改绑冲突按键时自动互换，不产生空绑或重复绑定");
+
+            await session.NextAsync();
+            await Until(() => queue.Current?.SongId == "singing-one" && session.Ready && !session.Loading);
+            view.SetActive(true);
+            Check(view.HandleShortcutKeyForTest(VirtualKey.Space), "Space 快捷键触发暂停");
+            await Until(() => session.Playback.State == MediaPlaybackState.Paused);
+            Check(view.HandleShortcutKeyForTest(VirtualKey.Space), "Space 快捷键恢复播放");
+            await Until(() => session.Playback.State == MediaPlaybackState.Playing);
+            Check(view.HandleShortcutKeyForTest(VirtualKey.PageDown), "PgDn 快捷键切至下一首");
+            await Until(() => queue.Current?.SongId == "singing-two" && session.Ready && !session.Loading);
+            Check(view.HandleShortcutKeyForTest(VirtualKey.PageUp), "PgUp 快捷键切回上一首");
+            await Until(() => queue.Current?.SongId == "singing-one" && session.Ready && !session.Loading);
+            Check(queue.Pending.Count == 1 && queue.Pending[0].SongId == "singing-two",
+                "PgUp 切回上一首后原曲目保留在待播队首");
+
+            int returnsBefore = returnRequests;
+            Check(view.HandleShortcutKeyForTest(VirtualKey.Back) && returnRequests == returnsBefore + 1,
+                "Backspace 快捷键触发暂时退出找歌");
+
+            view.OpenDrawer(SingingDrawerTab.Settings);
+            int exitsBefore = exitRequests;
+            Check(view.HandleShortcutKeyForTest(VirtualKey.Escape) && !view.IsDrawerOpen && exitRequests == exitsBefore,
+                "抽屉打开时按 Esc 优先收起抽屉，不直接退场");
+            Check(view.HandleShortcutKeyForTest(VirtualKey.Escape) && exitRequests == exitsBefore + 1,
+                "抽屉关闭时按 Esc 触发退出演唱（带确认弹窗入口）");
+
+            view.ApplyKeyBindings(SingingKeyBindings.Defaults.WithKey(SingingShortcutAction.TogglePause, VirtualKey.P));
+            Check(view.HandleShortcutKeyForTest(VirtualKey.P), "自定义绑定按键 P 正常触发暂停");
+            await Until(() => session.Playback.State == MediaPlaybackState.Paused);
+            view.ApplyKeyBindings(SingingKeyBindings.Defaults);
+            session.Exit();
             queue.Pending.Clear();
             queue.Add(new("missing", "已移除文件", [file.Path + ".missing"]));
             await session.NextAsync();

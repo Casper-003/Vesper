@@ -49,6 +49,39 @@ internal sealed class SingingSession : IDisposable
         if (skipped > 0) Message = song is null ? "没有可播放的待播歌曲" : $"已跳过 {skipped} 首不可用歌曲";
         Changed?.Invoke();
         if (song is null) { preparation = null; return; }
+        await PrepareAndPlaySongAsync(song, request, cancellation);
+    }
+
+    public async Task PreviousAsync()
+    {
+        if (disposed) return;
+        Song? song = queue.StartPrevious(library(), out int skipped);
+        if (song is null)
+        {
+            if (Ready && !Loading && CurrentSong is not null)
+                Playback.Seek(TimeSpan.Zero);
+            if (skipped > 0)
+            {
+                Message = $"已跳过 {skipped} 首不可用历史歌曲";
+                Changed?.Invoke();
+            }
+            return;
+        }
+
+        long request = ++revision;
+        preparation?.Cancel();
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        preparation = cancellation;
+        Playback.Stop(); Ready = false; FirstFrame = null; Message = "";
+        CurrentSong = song;
+        Loading = true;
+        if (skipped > 0) Message = $"已跳过 {skipped} 首不可用历史歌曲";
+        Changed?.Invoke();
+        await PrepareAndPlaySongAsync(song, request, cancellation);
+    }
+
+    private async Task PrepareAndPlaySongAsync(Song song, long request, CancellationTokenSource cancellation)
+    {
         try
         {
             string? path = FindVideoPath(song) ?? song.AvailablePath;

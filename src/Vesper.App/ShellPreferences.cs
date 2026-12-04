@@ -5,4 +5,10 @@ public sealed record ShellPreferences(bool PaneOpen = true, bool SystemAccent = 
     double BgmVolume = 60, double VocalVolume = 20, string[]? HomeBentoOrder = null, bool CloseToTray = true,
     string WindowBackdrop = "Auto", bool RightPanelsLinked = false, bool PinSingingCard = false,
     string ReverbPreset = "Off", double ReverbIntensity = 0,
-    bool ShowSingingLyricsShortcut = true, bool ShowSingingMixerShortcut = true, bool ShowSingingReverbShortcut = false);
+    bool ShowSingingLyricsShortcut = true, bool ShowSingingMixerShortcut = true, bool ShowSingingReverbShortcut = false,
+    bool HowlingProtectionEnabled = false,
+    string SingingExitKey = "Escape",
+    string SingingReturnKey = "Back",
+    string SingingPreviousKey = "PageUp",
+    string SingingNextKey = "PageDown",
+    string SingingPauseKey = "Space");

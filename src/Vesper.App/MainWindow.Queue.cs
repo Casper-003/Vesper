@@ -220,8 +220,14 @@ public sealed partial class MainWindow
     }
     private void OnQueueRootKeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (args.Key != VirtualKey.Escape || args.Handled || singingExitPrompt) return;
-        if (singingVisible) { args.Handled = true; ReturnToBrowsing(); return; }
+        if (args.Handled || singingExitPrompt) return;
+        if (singingVisible)
+        {
+            singingView.TryHandleWindowKeyDown(args);
+            return;
+        }
+        if (capturingSettingsShortcutAction is not null) return;
+        if (args.Key != VirtualKey.Escape) return;
         if (CancelQueueDrag()) { args.Handled = true; return; }
         if (queuePanelOpen || (singingPanelOpen && !singingPanelPinned)) { CloseRightPanels(); args.Handled = true; }
     }

@@ -50,14 +50,15 @@ internal sealed partial class SingingView : UserControl, IDisposable
     private readonly TextBlock songTitleText = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Colors.White), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
     private readonly TextBlock songArtistText = new() { FontSize = 12, Foreground = new SolidColorBrush(Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF)), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1, Visibility = Visibility.Collapsed };
 
-    internal readonly Button Back = FluentIconButton("\uE72B", "返回选歌");
-    internal readonly Button Pause = PrimaryPlayButton("\uE769", "暂停演唱");
-    internal readonly Button Next = FluentIconButton("\uE893", "切歌");
-    internal readonly Button ReverbShortcutButton = FluentIconButton("\uE93E", "混响：关闭");
-    internal readonly Button LyricsButton = FluentIconButton("\uE90B", "歌词与效果");
-    internal readonly Button MixerButton = FluentIconButton("\uE9E9", "调音");
-    internal readonly Button DrawerOverflowButton = FluentIconButton("\uE712", "演唱面板");
-    internal readonly Button ExitButton = FluentIconButton("\uE8BB", "退出本场");
+    internal readonly Button Back = FluentVectorIconButton("arrow-left", 16, "返回选歌");
+    internal readonly Button Previous = FluentVectorIconButton("previous", 16, "上一首");
+    internal readonly Button Pause = PrimaryPlayButton("pause", "暂停演唱");
+    internal readonly Button Next = FluentVectorIconButton("next", 16, "下一首");
+    internal readonly Button ReverbShortcutButton = FluentVectorIconButton("reverb", 16, "混响：关闭");
+    internal readonly Button LyricsButton = FluentVectorIconButton("lyrics", 16, "歌词与效果");
+    internal readonly Button MixerButton = FluentVectorIconButton("mixer", 16, "调音");
+    internal readonly Button DrawerOverflowButton = FluentVectorIconButton("more", 16, "更多面板");
+    internal readonly Button ExitButton = FluentVectorIconButton("stop", 15, "退出本场");
 
     internal readonly Button Start = new() { Content = "开始演唱", HorizontalAlignment = HorizontalAlignment.Center, MinWidth = 120 };
     private readonly TextBlock waitingTitle = new() { FontSize = 28, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center };
@@ -68,24 +69,32 @@ internal sealed partial class SingingView : UserControl, IDisposable
     private readonly DispatcherTimer mixerMeterTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
 
     private readonly CompositeTransform expansion = new();
+    private readonly TranslateTransform toolbarTranslate = new();
+    private readonly Windows.UI.ViewManagement.UISettings uiSettings = new();
     private MonitoringPanel? boundMonitoring;
     private bool monitoringSubscribed, syncingMixer;
     private double lastNonZeroBgmVolume = 60, lastNonZeroVocalVolume = 20, mixerSmoothedLevel;
-    private Storyboard? transition;
+    private Storyboard? transition, chromeTransition;
     private TaskCompletionSource? transitionCompletion;
-    private bool syncing, dragging, keyboardInControls, active, pinned, wasPaused, allowSeek = true;
+    private bool syncing, dragging, keyboardInControls, active, pinned, wasPaused, allowSeek = true, controlsShown = true, dialogOpen;
+    private int chromeAnimationRevision;
     private TimeSpan lastPosition, lastLength;
     private long lastInteraction;
     private string pauseLabel = "";
+    private SingingKeyBindings currentKeyBindings = SingingKeyBindings.Defaults;
 
-    internal bool ControlsVisible => toolbar.Visibility == Visibility.Visible;
+    internal bool ControlsVisible => controlsShown;
+    internal int ChromeAnimationRevision => chromeAnimationRevision;
+    internal Grid ToolbarElement => toolbar;
     internal bool IsDragging => dragging;
     internal bool IsDrawerOpen => drawerOpen;
     internal bool IsMixerOpen => drawerOpen && activeDrawerTab == SingingDrawerTab.Tuning;
     internal SingingDrawerTab ActiveDrawerTab => activeDrawerTab;
+    internal SingingKeyBindings KeyBindings => currentKeyBindings;
 
-    public event Action? ReturnRequested, PauseRequested, NextRequested, ExitRequested, StartRequested, ManageLyricsRequested;
+    public event Action? ReturnRequested, PauseRequested, PreviousRequested, NextRequested, ExitRequested, StartRequested, ManageLyricsRequested;
     public event Action<TimeSpan>? SeekRequested;
+    public event Action<SingingKeyBindings>? KeyBindingsChanged;
 
     public SingingView()
     {
@@ -132,11 +141,10 @@ internal sealed partial class SingingView : UserControl, IDisposable
         buttons.Children.Add(leftGroup);
 
         var central = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        central.Children.Add(Pause); central.Children.Add(Next); Grid.SetColumn(central, 1); buttons.Children.Add(central);
+        central.Children.Add(Previous); central.Children.Add(Pause); central.Children.Add(Next); Grid.SetColumn(central, 1); buttons.Children.Add(central);
 
         var rightTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         ReverbShortcutButton.Visibility = Visibility.Collapsed;
-        DrawerOverflowButton.Visibility = Visibility.Collapsed;
         rightTools.Children.Add(ReverbShortcutButton);
         rightTools.Children.Add(LyricsButton);
         rightTools.Children.Add(MixerButton);
@@ -152,12 +160,15 @@ internal sealed partial class SingingView : UserControl, IDisposable
         rightGroup.Children.Add(exitSeparator);
         rightGroup.Children.Add(ExitButton);
         Grid.SetColumn(rightGroup, 2); buttons.Children.Add(rightGroup);
-        Grid.SetRow(buttons, 1); toolbar.Children.Add(buttons); layout.Children.Add(toolbar);
+        Grid.SetRow(buttons, 1); toolbar.Children.Add(buttons);
+        toolbar.RenderTransform = toolbarTranslate;
+        layout.Children.Add(toolbar);
 
         AttachDrawerToLayout();
         RenderTransform = expansion; RenderTransformOrigin = new Point(.5, .5);
         TabFocusNavigation = KeyboardNavigationMode.Cycle;
         Back.Click += (_, _) => ReturnRequested?.Invoke();
+        Previous.Click += (_, _) => PreviousRequested?.Invoke();
         Pause.Click += (_, _) => PauseRequested?.Invoke();
         Next.Click += (_, _) => NextRequested?.Invoke();
         ReverbShortcutButton.Click += (_, _) => { Interact(); boundMonitoring?.CycleReverbPreset(); };
@@ -174,6 +185,7 @@ internal sealed partial class SingingView : UserControl, IDisposable
         lyricsStage.StylesChanged += () => DispatcherQueue?.TryEnqueue(SyncFoliaStyleSection);
         lyricsStage.SeekRequested += value => { if (allowSeek) { Interact(); SeekRequested?.Invoke(value); } };
         lyricsStage.Interacted += Interact;
+        lyricsStage.KeyPressed += key => TryDispatchKey(key, originalSource: null, isRepeat: false);
         Progress.ValueChanged += (_, _) => { if (!syncing && allowSeek) { Interact(); SeekRequested?.Invoke(TimeSpan.FromSeconds(Progress.Value)); } };
         Progress.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => { dragging = true; Interact(); }), true);
         void EndDrag() { dragging = false; Interact(); }
@@ -186,16 +198,7 @@ internal sealed partial class SingingView : UserControl, IDisposable
         // Hiding the bar can itself move focus. That is not a new user action and
         // must not immediately reopen the controls after continuing the song.
         toolbar.LostFocus += (_, _) => keyboardInControls = false;
-        KeyDown += (_, e) =>
-        {
-            Interact();
-            if (e.Key == VirtualKey.Escape)
-            {
-                if (drawerOpen) CloseDrawer();
-                else ReturnRequested?.Invoke();
-                e.Handled = true;
-            }
-        };
+        PreviewKeyDown += OnSingingPreviewKeyDown;
         timer.Tick += (_, _) => RefreshVisibility();
         mixerMeterTimer.Tick += OnMixerMeterTick;
         Loaded += (_, _) =>
@@ -204,10 +207,14 @@ internal sealed partial class SingingView : UserControl, IDisposable
             EnsureMonitoringSubscribed();
             SyncMixerFromMonitoring();
             SyncToolbarButtonStates();
+            EnsurePivotIndicatorTransitions();
         };
         Unloaded += (_, _) =>
         {
             timer.Stop();
+            StopChromeTransition();
+            StopDrawerTabTransition();
+            ClearPivotIndicatorTransitions();
             CloseDrawer(immediate: true);
             UnsubscribeMonitoring();
         };
@@ -216,6 +223,7 @@ internal sealed partial class SingingView : UserControl, IDisposable
         AutomationProperties.SetName(this, "演唱界面");
         ConfigureFluentToolbarStyles();
         ApplyToolbarShortcuts(currentShortcuts);
+        ApplyKeyBindings(currentKeyBindings);
     }
 
     internal void BindMonitoring(MonitoringPanel controller)
@@ -269,7 +277,7 @@ internal sealed partial class SingingView : UserControl, IDisposable
         var subtleDisabled = new SolidColorBrush(Colors.Transparent);
         var transparentBrush = new SolidColorBrush(Colors.Transparent);
 
-        foreach (var button in new[] { Back, Next, ReverbShortcutButton, LyricsButton, MixerButton, DrawerOverflowButton })
+        foreach (var button in new[] { Back, Previous, Next, ReverbShortcutButton, LyricsButton, MixerButton, DrawerOverflowButton })
             ApplyFluentIconButtonResources(button, subtleNormalBrush, subtleHoverBrush, subtlePressedBrush, subtleDisabled, transparentBrush);
 
         ApplyFluentIconButtonResources(
@@ -338,37 +346,181 @@ internal sealed partial class SingingView : UserControl, IDisposable
         FallbackColor = Color.FromArgb(255, 48, 48, 52)
     };
 
-    private static Button FluentIconButton(string glyph, string name)
+    private static Button FluentVectorIconButton(string kind, double size, string name)
     {
         var button = new Button
         {
             Width = 38, Height = 38, Padding = new Thickness(0), CornerRadius = new CornerRadius(6),
-            Content = new FontIcon { Glyph = glyph, FontSize = 16 }
+            Content = FluentMediaIcons.Create(kind, size)
         };
         AutomationProperties.SetName(button, name); ToolTipService.SetToolTip(button, name);
         return button;
     }
 
-    private static Button PrimaryPlayButton(string glyph, string name)
+    private static Button PrimaryPlayButton(string kind, string name)
     {
         var button = new Button
         {
             Width = 44, Height = 44, Padding = new Thickness(0), CornerRadius = new CornerRadius(22),
-            Content = new FontIcon { Glyph = glyph, FontSize = 18 }
+            Content = FluentMediaIcons.Create(kind, 18)
         };
         AutomationProperties.SetName(button, name); ToolTipService.SetToolTip(button, name);
         return button;
     }
 
-    public void Interact() { lastInteraction = Environment.TickCount64; toolbar.Visibility = Visibility.Visible; toolbarBackdrop.Visibility = Visibility.Visible; lyricsStage.SetChromeVisible(true); }
+    public void Interact() { lastInteraction = Environment.TickCount64; SetChromeVisible(true); }
 
     private void RefreshVisibility()
     {
         bool visible = !active || pinned || dragging || keyboardInControls || drawerOpen || Environment.TickCount64 - lastInteraction < 3000;
-        var vis = visible ? Visibility.Visible : Visibility.Collapsed;
-        toolbar.Visibility = vis;
-        toolbarBackdrop.Visibility = vis;
+        SetChromeVisible(visible);
+    }
+
+    private void StopChromeTransition()
+    {
+        chromeAnimationRevision++;
+        chromeTransition?.Stop();
+        chromeTransition = null;
+    }
+
+    private void SetChromeVisible(bool visible, bool immediate = false)
+    {
         lyricsStage.SetChromeVisible(visible);
+
+        if (!immediate && visible == controlsShown
+            && (chromeTransition is not null || toolbar.Visibility == (visible ? Visibility.Visible : Visibility.Collapsed)))
+            return;
+
+        bool wasVisible = toolbar.Visibility == Visibility.Visible;
+        double startY = wasVisible ? toolbarTranslate.Y : 20;
+        double startBarOpacity = wasVisible ? toolbar.Opacity : 0;
+        double startBackdropOpacity = wasVisible ? toolbarBackdrop.Opacity : 0;
+
+        controlsShown = visible;
+        int rev = ++chromeAnimationRevision;
+        chromeTransition?.Stop();
+        chromeTransition = null;
+
+        if (immediate || !IsLoaded || !uiSettings.AnimationsEnabled || (!visible && !wasVisible))
+        {
+            var vis = visible ? Visibility.Visible : Visibility.Collapsed;
+            toolbar.Visibility = vis;
+            toolbarBackdrop.Visibility = vis;
+            toolbar.IsHitTestVisible = visible;
+            toolbar.Opacity = visible ? 1 : 0;
+            toolbarBackdrop.Opacity = visible ? 1 : 0;
+            toolbarTranslate.Y = 0;
+            return;
+        }
+
+        toolbar.Opacity = startBarOpacity;
+        toolbarBackdrop.Opacity = startBackdropOpacity;
+        toolbarTranslate.Y = startY;
+
+        var storyboard = new Storyboard();
+        chromeTransition = storyboard;
+
+        if (visible)
+        {
+            toolbar.Visibility = Visibility.Visible;
+            toolbarBackdrop.Visibility = Visibility.Visible;
+            toolbar.IsHitTestVisible = true;
+
+            var slideIn = new DoubleAnimation
+            {
+                From = startY,
+                To = 0,
+                Duration = TimeSpan.FromMilliseconds(220),
+                EnableDependentAnimation = true,
+                EasingFunction = new ExponentialEase { EasingMode = EasingMode.EaseOut, Exponent = 4.0 }
+            };
+            Storyboard.SetTarget(slideIn, toolbarTranslate);
+            Storyboard.SetTargetProperty(slideIn, nameof(TranslateTransform.Y));
+            storyboard.Children.Add(slideIn);
+
+            var fadeBarIn = new DoubleAnimation
+            {
+                From = startBarOpacity,
+                To = 1,
+                Duration = TimeSpan.FromMilliseconds(200),
+                EnableDependentAnimation = true
+            };
+            Storyboard.SetTarget(fadeBarIn, toolbar);
+            Storyboard.SetTargetProperty(fadeBarIn, nameof(Opacity));
+            storyboard.Children.Add(fadeBarIn);
+
+            var fadeBackdropIn = new DoubleAnimation
+            {
+                From = startBackdropOpacity,
+                To = 1,
+                Duration = TimeSpan.FromMilliseconds(220),
+                EnableDependentAnimation = true
+            };
+            Storyboard.SetTarget(fadeBackdropIn, toolbarBackdrop);
+            Storyboard.SetTargetProperty(fadeBackdropIn, nameof(Opacity));
+            storyboard.Children.Add(fadeBackdropIn);
+        }
+        else
+        {
+            toolbar.IsHitTestVisible = false;
+
+            var slideOut = new DoubleAnimation
+            {
+                From = startY,
+                To = 20,
+                Duration = TimeSpan.FromMilliseconds(180),
+                EnableDependentAnimation = true,
+                EasingFunction = new ExponentialEase { EasingMode = EasingMode.EaseIn, Exponent = 3.2 }
+            };
+            Storyboard.SetTarget(slideOut, toolbarTranslate);
+            Storyboard.SetTargetProperty(slideOut, nameof(TranslateTransform.Y));
+            storyboard.Children.Add(slideOut);
+
+            var fadeBarOut = new DoubleAnimation
+            {
+                From = startBarOpacity,
+                To = 0,
+                Duration = TimeSpan.FromMilliseconds(170),
+                EnableDependentAnimation = true
+            };
+            Storyboard.SetTarget(fadeBarOut, toolbar);
+            Storyboard.SetTargetProperty(fadeBarOut, nameof(Opacity));
+            storyboard.Children.Add(fadeBarOut);
+
+            var fadeBackdropOut = new DoubleAnimation
+            {
+                From = startBackdropOpacity,
+                To = 0,
+                Duration = TimeSpan.FromMilliseconds(180),
+                EnableDependentAnimation = true
+            };
+            Storyboard.SetTarget(fadeBackdropOut, toolbarBackdrop);
+            Storyboard.SetTargetProperty(fadeBackdropOut, nameof(Opacity));
+            storyboard.Children.Add(fadeBackdropOut);
+        }
+
+        storyboard.Completed += (_, _) =>
+        {
+            if (rev != chromeAnimationRevision) return;
+            chromeTransition = null;
+            if (controlsShown)
+            {
+                toolbar.Opacity = 1;
+                toolbarBackdrop.Opacity = 1;
+                toolbarTranslate.Y = 0;
+                storyboard.Stop();
+            }
+            else
+            {
+                toolbar.Opacity = 0;
+                toolbarBackdrop.Opacity = 0;
+                toolbarTranslate.Y = 0;
+                toolbar.Visibility = Visibility.Collapsed;
+                toolbarBackdrop.Visibility = Visibility.Collapsed;
+                storyboard.Stop();
+            }
+        };
+        storyboard.Begin();
     }
 
     internal void UpdateSongInfo(string title, string artist)
@@ -386,7 +538,148 @@ internal sealed partial class SingingView : UserControl, IDisposable
         if (!value) CloseDrawer(immediate: true);
         else SyncMixerFromMonitoring();
         lyricsStage.SetActive(value && lyricsStage.Visibility == Visibility.Visible);
-        if (value) { Interact(); Back.Focus(FocusState.Programmatic); }
+        if (value) { Interact(); Focus(FocusState.Programmatic); }
+    }
+
+    internal void SetDialogOpen(bool open) => dialogOpen = open;
+
+    internal void ApplyKeyBindings(SingingKeyBindings bindings)
+    {
+        currentKeyBindings = bindings;
+        lyricsStage.SetShortcutKeys(bindings);
+        RefreshToolbarShortcutTooltips();
+        SyncDrawerKeyBindings();
+    }
+
+    internal bool TryHandleWindowKeyDown(KeyRoutedEventArgs e)
+    {
+        if (e.Handled) return false;
+        bool handled = TryDispatchKey(e.Key, e.OriginalSource, isRepeat: e.KeyStatus.WasKeyDown);
+        if (handled) e.Handled = true;
+        return handled;
+    }
+
+    internal bool HandleShortcutKeyForTest(VirtualKey key) => TryDispatchKey(key, originalSource: null, isRepeat: false);
+
+    private void OnSingingPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Handled) return;
+        if (TryDispatchKey(e.Key, e.OriginalSource, isRepeat: e.KeyStatus.WasKeyDown))
+            e.Handled = true;
+    }
+
+    private bool TryDispatchKey(VirtualKey key, object? originalSource, bool isRepeat)
+    {
+        if (!active || dialogOpen || isRepeat) return false;
+        if (HasDisallowedModifierKeys()) return false;
+
+        if (capturingShortcutAction is { } captureTarget)
+        {
+            Interact();
+            if (SingingKeyBindings.IsBindable(key))
+                CommitCapturedShortcutKey(captureTarget, key);
+            return true;
+        }
+
+        if (IsTextInputFocused(originalSource))
+        {
+            if (drawerOpen && key == VirtualKey.Escape)
+            {
+                CloseDrawer();
+                return true;
+            }
+            return false;
+        }
+
+        if (drawerOpen && key == VirtualKey.Escape)
+        {
+            CloseDrawer();
+            return true;
+        }
+
+        if (drawerOpen && IsDrawerInteractiveControlFocused(originalSource)
+            && key is VirtualKey.Space or VirtualKey.PageUp or VirtualKey.PageDown)
+        {
+            return false;
+        }
+
+        if (currentKeyBindings.Match(key) is not { } action) return false;
+
+        Interact();
+        switch (action)
+        {
+            case SingingShortcutAction.TogglePause:
+                if (Pause.IsEnabled) PauseRequested?.Invoke();
+                return true;
+            case SingingShortcutAction.PreviousSong:
+                if (Previous.IsEnabled) PreviousRequested?.Invoke();
+                return true;
+            case SingingShortcutAction.NextSong:
+                if (Next.IsEnabled) NextRequested?.Invoke();
+                return true;
+            case SingingShortcutAction.ReturnToBrowse:
+                ReturnRequested?.Invoke();
+                return true;
+            case SingingShortcutAction.ExitSinging:
+                ExitRequested?.Invoke();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static bool HasDisallowedModifierKeys()
+    {
+        static bool IsDown(VirtualKey key) =>
+            Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+                .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+        return IsDown(VirtualKey.Control) || IsDown(VirtualKey.LeftControl) || IsDown(VirtualKey.RightControl)
+            || IsDown(VirtualKey.Menu) || IsDown(VirtualKey.LeftMenu) || IsDown(VirtualKey.RightMenu)
+            || IsDown(VirtualKey.LeftWindows) || IsDown(VirtualKey.RightWindows);
+    }
+
+    private bool IsTextInputFocused(object? originalSource)
+    {
+        if (HasTextInputAncestor(originalSource as DependencyObject)) return true;
+        if (XamlRoot is null) return false;
+        return HasTextInputAncestor(FocusManager.GetFocusedElement(XamlRoot) as DependencyObject);
+    }
+
+    private static bool HasTextInputAncestor(DependencyObject? node)
+    {
+        while (node is not null)
+        {
+            if (node is TextBox or RichEditBox or PasswordBox or AutoSuggestBox) return true;
+            node = VisualTreeHelper.GetParent(node);
+        }
+        return false;
+    }
+
+    private bool IsDrawerInteractiveControlFocused(object? originalSource)
+    {
+        DependencyObject? node = originalSource as DependencyObject
+            ?? (XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot) as DependencyObject);
+        bool sawInteractive = false;
+        while (node is not null)
+        {
+            if (node is ButtonBase or ToggleSwitch or ComboBox or Slider or ListViewItem)
+                sawInteractive = true;
+            if (ReferenceEquals(node, rightDrawer))
+                return sawInteractive;
+            node = VisualTreeHelper.GetParent(node);
+        }
+        return false;
+    }
+
+    private void RefreshToolbarShortcutTooltips()
+    {
+        ToolTipService.SetToolTip(Back, $"返回选歌 ({SingingKeyBindings.FormatDisplayName(currentKeyBindings.ReturnKey)})");
+        ToolTipService.SetToolTip(Previous, $"上一首 ({SingingKeyBindings.FormatDisplayName(currentKeyBindings.PreviousKey)})");
+        ToolTipService.SetToolTip(Next, $"下一首 ({SingingKeyBindings.FormatDisplayName(currentKeyBindings.NextKey)})");
+        ToolTipService.SetToolTip(ExitButton, $"退出本场 ({SingingKeyBindings.FormatDisplayName(currentKeyBindings.ExitKey)})");
+        string effectivePauseLabel = string.IsNullOrEmpty(pauseLabel) ? "暂停演唱" : pauseLabel;
+        ToolTipService.SetToolTip(Pause, $"{effectivePauseLabel} ({SingingKeyBindings.FormatDisplayName(currentKeyBindings.PauseKey)})");
     }
 
     internal void UpdateLyricsPresentation(bool showLyricsStage, string songKey, string title, string artist,
@@ -409,7 +702,7 @@ internal sealed partial class SingingView : UserControl, IDisposable
         }
     }
 
-    internal void UpdateState(bool hasSong, bool preparing, bool ready, bool paused, int pending, string message, bool canSeek)
+    internal void UpdateState(bool hasSong, bool preparing, bool ready, bool paused, int pending, string message, bool canSeek, bool canGoPrevious = false)
     {
         bool resumed = wasPaused && !paused && ready && !preparing;
         wasPaused = paused;
@@ -420,12 +713,14 @@ internal sealed partial class SingingView : UserControl, IDisposable
         Progress.Visibility = canSeek ? Visibility.Visible : Visibility.Collapsed;
         readOnlyProgress.Visibility = canSeek ? Visibility.Collapsed : Visibility.Visible;
         Progress.IsEnabled = canSeek && ready && !preparing;
+        Previous.IsEnabled = (hasSong || canGoPrevious) && !preparing;
         Pause.IsEnabled = ready && !preparing; Next.IsEnabled = hasSong && !preparing;
         string label = paused ? "继续演唱" : "暂停演唱";
         if (pauseLabel != label)
         {
-            pauseLabel = label; Pause.Content = new FontIcon { Glyph = paused ? "\uE768" : "\uE769", FontSize = 18 };
-            AutomationProperties.SetName(Pause, label); ToolTipService.SetToolTip(Pause, label);
+            pauseLabel = label; Pause.Content = FluentMediaIcons.Create(paused ? "play" : "pause", 18);
+            AutomationProperties.SetName(Pause, label);
+            ToolTipService.SetToolTip(Pause, $"{label} ({SingingKeyBindings.FormatDisplayName(currentKeyBindings.PauseKey)})");
         }
         waiting.Visibility = !hasSong || preparing && !ready ? Visibility.Visible : Visibility.Collapsed;
         waitingTitle.Text = preparing ? "正在准备演唱" : message.Length > 0 ? "暂时无法演唱" : "等待演唱";
@@ -476,7 +771,7 @@ internal sealed partial class SingingView : UserControl, IDisposable
     internal void PrepareExpansion(Rect origin, Size hostSize)
     {
         ResetTransition();
-        if (!new Windows.UI.ViewManagement.UISettings().AnimationsEnabled) { ResetTransition(); return; }
+        if (!uiSettings.AnimationsEnabled) { ResetTransition(); return; }
         layout.CornerRadius = new CornerRadius(12);
         Opacity = .45;
         expansion.ScaleX = Math.Clamp(origin.Width / Math.Max(1, hostSize.Width), .05, 1);
@@ -488,7 +783,7 @@ internal sealed partial class SingingView : UserControl, IDisposable
     internal async Task ExpandAsync(Rect origin, Size hostSize)
     {
         PrepareExpansion(origin, hostSize);
-        if (!new Windows.UI.ViewManagement.UISettings().AnimationsEnabled) return;
+        if (!uiSettings.AnimationsEnabled) return;
         var storyboard = new Storyboard(); transition = storyboard;
         foreach (var pair in new[] { ("ScaleX", 1d), ("ScaleY", 1d), ("TranslateX", 0d), ("TranslateY", 0d) })
         {
@@ -519,7 +814,7 @@ internal sealed partial class SingingView : UserControl, IDisposable
     internal async Task CollapseAsync(Rect target, Size hostSize)
     {
         ResetTransition();
-        if (!new Windows.UI.ViewManagement.UISettings().AnimationsEnabled) return;
+        if (!uiSettings.AnimationsEnabled) return;
         layout.CornerRadius = new CornerRadius(12);
         double scaleX = Math.Clamp(target.Width / Math.Max(1, hostSize.Width), .05, 1);
         double scaleY = Math.Clamp(target.Height / Math.Max(1, hostSize.Height), .05, 1);
@@ -564,6 +859,8 @@ internal sealed partial class SingingView : UserControl, IDisposable
     public void Dispose()
     {
         timer.Stop();
+        StopChromeTransition();
+        StopDrawerTabTransition();
         drawerSearchCancellation?.Cancel();
         drawerSearchCancellation?.Dispose();
         drawerSearchCancellation = null;
