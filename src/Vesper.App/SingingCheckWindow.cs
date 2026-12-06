@@ -257,6 +257,20 @@ internal sealed class SingingCheckWindow : Window
                     "内置 FFmpeg 解码器可正常探测音轨、忽略伪视频并重采样输出立体声 float32");
             }
 
+            string fakeHlsPath = Path.Combine(directory, "fake-hls.m3u8");
+            await File.WriteAllTextAsync(fakeHlsPath,
+                "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:2.0,\nhttp://127.0.0.1:1/seg.ts\n#EXT-X-ENDLIST\n");
+            bool hlsBlocked = false;
+            try
+            {
+                using var blockedDecoder = new Vesper.App.Audio.FfmpegAudioDecoder(fakeHlsPath);
+            }
+            catch (InvalidOperationException)
+            {
+                hlsBlocked = true;
+            }
+            Check(hlsBlocked, "FFmpeg 解码器通过 protocol_whitelist=file 拦截包含网络段的伪 HLS 播放列表");
+
             // 4C FLAC round-trip & zero priming shift check
             int flacFrames = 44100;
             float[] origFlacL = new float[flacFrames];
@@ -278,6 +292,20 @@ internal sealed class SingingCheckWindow : Window
             }
             Check(decFlacL.Length == flacFrames && maxFlacErr < 1e-4f,
                 $"内置 FFmpeg 16-bit FLAC 编码/解码往返帧数严格一致且误差 {maxFlacErr:E2} < 1e-4");
+
+            string? durationCapMessage = null;
+            try
+            {
+                Vesper.App.Audio.FfmpegFlacCodec.DecodeAllTo44k1StereoFloat32(
+                    roundTripFlacPath,
+                    maxDuration: TimeSpan.FromMilliseconds(500));
+            }
+            catch (InvalidOperationException ex)
+            {
+                durationCapMessage = ex.Message;
+            }
+            Check(!string.IsNullOrWhiteSpace(durationCapMessage) && durationCapMessage.Contains("上限", StringComparison.Ordinal),
+                "FfmpegFlacCodec 超出分离时长上限时明确拒绝并提示上限");
 
             // 4C Dual-stem 0 ms blend & SeekExact check
             string primary48kWav = Path.Combine(directory, "primary-48k.wav");
@@ -400,6 +428,8 @@ internal sealed class SingingCheckWindow : Window
             var gpuChoice = Vesper.App.Audio.DxgiGpuSelector.DetectPreferredAdapter();
             Check(!string.IsNullOrWhiteSpace(gpuChoice.Description),
                 $"DXGI 图形适配器探测正常完成（{gpuChoice.Description}）");
+
+            await RunSeparationDownloaderChecksAsync(directory, Check);
 
             // 4C Drawer UI checks: 2-tier vs 3-tier, download confirm, progress/cancel, regenerate
             var acompModes = new List<AccompanimentMode>();
@@ -606,5 +636,202 @@ internal sealed class SingingCheckWindow : Window
             BitConverter.GetBytes(s).CopyTo(buffer, 46 + i * 4);
         }
         await File.WriteAllBytesAsync(path, buffer);
+    }
+
+    private static async Task RunSeparationDownloaderChecksAsync(string baseDirectory, Action<bool, string> check)
+    {
+        string downloaderRoot = Path.Combine(baseDirectory, "dl-checks-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(downloaderRoot);
+        try
+        {
+        await RunSeparationDownloaderChecksCoreAsync(downloaderRoot, check);
+        }
+        finally
+        {
+            try { if (Directory.Exists(downloaderRoot)) Directory.Delete(downloaderRoot, recursive: true); }
+            catch { }
+        }
+    }
+
+    private static async Task RunSeparationDownloaderChecksCoreAsync(string baseDirectory, Action<bool, string> check)
+    {
+        byte[] validPayload = [0x10, 0x21, 0x32, 0x43, 0x54, 0x65, 0x76, 0x87, 0x98, 0xA9, 0xBA, 0xCB, 0xDC, 0xED, 0xFE, 0x0F];
+        string validSha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(validPayload));
+        var spec = new SeparationModelSpec(
+            Id: "test_model",
+            FileName: "test_model.onnx",
+            DisplayName: "Test Model",
+            ShortLabel: "Test",
+            Description: "Synthetic check model",
+            NFft: 5120,
+            HopLength: 1024,
+            DimF: 2048,
+            DimT: 256,
+            Compensate: 1.0f,
+            PrimaryIsInstrumental: true,
+            HuggingFacePath: "org/repo/resolve/main/test_model.onnx",
+            ExpectedBytes: validPayload.Length,
+            ExpectedSha256: validSha);
+
+        // 1. Oversized stream (> ExpectedBytes) aborts immediately and deletes .part / .mirror
+        {
+            string dir = Path.Combine(baseDirectory, "dl-oversize");
+            using var http = new HttpClient(new MockDownloaderHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StreamContent(new MemoryStream(new byte[64]))
+                })));
+            using var dl = new Vesper.App.Audio.SeparationModelDownloader(dir, http);
+            Exception? caught = null;
+            try { await dl.EnsureModelReadyAsync(spec); }
+            catch (Exception ex) { caught = ex; }
+            string target = dl.GetModelPath(spec);
+            check(caught is InvalidOperationException && caught.InnerException is InvalidDataException
+                && !File.Exists(target) && !File.Exists(target + ".part") && !File.Exists(target + ".part.mirror"),
+                "模型下载超预期字节流立即中止并清理 .part 与镜像标记");
+        }
+
+        // 2a. Disallowed redirect (302 -> https://evil.example.com/x.onnx) is rejected
+        {
+            string dir = Path.Combine(baseDirectory, "dl-redirect-evil");
+            var seenHosts = new List<string>();
+            using var http = new HttpClient(new MockDownloaderHandler((req, _) =>
+            {
+                seenHosts.Add(req.RequestUri!.IdnHost);
+                var resp = new HttpResponseMessage(System.Net.HttpStatusCode.Found);
+                resp.Headers.Location = new Uri("https://evil.example.com/x.onnx");
+                return Task.FromResult(resp);
+            }));
+            using var dl = new Vesper.App.Audio.SeparationModelDownloader(dir, http);
+            Exception? caught = null;
+            try { await dl.EnsureModelReadyAsync(spec); }
+            catch (Exception ex) { caught = ex; }
+            check(caught is InvalidOperationException && caught.InnerException is InvalidDataException
+                && !seenHosts.Contains("evil.example.com", StringComparer.OrdinalIgnoreCase),
+                "模型下载 302 重定向至不受信任域名立即被拒且不发起目标请求");
+        }
+
+        // 2b. Allowed redirect (302 -> https://us.aws.cdn.hf.co/x.onnx) succeeds
+        {
+            string dir = Path.Combine(baseDirectory, "dl-redirect-hf");
+            using var http = new HttpClient(new MockDownloaderHandler((req, _) =>
+            {
+                if (!req.RequestUri!.IdnHost.Equals("us.aws.cdn.hf.co", StringComparison.OrdinalIgnoreCase))
+                {
+                    var redirect = new HttpResponseMessage(System.Net.HttpStatusCode.Found);
+                    redirect.Headers.Location = new Uri("https://us.aws.cdn.hf.co/x.onnx");
+                    return Task.FromResult(redirect);
+                }
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(validPayload)
+                });
+            }));
+            using var dl = new Vesper.App.Audio.SeparationModelDownloader(dir, http);
+            string path = await dl.EnsureModelReadyAsync(spec);
+            check((await File.ReadAllBytesAsync(path)).SequenceEqual(validPayload),
+                "模型下载 302 重定向至 HuggingFace CDN (*.hf.co) 放行并完成校验");
+        }
+
+        // 3a. Mismatched 206 Content-Range discards stale .part and restarts clean full download
+        {
+            string dir = Path.Combine(baseDirectory, "dl-bad-range");
+            Directory.CreateDirectory(dir);
+            string target = Path.Combine(dir, spec.FileName);
+            await File.WriteAllBytesAsync(target + ".part", [1, 2, 3, 4]);
+            await File.WriteAllTextAsync(target + ".part.mirror", SeparationModelCatalog.MirrorBaseUrls[0]);
+
+            int attempt = 0;
+            bool secondHadNoRange = false;
+            using var http = new HttpClient(new MockDownloaderHandler((req, _) =>
+            {
+                attempt++;
+                if (attempt == 1)
+                {
+                    var bad206 = new HttpResponseMessage(System.Net.HttpStatusCode.PartialContent)
+                    {
+                        Content = new ByteArrayContent(validPayload)
+                    };
+                    bad206.Content.Headers.ContentRange = new System.Net.Http.Headers.ContentRangeHeaderValue(0, validPayload.Length - 1, validPayload.Length);
+                    return Task.FromResult(bad206);
+                }
+                secondHadNoRange = req.Headers.Range is null;
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(validPayload)
+                });
+            }));
+            using var dl = new Vesper.App.Audio.SeparationModelDownloader(dir, http);
+            string path = await dl.EnsureModelReadyAsync(spec);
+            check(attempt == 2 && secondHadNoRange
+                && (await File.ReadAllBytesAsync(path)).SequenceEqual(validPayload)
+                && !File.Exists(target + ".part") && !File.Exists(target + ".part.mirror"),
+                "206 Content-Range 与断点不匹配时丢弃旧 .part 并回退全量重下");
+        }
+
+        // 3b. Mirror switch discards stale .part from previous mirror
+        {
+            string dir = Path.Combine(baseDirectory, "dl-mirror-switch");
+            Directory.CreateDirectory(dir);
+            string target = Path.Combine(dir, spec.FileName);
+            await File.WriteAllBytesAsync(target + ".part", [9, 9, 9, 9]);
+            await File.WriteAllTextAsync(target + ".part.mirror", SeparationModelCatalog.MirrorBaseUrls[0]);
+
+            bool fallbackHadNoRange = false;
+            using var http = new HttpClient(new MockDownloaderHandler((req, _) =>
+            {
+                if (req.RequestUri!.AbsoluteUri.StartsWith(SeparationModelCatalog.MirrorBaseUrls[0], StringComparison.OrdinalIgnoreCase))
+                    return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));
+
+                fallbackHadNoRange = req.Headers.Range is null;
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(validPayload)
+                });
+            }));
+            using var dl = new Vesper.App.Audio.SeparationModelDownloader(dir, http);
+            string path = await dl.EnsureModelReadyAsync(spec);
+            check(fallbackHadNoRange && (await File.ReadAllBytesAsync(path)).SequenceEqual(validPayload),
+                "切换备用镜像时自动丢弃前镜像残留 .part，避免跨源拼接");
+        }
+
+        // 4. Tampered cached model file (same length, different bytes + bumped LastWriteTimeUtc) forces SHA-256 recheck
+        {
+            string dir = Path.Combine(baseDirectory, "dl-tamper");
+            int requests = 0;
+            bool failRequests = false;
+            using var http = new HttpClient(new MockDownloaderHandler((_, _) =>
+            {
+                Interlocked.Increment(ref requests);
+                if (failRequests)
+                    return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(validPayload)
+                });
+            }));
+            using var dl = new Vesper.App.Audio.SeparationModelDownloader(dir, http);
+            string path = await dl.EnsureModelReadyAsync(spec);
+            await dl.EnsureModelReadyAsync(spec);
+            bool hitBeforeTamper = requests == 1;
+
+            byte[] tampered = (byte[])validPayload.Clone();
+            tampered[0] ^= 0xFF;
+            DateTime previousWrite = File.GetLastWriteTimeUtc(path);
+            await File.WriteAllBytesAsync(path, tampered);
+            File.SetLastWriteTimeUtc(path, previousWrite.AddSeconds(5));
+
+            failRequests = true;
+            bool tamperRejected = false;
+            try { await dl.EnsureModelReadyAsync(spec); }
+            catch (InvalidOperationException) { tamperRejected = true; }
+            check(hitBeforeTamper && tamperRejected && requests > 1 && !File.Exists(path),
+                "已缓存模型文件被同长度篡改且修改时间变化时强制重算 SHA-256 并拒绝损坏权重");
+        }
+    }
+
+    private sealed class MockDownloaderHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => send(request, cancellationToken);
     }
 }

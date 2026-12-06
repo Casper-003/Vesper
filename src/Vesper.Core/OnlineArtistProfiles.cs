@@ -584,7 +584,10 @@ public sealed class ArtistProfileClient(HttpClient client, MusicBrainzClient mus
     private static long? DeezerArtistId(string value)
     {
         if (!Uri.TryCreate(value, UriKind.Absolute, out var url)
-            || !url.Host.EndsWith("deezer.com", StringComparison.OrdinalIgnoreCase)) return null;
+            || url.Scheme is not ("https" or "http")
+            || !(url.IdnHost.Equals("deezer.com", StringComparison.OrdinalIgnoreCase)
+                 || url.IdnHost.EndsWith(".deezer.com", StringComparison.OrdinalIgnoreCase)))
+            return null;
         var match = Regex.Match(url.AbsolutePath, @"^/(?:[a-z]{2}/)?artist/([1-9][0-9]{0,14})(?:/|$)", RegexOptions.CultureInvariant);
         return match.Success && long.TryParse(match.Groups[1].Value, out long id) ? id : null;
     }

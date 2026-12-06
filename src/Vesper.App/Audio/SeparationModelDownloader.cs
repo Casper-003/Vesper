@@ -13,10 +13,13 @@ internal sealed record ModelDownloadProgress(
 
 internal sealed class SeparationModelDownloader : IDisposable
 {
+    private const int MaxRedirects = 5;
     private readonly string modelsDir;
     private readonly HttpClient http;
     private readonly bool ownsHttp;
-    private readonly ConcurrentDictionary<string, string> verifiedSessionHashes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, VerifiedFileStamp> verifiedSessionHashes = new(StringComparer.OrdinalIgnoreCase);
+
+    private sealed record VerifiedFileStamp(string Sha256, long Length, long LastWriteUtcTicks);
 
     public string ModelsDirectory => modelsDir;
 
@@ -24,10 +27,37 @@ internal sealed class SeparationModelDownloader : IDisposable
     {
         modelsDir = Path.GetFullPath(modelsDirectory ?? AppStoragePaths.GetFixedModelsDirectory());
         ownsHttp = httpClient is null;
-        http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
+        http = httpClient ?? new HttpClient(new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+        })
+        {
+            Timeout = TimeSpan.FromMinutes(15)
+        };
         if (ownsHttp)
             http.DefaultRequestHeaders.UserAgent.ParseAdd("Vesper-KTV/1.0 (+https://github.com/Casper-003/Vesper)");
     }
+
+    internal static bool IsAllowedModelUri(Uri? uri)
+    {
+        if (uri is not { IsAbsoluteUri: true }
+            || uri.Scheme != Uri.UriSchemeHttps
+            || !uri.IsDefaultPort
+            || uri.UserInfo.Length != 0)
+        {
+            return false;
+        }
+
+        string host = uri.IdnHost;
+        return MatchesDomainOrSubdomain(host, "hf-mirror.com")
+            || MatchesDomainOrSubdomain(host, "huggingface.co")
+            || MatchesDomainOrSubdomain(host, "hf.co");
+    }
+
+    private static bool MatchesDomainOrSubdomain(string host, string domain) =>
+        host.Equals(domain, StringComparison.OrdinalIgnoreCase)
+        || host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase);
 
     public string GetModelPath(SeparationModelSpec spec) => Path.Combine(modelsDir, spec.FileName);
 
@@ -55,8 +85,10 @@ internal sealed class SeparationModelDownloader : IDisposable
             var info = new FileInfo(targetPath);
             if (info.Length == spec.ExpectedBytes)
             {
-                if (verifiedSessionHashes.TryGetValue(targetPath, out string? cachedHash)
-                    && string.Equals(cachedHash, spec.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
+                if (verifiedSessionHashes.TryGetValue(targetPath, out var stamp)
+                    && stamp.Length == info.Length
+                    && stamp.LastWriteUtcTicks == info.LastWriteTimeUtc.Ticks
+                    && string.Equals(stamp.Sha256, spec.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
                 {
                     return targetPath;
                 }
@@ -64,78 +96,132 @@ internal sealed class SeparationModelDownloader : IDisposable
                 string existingSha = await ComputeSha256Async(targetPath, ct).ConfigureAwait(false);
                 if (string.Equals(existingSha, spec.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
                 {
-                    verifiedSessionHashes[targetPath] = existingSha;
+                    var finalInfo = new FileInfo(targetPath);
+                    verifiedSessionHashes[targetPath] = new VerifiedFileStamp(existingSha, finalInfo.Length, finalInfo.LastWriteTimeUtc.Ticks);
                     return targetPath;
                 }
             }
 
             // Corrupted or mismatched weight file: remove before re-downloading.
-            try { File.Delete(targetPath); }
-            catch (IOException) { }
+            DeleteFileBestEffort(targetPath);
             verifiedSessionHashes.TryRemove(targetPath, out _);
         }
 
         string tempPath = targetPath + ".part";
+        string mirrorMarkerPath = tempPath + ".mirror";
+        bool switchedMirror = false;
         Exception? lastError = null;
 
         foreach (string host in SeparationModelCatalog.MirrorBaseUrls)
         {
-            string url = $"{host}/{spec.HuggingFacePath}";
+            Uri initialUri = new($"{host}/{spec.HuggingFacePath}");
             try
             {
+                if (File.Exists(tempPath))
+                {
+                    string? recordedMirror = null;
+                    if (File.Exists(mirrorMarkerPath))
+                    {
+                        try { recordedMirror = (await File.ReadAllTextAsync(mirrorMarkerPath, ct).ConfigureAwait(false)).Trim(); }
+                        catch (IOException) { }
+                    }
+
+                    if (switchedMirror || !string.Equals(recordedMirror, host, StringComparison.OrdinalIgnoreCase))
+                    {
+                        DeleteFileBestEffort(tempPath);
+                        DeleteFileBestEffort(mirrorMarkerPath);
+                    }
+                }
+                else
+                {
+                    DeleteFileBestEffort(mirrorMarkerPath);
+                }
+
                 long existingLen = File.Exists(tempPath) ? new FileInfo(tempPath).Length : 0;
                 if (existingLen > spec.ExpectedBytes)
                 {
-                    File.Delete(tempPath);
+                    DeleteFileBestEffort(tempPath);
+                    DeleteFileBestEffort(mirrorMarkerPath);
                     existingLen = 0;
                 }
 
-                using var req = new HttpRequestMessage(HttpMethod.Get, url);
-                if (existingLen > 0)
-                    req.Headers.Range = new RangeHeaderValue(existingLen, null);
+                await File.WriteAllTextAsync(mirrorMarkerPath, host, ct).ConfigureAwait(false);
 
-                using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                using var resp = await SendWithSafeRedirectsAsync(initialUri, existingLen > 0 ? existingLen : null, ct).ConfigureAwait(false);
                 if (resp.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
                 {
-                    File.Delete(tempPath);
+                    DeleteFileBestEffort(tempPath);
                     existingLen = 0;
-                    using var retryReq = new HttpRequestMessage(HttpMethod.Get, url);
-                    using var retryResp = await http.SendAsync(retryReq, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                    using var retryResp = await SendWithSafeRedirectsAsync(initialUri, null, ct).ConfigureAwait(false);
                     retryResp.EnsureSuccessStatusCode();
-                    await DownloadStreamToPartAsync(retryResp, tempPath, append: false, 0, spec.ExpectedBytes, host, progress, ct).ConfigureAwait(false);
+                    long retryTotal = retryResp.Content.Headers.ContentLength ?? spec.ExpectedBytes;
+                    await DownloadStreamToPartAsync(retryResp, tempPath, mirrorMarkerPath, append: false, 0, retryTotal, spec.ExpectedBytes, host, progress, ct).ConfigureAwait(false);
+                }
+                else if (resp.StatusCode == HttpStatusCode.PartialContent)
+                {
+                    var cr = resp.Content.Headers.ContentRange;
+                    bool validRange = existingLen > 0
+                        && cr is { HasRange: true }
+                        && string.Equals(cr.Unit, "bytes", StringComparison.OrdinalIgnoreCase)
+                        && cr.From == existingLen
+                        && (!cr.Length.HasValue || cr.Length.Value == spec.ExpectedBytes);
+
+                    if (validRange)
+                    {
+                        long totalBytes = (resp.Content.Headers.ContentLength ?? (spec.ExpectedBytes - existingLen)) + existingLen;
+                        await DownloadStreamToPartAsync(resp, tempPath, mirrorMarkerPath, append: true, existingLen, totalBytes, spec.ExpectedBytes, host, progress, ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        DeleteFileBestEffort(tempPath);
+                        existingLen = 0;
+                        using var retryResp = await SendWithSafeRedirectsAsync(initialUri, null, ct).ConfigureAwait(false);
+                        retryResp.EnsureSuccessStatusCode();
+                        if (retryResp.StatusCode == HttpStatusCode.PartialContent)
+                            throw new InvalidDataException("服务器在全量请求下返回了分片响应。");
+                        long retryTotal = retryResp.Content.Headers.ContentLength ?? spec.ExpectedBytes;
+                        await DownloadStreamToPartAsync(retryResp, tempPath, mirrorMarkerPath, append: false, 0, retryTotal, spec.ExpectedBytes, host, progress, ct).ConfigureAwait(false);
+                    }
                 }
                 else
                 {
                     resp.EnsureSuccessStatusCode();
-                    bool isPartial = resp.StatusCode == HttpStatusCode.PartialContent;
-                    long totalBytes = isPartial
-                        ? (resp.Content.Headers.ContentLength ?? (spec.ExpectedBytes - existingLen)) + existingLen
-                        : (resp.Content.Headers.ContentLength ?? spec.ExpectedBytes);
-                    await DownloadStreamToPartAsync(resp, tempPath, append: isPartial, isPartial ? existingLen : 0, totalBytes, host, progress, ct).ConfigureAwait(false);
+                    long totalBytes = resp.Content.Headers.ContentLength ?? spec.ExpectedBytes;
+                    await DownloadStreamToPartAsync(resp, tempPath, mirrorMarkerPath, append: false, 0, totalBytes, spec.ExpectedBytes, host, progress, ct).ConfigureAwait(false);
                 }
 
                 var partInfo = new FileInfo(tempPath);
                 if (partInfo.Length != spec.ExpectedBytes)
+                {
+                    DeleteFileBestEffort(tempPath);
+                    DeleteFileBestEffort(mirrorMarkerPath);
                     throw new InvalidDataException($"下载模型大小不匹配（实际 {partInfo.Length} 字节，预期 {spec.ExpectedBytes} 字节）。");
+                }
 
                 string sha = await ComputeSha256Async(tempPath, ct).ConfigureAwait(false);
                 if (!string.Equals(sha, spec.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
                 {
-                    File.Delete(tempPath);
+                    DeleteFileBestEffort(tempPath);
+                    DeleteFileBestEffort(mirrorMarkerPath);
                     throw new InvalidDataException($"模型 SHA-256 校验失败（{sha}）。");
                 }
 
                 File.Move(tempPath, targetPath, overwrite: true);
-                verifiedSessionHashes[targetPath] = sha;
+                DeleteFileBestEffort(mirrorMarkerPath);
+                var finalInfo = new FileInfo(targetPath);
+                verifiedSessionHashes[targetPath] = new VerifiedFileStamp(sha, finalInfo.Length, finalInfo.LastWriteTimeUtc.Ticks);
                 return targetPath;
             }
             catch (OperationCanceledException)
             {
-                throw; // Keep .part for resume on next request.
+                throw; // Keep .part and .part.mirror for resume on next request.
             }
             catch (Exception ex)
             {
                 lastError = ex;
+                switchedMirror = true;
+                DeleteFileBestEffort(tempPath);
+                DeleteFileBestEffort(mirrorMarkerPath);
             }
         }
 
@@ -144,24 +230,75 @@ internal sealed class SeparationModelDownloader : IDisposable
             lastError);
     }
 
+    private async Task<HttpResponseMessage> SendWithSafeRedirectsAsync(Uri initialUri, long? rangeStart, CancellationToken ct)
+    {
+        if (!IsAllowedModelUri(initialUri))
+            throw new InvalidDataException($"模型下载地址不在允许的域名范围内：{initialUri}");
+
+        Uri currentUri = initialUri;
+        for (int hop = 0; ; hop++)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, currentUri);
+            if (rangeStart is > 0)
+                req.Headers.Range = new RangeHeaderValue(rangeStart, null);
+
+            var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            try
+            {
+                if (IsRedirectStatus(resp.StatusCode) && resp.Headers.Location is { } location)
+                {
+                    if (hop >= MaxRedirects)
+                        throw new InvalidDataException("模型下载重定向次数过多。");
+
+                    Uri nextUri = new(currentUri, location);
+                    if (!IsAllowedModelUri(nextUri))
+                        throw new InvalidDataException($"模型下载重定向到了不受信任的地址：{nextUri}");
+
+                    resp.Dispose();
+                    currentUri = nextUri;
+                    continue;
+                }
+
+                Uri finalUri = resp.RequestMessage?.RequestUri ?? currentUri;
+                if (!IsAllowedModelUri(finalUri))
+                    throw new InvalidDataException($"模型下载最终地址不在允许的域名范围内：{finalUri}");
+
+                return resp;
+            }
+            catch
+            {
+                resp.Dispose();
+                throw;
+            }
+        }
+    }
+
+    private static bool IsRedirectStatus(HttpStatusCode statusCode) => statusCode is
+        HttpStatusCode.MovedPermanently
+        or HttpStatusCode.Found
+        or HttpStatusCode.SeeOther
+        or HttpStatusCode.TemporaryRedirect
+        or HttpStatusCode.PermanentRedirect;
+
     private static async Task DownloadStreamToPartAsync(
         HttpResponseMessage resp,
         string tempPath,
+        string mirrorMarkerPath,
         bool append,
         long initialBytes,
         long totalBytes,
+        long expectedBytes,
         string host,
         IProgress<ModelDownloadProgress>? progress,
         CancellationToken ct)
     {
-        await using var netStream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        await using var fileStream = new FileStream(
-            tempPath,
-            append ? FileMode.Append : FileMode.Create,
-            FileAccess.Write,
-            FileShare.None,
-            bufferSize: 65536,
-            useAsync: true);
+        if (resp.Content.Headers.ContentLength is { } contentLen
+            && (append ? initialBytes + contentLen : contentLen) > expectedBytes)
+        {
+            DeleteFileBestEffort(tempPath);
+            DeleteFileBestEffort(mirrorMarkerPath);
+            throw new InvalidDataException($"模型下载超出预期大小（上限 {expectedBytes} 字节），已中止。");
+        }
 
         byte[] buffer = new byte[65536];
         long downloaded = initialBytes;
@@ -170,22 +307,58 @@ internal sealed class SeparationModelDownloader : IDisposable
 
         progress?.Report(new ModelDownloadProgress(downloaded, totalBytes, shortHost));
 
-        int read;
-        while ((read = await netStream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+        bool overflowed = false;
+        await using (var netStream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+        await using (var fileStream = new FileStream(
+            tempPath,
+            append ? FileMode.Append : FileMode.Create,
+            FileAccess.Write,
+            FileShare.None,
+            bufferSize: 65536,
+            useAsync: true))
         {
-            await fileStream.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-            downloaded += read;
-
-            long now = Environment.TickCount64;
-            if (now - lastReportTick >= 150)
+            int read;
+            while ((read = await netStream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
             {
-                lastReportTick = now;
-                progress?.Report(new ModelDownloadProgress(downloaded, totalBytes, shortHost));
+                if (downloaded + read > expectedBytes)
+                {
+                    overflowed = true;
+                    break;
+                }
+
+                await fileStream.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                downloaded += read;
+
+                long now = Environment.TickCount64;
+                if (now - lastReportTick >= 150)
+                {
+                    lastReportTick = now;
+                    progress?.Report(new ModelDownloadProgress(downloaded, totalBytes, shortHost));
+                }
+            }
+
+            if (!overflowed)
+            {
+                await fileStream.FlushAsync(ct).ConfigureAwait(false);
+                fileStream.Flush(flushToDisk: true);
             }
         }
 
-        await fileStream.FlushAsync(ct).ConfigureAwait(false);
+        if (overflowed)
+        {
+            DeleteFileBestEffort(tempPath);
+            DeleteFileBestEffort(mirrorMarkerPath);
+            throw new InvalidDataException($"模型下载超出预期大小（上限 {expectedBytes} 字节），已中止。");
+        }
+
         progress?.Report(new ModelDownloadProgress(downloaded, totalBytes, shortHost));
+    }
+
+    private static void DeleteFileBestEffort(string path)
+    {
+        try { File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     public static async Task<string> ComputeSha256Async(string filePath, CancellationToken ct = default)

@@ -31,7 +31,15 @@ public sealed partial class MainWindow
     private readonly SemaphoreSlim localThumbDecodeSlots = new(6, 6);
     private readonly SemaphoreSlim localShellSlots = new(2, 2);
     private readonly SemaphoreSlim highResArtworkSlots = new(2, 2);
-    private readonly ArtworkDiskCache artworkCache = new(lookupHttp, ArtworkCacheDirectory());
+    private static readonly HttpClient artworkHttp = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(15)
+    };
+    private readonly ArtworkDiskCache artworkCache = new(artworkHttp, ArtworkCacheDirectory());
     private static string ArtworkCacheDirectory()
     {
         string? report = Environment.GetEnvironmentVariable("VESPER_ARTWORK_CHECK_PATH")

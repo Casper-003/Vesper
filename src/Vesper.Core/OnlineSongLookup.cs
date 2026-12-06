@@ -165,9 +165,9 @@ public sealed class BilibiliVideoClient(HttpClient client)
             "https://api.bilibili.com/x/web-interface/search/type?search_type=video&page=1&keyword=" + Uri.EscapeDataString(query));
         request.Headers.UserAgent.ParseAdd("Mozilla/5.0 Vesper/0.1");
         request.Headers.Referrer = new("https://www.bilibili.com/");
-        using var response = await client.SendAsync(request, token);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
+        using var json = await ArtistProfileClient.ReadJsonAsync(response, token).ConfigureAwait(false);
         if (!json.RootElement.TryGetProperty("code", out var code) || code.GetInt32() != 0)
             throw new HttpRequestException("B 站检索暂不可用。");
         if (!json.RootElement.TryGetProperty("data", out var data) || !data.TryGetProperty("result", out var results)) return [];

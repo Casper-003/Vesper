@@ -106,10 +106,28 @@ try
         "退出本场清空上一首历史记录");
     QueueChecks.Run(other, Check);
     await QueueChecks.RunPersistenceAsync(root, Check);
+    Check(File.Exists(store.BackupPath), "多次保存后保留上一份曲库备份");
+    await File.WriteAllTextAsync(Path.Combine(root, "data", "library.json"), "{ broken json");
+    LibraryState recoveredFromBak = await store.LoadAsync();
+    Check(store.RecoveredFromBackup
+        && recoveredFromBak.Favorites.Contains(song.Id)
+        && recoveredFromBak.Songs.Count == 2
+        && !string.IsNullOrWhiteSpace(store.LastCorruptBackupPath)
+        && File.Exists(store.LastCorruptBackupPath),
+        "主曲库损坏且存在有效备份时自动从备份恢复并保留损坏副本");
+    File.Delete(Path.Combine(root, "data", "library.json"));
+    LibraryState recoveredMissingPrimary = await store.LoadAsync();
+    Check(store.RecoveredFromBackup
+        && store.LastCorruptBackupPath is null
+        && File.Exists(Path.Combine(root, "data", "library.json"))
+        && recoveredMissingPrimary.Favorites.Contains(song.Id)
+        && recoveredMissingPrimary.Songs.Count == 2,
+        "主曲库缺失且存在有效备份时自动从备份恢复并重建主记录");
+    File.Delete(store.BackupPath);
     await File.WriteAllTextAsync(Path.Combine(root, "data", "library.json"), "{ broken json");
     bool rejected = false;
     try { await store.LoadAsync(); } catch (System.Text.Json.JsonException) { rejected = true; }
-    Check(rejected, "损坏记录明确报错，不静默覆盖为空曲库");
+    Check(rejected, "损坏记录无可用备份时明确报错，不静默覆盖为空曲库");
     string uiStore = Path.Combine(root, "ui", "library.json");
     var model = new MainViewModel(uiStore);
     await model.InitializeAsync();
@@ -133,13 +151,24 @@ try
     Check(reopened.Results.Count == 1 && reopened.Results[0].IsFavorite && reopened.Directories.Count == 1,
         "重启恢复目录、歌曲与收藏，重新收录的文件恢复可用");
     await File.WriteAllTextAsync(uiStore, "{\"Directories\":null}");
+    var recoveredVm = new MainViewModel(uiStore);
+    await recoveredVm.InitializeAsync();
+    Check(recoveredVm.Store.RecoveredFromBackup
+        && recoveredVm.Results.Count == 1
+        && recoveredVm.Results[0].IsFavorite
+        && recoveredVm.CanManage
+        && !recoveredVm.ReadOnly
+        && recoveredVm.HasProblem,
+        "结构损坏但存在有效备份时自动恢复曲库并保持可管理状态");
+    File.Delete(uiStore + ".bak");
+    await File.WriteAllTextAsync(uiStore, "{\"Directories\":null}");
     string originalRecord = await File.ReadAllTextAsync(uiStore);
     var broken = new MainViewModel(uiStore);
     await broken.InitializeAsync();
     await broken.AddDirectoryAsync(first);
     Check(broken.ReadOnly && broken.HasProblem && !broken.CanManage
         && await File.ReadAllTextAsync(uiStore) == originalRecord,
-        "结构损坏的曲库进入只读状态，拒绝导入且保留原记录");
+        "无可用备份时结构损坏的曲库进入只读状态，拒绝导入且保留原记录");
     var legacyPreferences = System.Text.Json.JsonSerializer.Deserialize<ShellPreferences>("{\"PaneOpen\":false,\"SystemAccent\":true}");
     Check(legacyPreferences is { PaneOpen: false, SystemAccent: true, HideUnavailable: true, SingingExitKey: "Escape", SingingReturnKey: "Back", SingingPreviousKey: "PageUp", SingingNextKey: "PageDown", SingingPauseKey: "Space" },
         "旧偏好记录保留主题和导航选择，新增隐藏不可用与默认演唱快捷键均正确补全");

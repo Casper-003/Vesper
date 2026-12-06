@@ -132,11 +132,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         try
         {
             Library = await Store.LoadAsync();
-            if (Library.Directories is null || Library.Songs is null || Library.Favorites is null
-                || Library.Directories.Any(string.IsNullOrWhiteSpace)
-                || Library.Songs.Any(s => s is null || string.IsNullOrWhiteSpace(s.Id) || s.Title is null || s.Sources is null)
-                || Library.Songs.Select(s => s.Id).Distinct().Count() != Library.Songs.Count)
-                throw new InvalidDataException("曲库记录结构不完整。");
+            LibraryStore.ValidateState(Library);
             Library.ScanCache ??= new(StringComparer.OrdinalIgnoreCase);
             Library.FavoriteAddedAt ??= [];
             Library.Details ??= [];
@@ -144,12 +140,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             var restoredQueue = (Library.CurrentQueueSong is { } unfinished
                 ? new[] { unfinished }.Concat(Library.PendingQueue.Where(entry => entry.Id != unfinished.Id))
                 : Library.PendingQueue).ToArray();
-            if (restoredQueue.Any(entry => entry is null || entry.Id == Guid.Empty || string.IsNullOrWhiteSpace(entry.SongId) || entry.Title is null)
-                || restoredQueue.Select(entry => entry.Id).Distinct().Count() != restoredQueue.Length)
-                throw new InvalidDataException("待播记录结构不完整。");
             foreach (var entry in restoredQueue) Queue.Pending.Add(entry);
             CaptureQueue();
-            if (Library.Details.Values.Any(value => value is null)) throw new InvalidDataException("歌曲资料记录不完整。");
             Song[] loaded = Library.Songs.ToArray();
             var loadedAvailability = await Task.Run(() => GetAvailability(loaded));
             bool indexStarted;
@@ -171,6 +163,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             else
             {
                 await RefreshAsync();
+            }
+            if (Store.RecoveredFromBackup && !string.IsNullOrWhiteSpace(Store.LastRecoveryNotice) && string.IsNullOrWhiteSpace(Problem))
+            {
+                Problem = Store.LastRecoveryNotice;
+                NotifyState();
             }
         }
         catch (Exception ex)
@@ -208,7 +205,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
                 var cache = new Dictionary<string, FileScanCache>(Library.ScanCache, StringComparer.OrdinalIgnoreCase);
                 using var cancellation = new CancellationTokenSource();
                 scanCancellation = cancellation;
-                Problem = "";
+                if (!Store.RecoveredFromBackup || !string.Equals(Problem, Store.LastRecoveryNotice, StringComparison.Ordinal))
+                    Problem = "";
                 activityDetail = "正在检查曲库"; NotifyActivity();
                 var progress = new Progress<ScanProgress>(report =>
                 {
@@ -393,6 +391,20 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         CaptureQueue();
         try { await Store.SaveAsync(Library); if (Problem.StartsWith("待播队列保存失败", StringComparison.Ordinal)) Problem = ""; return true; }
         catch (Exception ex) { ReportProblem($"待播队列保存失败：{ex.Message}"); return false; }
+    }
+
+    public void TryFlushOnCrash(TimeSpan timeout)
+    {
+        if (!initialized || ReadOnly || disposed) return;
+        try
+        {
+            CaptureQueue();
+            Task.Run(() => Store.SaveAsync(Library)).Wait(timeout);
+        }
+        catch
+        {
+            // Best-effort persistence during unhandled exception teardown.
+        }
     }
 
     public void ReportProblem(string message) { ProblemIsTransient = false; Problem = message; Status = "操作未完成"; }

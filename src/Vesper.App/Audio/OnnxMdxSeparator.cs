@@ -19,7 +19,8 @@ internal sealed class OnnxMdxSeparator : IDisposable
     private string activeOutputName = "";
     private string activeProviderName = "";
     private bool activeUsingDirectMl;
-    private bool disposed;
+    private int disposedFlag;
+    private bool IsDisposed => Volatile.Read(ref disposedFlag) != 0;
 
     public DxgiAdapterChoice DetectedGpu => gpuChoice;
 
@@ -37,11 +38,11 @@ internal sealed class OnnxMdxSeparator : IDisposable
         Action<int, int, string>? onChunkProgress = null,
         CancellationToken ct = default)
     {
-        ObjectDisposedException.ThrowIf(disposed, this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         await sessionGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            ObjectDisposedException.ThrowIf(disposed, this);
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
             idleTimer.Change(Timeout.Infinite, Timeout.Infinite);
 
             EnsureSessionLoaded(spec, modelPath, forceCpu: false);
@@ -83,9 +84,17 @@ internal sealed class OnnxMdxSeparator : IDisposable
         }
         finally
         {
-            if (!disposed && activeSession is not null)
-                idleTimer.Change(TimeSpan.FromSeconds(IdleReleaseSeconds), Timeout.InfiniteTimeSpan);
-            sessionGate.Release();
+            try
+            {
+                if (IsDisposed)
+                    DisposeActiveSessionLocked();
+                else if (activeSession is not null)
+                    idleTimer.Change(TimeSpan.FromSeconds(IdleReleaseSeconds), Timeout.InfiniteTimeSpan);
+            }
+            finally
+            {
+                sessionGate.Release();
+            }
         }
     }
 
@@ -129,7 +138,7 @@ internal sealed class OnnxMdxSeparator : IDisposable
         {
             try
             {
-                var dmlOpts = new SessionOptions
+                using var dmlOpts = new SessionOptions
                 {
                     // DirectML requires disabling memory pattern and using sequential execution.
                     EnableMemoryPattern = false,
@@ -163,10 +172,13 @@ internal sealed class OnnxMdxSeparator : IDisposable
 
     private static InferenceSession CreateCpuSession(string modelPath)
     {
-        var cpuOpts = new SessionOptions
+        int cpuThreads = Math.Max(1, Environment.ProcessorCount - 2);
+        using var cpuOpts = new SessionOptions
         {
             EnableMemoryPattern = true,
-            ExecutionMode = ExecutionMode.ORT_PARALLEL,
+            ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
+            IntraOpNumThreads = cpuThreads,
+            InterOpNumThreads = 1,
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL
         };
         return new InferenceSession(modelPath, cpuOpts);
@@ -174,8 +186,17 @@ internal sealed class OnnxMdxSeparator : IDisposable
 
     private void ReleaseIdleSession()
     {
-        if (disposed) return;
-        if (!sessionGate.Wait(0)) return;
+        if (IsDisposed) return;
+        bool acquired;
+        try
+        {
+            acquired = sessionGate.Wait(0);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+        if (!acquired) return;
         try
         {
             DisposeActiveSessionLocked();
@@ -200,18 +221,13 @@ internal sealed class OnnxMdxSeparator : IDisposable
 
     public void Dispose()
     {
-        if (disposed) return;
-        disposed = true;
+        if (Interlocked.Exchange(ref disposedFlag, 1) != 0) return;
         idleTimer.Dispose();
-        sessionGate.Wait();
-        try
+        if (sessionGate.Wait(TimeSpan.FromSeconds(2)))
         {
-            DisposeActiveSessionLocked();
+            try { DisposeActiveSessionLocked(); }
+            finally { sessionGate.Release(); }
         }
-        finally
-        {
-            sessionGate.Release();
-            sessionGate.Dispose();
-        }
+        // Do not dispose sessionGate when Wait times out so an in-flight SeparateAsync can still Release() cleanly.
     }
 }

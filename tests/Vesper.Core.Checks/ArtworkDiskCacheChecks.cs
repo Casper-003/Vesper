@@ -10,13 +10,13 @@ internal static class ArtworkDiskCacheChecks
         using var client = new HttpClient(new Handler((_, _) =>
         {
             Interlocked.Increment(ref requests);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3, 4]) });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([0xFF, 0xD8, 0xFF, 0xE0]) });
         }));
         var cache = new ArtworkDiskCache(client, directory);
         var url = new Uri("https://coverartarchive.org/release/test/front-500");
         string path = await cache.GetAsync(url);
         string again = await cache.GetAsync(url);
-        check(path == again && requests == 1 && (await File.ReadAllBytesAsync(path)).SequenceEqual(new byte[] { 1, 2, 3, 4 })
+        check(path == again && requests == 1 && (await File.ReadAllBytesAsync(path)).SequenceEqual(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 })
             && Path.GetFileNameWithoutExtension(path).Length == 64 && !Directory.EnumerateFiles(directory, "*.tmp").Any(),
             "图片缓存用原URL哈希兼容磁盘记录，重复获取只读磁盘且原子发布后无临时文件");
 
@@ -40,6 +40,7 @@ internal static class ArtworkDiskCacheChecks
         await CheckPriorityAndThumbnailsAsync(root, check);
         await CheckFailuresAsync(root, check);
         await CheckMissingCacheAsync(root, check);
+        await CheckSecurityGuardsAsync(root, check);
     }
 
     private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -219,7 +220,7 @@ internal static class ArtworkDiskCacheChecks
             using var client = new HttpClient(new Handler((_, _) =>
             {
                 requests++;
-                return Task.FromResult(available ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2]) }
+                return Task.FromResult(available ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([0xFF, 0xD8, 0xFF, 0xE0]) }
                     : new HttpResponseMessage(status));
             }));
             string directory = Path.Combine(root, "artwork-missing-" + (int)status);
@@ -246,8 +247,117 @@ internal static class ArtworkDiskCacheChecks
             clock.Advance(TimeSpan.FromDays(1));
             available = true;
             await cache.GetAsync(url);
-            check(requests == 3 && new FileInfo(cached).Length == 2 && !File.Exists(cached + ".missing"),
+            check(requests == 3 && new FileInfo(cached).Length == 4 && !File.Exists(cached + ".missing"),
                 $"图片{(int)status}来源恢复后可重新缓存，成功图片移除旧负缓存标记");
+        }
+    }
+
+    private static async Task CheckSecurityGuardsAsync(string root, Action<bool, string> check)
+    {
+        string directory = Path.Combine(root, "artwork-security");
+        bool NoTempFiles() => !Directory.Exists(directory) || !Directory.EnumerateFiles(directory, "*.tmp").Any();
+        byte[] jpegSample = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01];
+        byte[] pngSample = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D];
+        byte[] webpSample = [(byte)'R', (byte)'I', (byte)'F', (byte)'F', 0x18, 0x00, 0x00, 0x00, (byte)'W', (byte)'E', (byte)'B', (byte)'P'];
+
+        // 1. Disallowed 302 redirects (loopback & arbitrary external host)
+        foreach (string evilTarget in new[] { "https://127.0.0.1/evil.jpg", "https://evil.example.com/a.jpg" })
+        {
+            var seenHosts = new List<string>();
+            using var redirectClient = new HttpClient(new Handler((req, _) =>
+            {
+                seenHosts.Add(req.RequestUri!.IdnHost);
+                var resp = new HttpResponseMessage(HttpStatusCode.Found);
+                resp.Headers.Location = new Uri(evilTarget);
+                return Task.FromResult(resp);
+            }));
+            var cache = new ArtworkDiskCache(redirectClient, directory);
+            var url = new Uri($"https://coverartarchive.org/release/evil-{Uri.EscapeDataString(evilTarget)}/front-500");
+            bool rejected = false;
+            try { await cache.GetAsync(url); } catch (InvalidDataException) { rejected = true; }
+            check(rejected && seenHosts.Count == 1 && !File.Exists(cache.GetCachePath(url)) && NoTempFiles(),
+                $"图片 302 重定向到不受信任主机 {evilTarget} 被立即拦截，不发起后续请求且不留缓存或临时文件");
+        }
+
+        // 2. Auto-redirected final RequestUri check (defense-in-depth when caller passes AllowAutoRedirect = true client)
+        using (var autoRedirectClient = new HttpClient(new Handler((_, _) =>
+        {
+            var resp = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(jpegSample),
+                RequestMessage = new HttpRequestMessage(HttpMethod.Get, "https://evil.example.com/a.jpg")
+            };
+            return Task.FromResult(resp);
+        })))
+        {
+            var cache = new ArtworkDiskCache(autoRedirectClient, directory);
+            var url = new Uri("https://coverartarchive.org/release/auto-redirect-evil/front-500");
+            bool rejected = false;
+            try { await cache.GetAsync(url); } catch (InvalidDataException) { rejected = true; }
+            check(rejected && !File.Exists(cache.GetCachePath(url)) && NoTempFiles(),
+                "图片响应最终 RequestUri 落在非白名单域名时仍被拦截");
+        }
+
+        // 3. Allowed 307 redirect from coverartarchive.org to *.archive.org
+        {
+            var seenUris = new List<string>();
+            using var archiveClient = new HttpClient(new Handler((req, _) =>
+            {
+                seenUris.Add(req.RequestUri!.AbsoluteUri);
+                if (req.RequestUri.IdnHost.Equals("coverartarchive.org", StringComparison.OrdinalIgnoreCase))
+                {
+                    var redirect = new HttpResponseMessage(HttpStatusCode.TemporaryRedirect);
+                    redirect.Headers.Location = new Uri("https://ia800100.us.archive.org/1/items/mbid/front.jpg");
+                    return Task.FromResult(redirect);
+                }
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(jpegSample)
+                });
+            }));
+            var cache = new ArtworkDiskCache(archiveClient, directory);
+            var url = new Uri("https://coverartarchive.org/release/mbid-ok/front-500");
+            string cachedPath = await cache.GetAsync(url);
+            check(seenUris.Count == 2
+                && seenUris[1] == "https://ia800100.us.archive.org/1/items/mbid/front.jpg"
+                && (await File.ReadAllBytesAsync(cachedPath)).SequenceEqual(jpegSample),
+                "coverartarchive.org 307 重定向至 *.archive.org 镜像正常放行并缓存");
+        }
+
+        // 4. application/octet-stream carrying non-image bytes rejected; JPEG/PNG/WebP accepted
+        foreach (byte[] badPayload in new[]
+        {
+            System.Text.Encoding.UTF8.GetBytes("<html>not an image</html>"),
+            [(byte)'M', (byte)'Z', 0x90, 0x00, 0x03, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00]
+        })
+        {
+            using var badClient = new HttpClient(new Handler((_, _) =>
+            {
+                var content = new ByteArrayContent(badPayload);
+                content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+            }));
+            var cache = new ArtworkDiskCache(badClient, directory);
+            var url = new Uri($"https://coverartarchive.org/release/bad-{badPayload[0]}/front-500");
+            bool rejected = false;
+            try { await cache.GetAsync(url); } catch (InvalidDataException) { rejected = true; }
+            check(rejected && !File.Exists(cache.GetCachePath(url)) && NoTempFiles(),
+                "application/octet-stream 携带非图片魔数载荷被拒绝且不发布缓存文件");
+        }
+
+        foreach (var (label, payload) in new[] { ("JPEG", jpegSample), ("PNG", pngSample), ("WebP", webpSample) })
+        {
+            using var goodClient = new HttpClient(new Handler((_, _) =>
+            {
+                var content = new ByteArrayContent(payload);
+                content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+            }));
+            var cache = new ArtworkDiskCache(goodClient, directory);
+            var url = new Uri($"https://coverartarchive.org/release/good-{label}/front-500");
+            string cachedPath = await cache.GetAsync(url);
+            check((await File.ReadAllBytesAsync(cachedPath)).SequenceEqual(payload),
+                $"application/octet-stream 携带合法 {label} 文件头可正常通过校验并缓存");
         }
     }
 
@@ -265,7 +375,9 @@ internal static class ArtworkDiskCacheChecks
 
     private sealed class GeneratedStream(long length, Task? hold = null, Action? onDispose = null, Action<int>? observe = null) : Stream
     {
+        private static readonly byte[] JpegHeader = [0xFF, 0xD8, 0xFF, 0xE0];
         private long remaining = length;
+        private long emitted;
         private bool disposed;
         public override bool CanRead => true;
         public override bool CanSeek => false;
@@ -279,6 +391,9 @@ internal static class ArtworkDiskCacheChecks
             cancellationToken.ThrowIfCancellationRequested();
             int count = (int)Math.Min(buffer.Length, remaining);
             buffer.Span[..count].Clear();
+            for (int i = 0; i < count && emitted + i < JpegHeader.Length; i++)
+                buffer.Span[i] = JpegHeader[emitted + i];
+            emitted += count;
             remaining -= count;
             return count;
         }

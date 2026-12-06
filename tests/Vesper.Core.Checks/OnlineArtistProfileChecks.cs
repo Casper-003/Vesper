@@ -60,6 +60,25 @@ internal static class OnlineArtistProfileChecks
         check(excluded is { ImageUrl: "https://upload.wikimedia.org/test/512px-portrait.jpg" },
             "重新选图传入排除集时跳过已用图片并优先选择肖像图而非现场远景图");
         handler.UseLinkedDeezer = false;
+        handler.LinkedDeezerUrl = "https://notdeezer.com/artist/12345";
+        int beforeSpoofedDeezer = handler.Requests.Count;
+        var spoofedDeezer = await profiles.GetAsync(new("musicbrainz", "artist", ArtistId));
+        check(spoofedDeezer is { ImageUrl: "https://upload.wikimedia.org/test/512px-profile.jpg" }
+            && !handler.Requests.Skip(beforeSpoofedDeezer).Any(uri => uri.Host == "api.deezer.com"),
+            "MusicBrainz 外部关系指向相似域名 notdeezer.com 时按主机边界忽略，不触发 Deezer API 请求");
+        handler.LinkedDeezerUrl = "https://deezer.com/artist/12345";
+        int beforeApexDeezer = handler.Requests.Count;
+        var apexDeezer = await profiles.GetAsync(new("musicbrainz", "artist", ArtistId));
+        check(apexDeezer is { ImageUrl: "https://cdn-images.dzcdn.net/artist/1000x1000.jpg", ImageSourceUrl: "https://www.deezer.com/artist/12345" }
+            && handler.Requests.Skip(beforeApexDeezer).Any(uri => uri.Host == "api.deezer.com" && uri.AbsolutePath == "/artist/12345"),
+            "MusicBrainz 外部关系指向根域名 deezer.com 时正常匹配并拉取 Deezer 资料");
+        handler.LinkedDeezerUrl = "https://www.deezer.com/artist/12345";
+        int beforeSubDeezer = handler.Requests.Count;
+        var subDeezer = await profiles.GetAsync(new("musicbrainz", "artist", ArtistId));
+        check(subDeezer is { ImageUrl: "https://cdn-images.dzcdn.net/artist/1000x1000.jpg", ImageSourceUrl: "https://www.deezer.com/artist/12345" }
+            && handler.Requests.Skip(beforeSubDeezer).Any(uri => uri.Host == "api.deezer.com" && uri.AbsolutePath == "/artist/12345"),
+            "MusicBrainz 外部关系指向子域名 www.deezer.com 时正常匹配并拉取 Deezer 资料");
+        handler.LinkedDeezerUrl = null;
         handler.ArtistTypeField = "Person";
         var solo = await profiles.GetAsync(new("musicbrainz", "artist", ArtistId));
         check(solo is { ArtistType: "Person", IsSoloLike: true, IsGroupLike: false },
@@ -147,6 +166,7 @@ internal static class OnlineArtistProfileChecks
         public List<Uri> Requests { get; } = [];
         public bool MismatchedIdentity, Oversized, NoThumbnail, FailRecording, WithLogo, UseLinkedDeezer;
         public string ThumbnailHost = "upload.wikimedia.org";
+        public string? LinkedDeezerUrl;
         public string ArtistTypeField = "";
         public string WikidataInstanceId = "";
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -168,6 +188,7 @@ internal static class OnlineArtistProfileChecks
                 "www.wikidata.org" => wikidataJson,
                 "commons.wikimedia.org" => commonsBody,
                 "api.deezer.com" when uri.AbsolutePath.Contains("/search/artist") => """{"data":[]}""",
+                "api.deezer.com" when uri.AbsolutePath.EndsWith("/artist/12345", StringComparison.Ordinal) => """{"id":12345,"name":"测试歌手","picture_xl":"https://cdn-images.dzcdn.net/artist/1000x1000.jpg","picture_big":"https://cdn-images.dzcdn.net/artist/500x500.jpg"}""",
                 "api.deezer.com" => """{"id":42,"name":"测试歌手","picture_xl":"https://cdn-images.dzcdn.net/artist/1000x1000.jpg","picture_big":"https://cdn-images.dzcdn.net/artist/500x500.jpg"}""",
                 "music.163.com" when uri.AbsolutePath.Contains("/cloudsearch/pc") => Uri.UnescapeDataString(uri.Query).Contains("HOYO-MiX")
                     ? """{"code":200,"result":{"artists":[{"id":12487174,"name":"HOYO-MiX"}]}}"""
@@ -182,8 +203,8 @@ internal static class OnlineArtistProfileChecks
                     : """{"items":[]}""",
                 _ when uri.AbsolutePath.Contains("/work/") => $$$$"""{"id":"{{{{WorkId}}}}","relations":[{"target-type":"artist","type":"composer","artist":{"id":"{{{{ComposerId}}}}","name":"测试作曲家"}},{"target-type":"artist","type":"composer","artist":{"id":"{{{{ComposerId}}}}","name":"测试作曲家"}},{"target-type":"artist","type":"lyricist","artist":{"id":"{{{{ArtistId}}}}","name":"测试词作者"}}]}""",
                 _ when uri.AbsolutePath.Contains("/recording/") => $$$$"""{"id":"{{{{RecordingId}}}}","artist-credit":[{"name":"测试歌手","artist":{"id":"{{{{ArtistId}}}}","name":"测试歌手"}}],"relations":[{"target-type":"work","type":"performance","work":{"id":"{{{{WorkId}}}}"}},{"target-type":"work","type":"performance","work":{"id":"{{{{WorkId}}}}"}}]}""",
-                _ => UseLinkedDeezer
-                    ? $$$$"""{"id":"{{{{(MismatchedIdentity ? ComposerId : ArtistId)}}}}","name":"测试歌手","disambiguation":"简短介绍","relations":[{"target-type":"url","type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q123"}},{"target-type":"url","type":"streaming","url":{"resource":"https://www.deezer.com/artist/42"}}]}"""
+                _ => (LinkedDeezerUrl ?? (UseLinkedDeezer ? "https://www.deezer.com/artist/42" : null)) is { Length: > 0 } deezerUrl
+                    ? $$$$"""{"id":"{{{{(MismatchedIdentity ? ComposerId : ArtistId)}}}}","name":"测试歌手","disambiguation":"简短介绍","relations":[{"target-type":"url","type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q123"}},{"target-type":"url","type":"streaming","url":{"resource":"{{{{deezerUrl}}}}"}}]}"""
                     : $$$$"""{"id":"{{{{(MismatchedIdentity ? ComposerId : ArtistId)}}}}","name":"测试歌手","disambiguation":"简短介绍","relations":[{"target-type":"url","type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q123"}}]}"""
             };
             if (uri.Host == "www.wikidata.org" && (WithLogo || WikidataInstanceId.Length > 0))

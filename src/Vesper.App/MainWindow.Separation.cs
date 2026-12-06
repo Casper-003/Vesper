@@ -53,7 +53,7 @@ public sealed partial class MainWindow
             initialModelId: preferences.SeparationModelId,
             autoPreSeparateNextSong: autoPreSep,
             cacheLimitGb: preferences.SeparatedCacheLimitGb,
-            httpClient: lookupHttp);
+            httpClient: null);
 
         separationCoordinator.JobProgressChanged += OnSeparationJobProgressChanged;
         separationCoordinator.SeparationCompleted += OnSeparationCompleted;
@@ -65,6 +65,9 @@ public sealed partial class MainWindow
 
         ApplySeparationSettingsToUi();
         RefreshSettingsCacheAndModelUi();
+
+        if (!isolated && !string.IsNullOrWhiteSpace(separationCoordinator.CacheIndexWarning))
+            viewModel.ReportProblem(separationCoordinator.CacheIndexWarning);
 
         if (!isolated && artworkCacheLimitMb > 0)
         {
@@ -398,6 +401,32 @@ public sealed partial class MainWindow
         {
             viewModel.ReportProblem("新缓存目录不能与原目录互相包含，请选择独立文件夹。");
             return;
+        }
+
+        string? overlappingLib = SeparatedCacheStore.FindOverlappingLibraryDirectory(targetNormalized, viewModel.Library.Directories);
+        if (overlappingLib is not null)
+        {
+            viewModel.ReportProblem($"伴奏缓存目录不能与曲库文件夹（{overlappingLib}）重合或互相包含，请选择独立文件夹。");
+            return;
+        }
+
+        if (!isResetToDefault && Root.XamlRoot is not null)
+        {
+            int unrelatedFlacs = SeparatedCacheStore.CountUnrelatedFlacFiles(targetNormalized);
+            if (unrelatedFlacs > 0)
+            {
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = Root.XamlRoot,
+                    Title = "目标文件夹内已有其他 FLAC 文件",
+                    Content = $"目标文件夹中已存在 {unrelatedFlacs} 个非 Vesper 伴奏缓存的 .flac 文件。\nVesper 只会管理自身生成的伴奏缓存文件，建议选择空文件夹或专用目录。",
+                    PrimaryButtonText = "仍要迁移",
+                    CloseButtonText = "取消",
+                    DefaultButton = ContentDialogButton.Close
+                };
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary || closed || cacheMigrationBusy || separationCoordinator is null)
+                    return;
+            }
         }
 
         cacheMigrationBusy = true;

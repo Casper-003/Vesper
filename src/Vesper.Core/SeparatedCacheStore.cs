@@ -27,6 +27,13 @@ public sealed record CacheMigrationResult(
 public sealed class SeparatedCacheStore
 {
     private const string IndexFileName = "cache-index.json";
+    private const string CorruptIndexWarningText = "伴奏缓存索引损坏，已备份原索引并保留现有文件；为防误删，已暂停自动孤儿清理。";
+
+    private static readonly string[] OwnedSanitizedModelIds =
+        SeparationModelCatalog.All
+            .Select(m => SanitizeModelId(m.Id))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
 
     private sealed class CacheIndexDocument
     {
@@ -48,10 +55,28 @@ public sealed class SeparatedCacheStore
     private readonly TimeProvider clock;
     private string cacheDirectory;
     private CacheIndexDocument index = new();
+    private bool indexCorruptedOnLoad;
+    private string? indexWarningMessage;
+    private string? corruptIndexBackupPath;
 
     public string CacheDirectory
     {
         get { lock (gate) return cacheDirectory; }
+    }
+
+    public bool IndexCorruptedOnLoad
+    {
+        get { lock (gate) return indexCorruptedOnLoad; }
+    }
+
+    public string? IndexWarningMessage
+    {
+        get { lock (gate) return indexWarningMessage; }
+    }
+
+    public string? CorruptIndexBackupPath
+    {
+        get { lock (gate) return corruptIndexBackupPath; }
     }
 
     public SeparatedCacheStore(string cacheDirectory, TimeProvider? timeProvider = null)
@@ -93,11 +118,143 @@ public sealed class SeparatedCacheStore
         return Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
     }
 
+    public static bool IsSafeSingleSegmentFileName(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName)) return false;
+        if (fileName is "." or "..") return false;
+        if (fileName.IndexOfAny(['/', '\\', ':', '\0']) >= 0) return false;
+        return string.Equals(Path.GetFileName(fileName), fileName, StringComparison.Ordinal);
+    }
+
+    public static bool IsOwnedCacheFlacFileName(string? fileName)
+    {
+        if (!IsSafeSingleSegmentFileName(fileName)) return false;
+        if (!fileName!.EndsWith(".flac", StringComparison.OrdinalIgnoreCase)) return false;
+
+        ReadOnlySpan<char> stem = fileName.AsSpan(0, fileName.Length - 5);
+        int underscore = stem.IndexOf('_');
+        if (underscore <= 0 || underscore == stem.Length - 1) return false;
+
+        ReadOnlySpan<char> hashPart = stem[..underscore];
+        if (hashPart.Length is not (32 or 64) || !IsNonEmptyAsciiHex(hashPart)) return false;
+
+        ReadOnlySpan<char> modelPart = stem[(underscore + 1)..];
+        foreach (string known in OwnedSanitizedModelIds)
+        {
+            if (modelPart.Equals(known, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    public static bool IsOwnedTempFileName(string? fileName)
+    {
+        if (!IsSafeSingleSegmentFileName(fileName)) return false;
+
+        const string indexPrefix = IndexFileName + ".";
+        if (fileName!.StartsWith(indexPrefix, StringComparison.OrdinalIgnoreCase)
+            && fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+        {
+            ReadOnlySpan<char> hex = fileName.AsSpan(indexPrefix.Length, fileName.Length - indexPrefix.Length - 4);
+            return IsNonEmptyAsciiHex(hex);
+        }
+
+        if (fileName.EndsWith(".migrating", StringComparison.OrdinalIgnoreCase))
+            return IsOwnedCacheFlacFileName(fileName[..^".migrating".Length]);
+
+        if (fileName.EndsWith(".tmp.flac", StringComparison.OrdinalIgnoreCase))
+            return HasHexSuffixForOwnedFlac(fileName.AsSpan(0, fileName.Length - ".tmp.flac".Length));
+
+        if (fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+            return HasHexSuffixForOwnedFlac(fileName.AsSpan(0, fileName.Length - ".tmp".Length));
+
+        return false;
+    }
+
+    public static bool TryResolveOwnedCachePath(string baseDirectory, string? fileName, out string fullPath)
+    {
+        fullPath = "";
+        if (string.IsNullOrWhiteSpace(baseDirectory) || !IsOwnedCacheFlacFileName(fileName))
+            return false;
+
+        string normalizedBase = NormalizeDirectoryPath(baseDirectory);
+        string basePrefix = normalizedBase + Path.DirectorySeparatorChar;
+        string combined = Path.GetFullPath(Path.Combine(basePrefix, fileName!));
+        if (!combined.StartsWith(basePrefix, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        fullPath = combined;
+        return true;
+    }
+
+    public static string? FindOverlappingLibraryDirectory(string candidateCacheDir, IEnumerable<string> libraryDirectories)
+    {
+        if (string.IsNullOrWhiteSpace(candidateCacheDir) || libraryDirectories is null)
+            return null;
+
+        foreach (string dir in libraryDirectories)
+        {
+            if (string.IsNullOrWhiteSpace(dir)) continue;
+            try
+            {
+                if (PathsOverlap(candidateCacheDir, dir))
+                    return dir;
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                // Ignore malformed directory entries.
+            }
+        }
+        return null;
+    }
+
+    public static int CountUnrelatedFlacFiles(string directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory)) return 0;
+        try
+        {
+            if (!Directory.Exists(directory)) return 0;
+            int count = 0;
+            foreach (string file in Directory.EnumerateFiles(directory, "*.flac", SearchOption.TopDirectoryOnly))
+            {
+                if (!IsOwnedCacheFlacFileName(Path.GetFileName(file)))
+                    count++;
+            }
+            return count;
+        }
+        catch (IOException) { return 0; }
+        catch (UnauthorizedAccessException) { return 0; }
+    }
+
+    private static bool HasHexSuffixForOwnedFlac(ReadOnlySpan<char> stem)
+    {
+        int dot = stem.LastIndexOf('.');
+        if (dot <= 0 || dot == stem.Length - 1) return false;
+        ReadOnlySpan<char> hex = stem[(dot + 1)..];
+        if (!IsNonEmptyAsciiHex(hex)) return false;
+        return IsOwnedCacheFlacFileName(stem[..dot].ToString());
+    }
+
+    private static bool IsNonEmptyAsciiHex(ReadOnlySpan<char> chars)
+    {
+        if (chars.IsEmpty) return false;
+        foreach (char c in chars)
+        {
+            if (!char.IsAsciiHexDigit(c)) return false;
+        }
+        return true;
+    }
+
+    private static string SanitizeModelId(string modelId)
+    {
+        string safeModel = string.Concat(modelId.Where(c => char.IsLetterOrDigit(c) || c is '_' or '-')).ToLowerInvariant();
+        return string.IsNullOrEmpty(safeModel) ? "model" : safeModel;
+    }
+
     public string GetTargetFlacPath(string contentHash, string modelId)
     {
         string hashPrefix = contentHash.Length >= 32 ? contentHash[..32].ToLowerInvariant() : contentHash.ToLowerInvariant();
-        string safeModel = string.Concat(modelId.Where(c => char.IsLetterOrDigit(c) || c is '_' or '-')).ToLowerInvariant();
-        if (string.IsNullOrEmpty(safeModel)) safeModel = "model";
+        string safeModel = SanitizeModelId(modelId);
         lock (gate)
             return Path.Combine(cacheDirectory, $"{hashPrefix}_{safeModel}.flac");
     }
@@ -154,7 +311,12 @@ public sealed class SeparatedCacheStore
         bool pruned = false;
         foreach (var entry in candidates)
         {
-            string fullPath = Path.Combine(cacheDirectory, entry.FileName);
+            if (!TryResolveOwnedCachePath(cacheDirectory, entry.FileName, out string fullPath))
+            {
+                index.Entries.Remove(entry);
+                pruned = true;
+                continue;
+            }
             if (IsValidFlacFile(fullPath, out long sizeBytes))
             {
                 entry.SizeBytes = sizeBytes;
@@ -186,16 +348,28 @@ public sealed class SeparatedCacheStore
 
     public void RegisterFile(string? mediaPath, string contentHash, string modelId, string flacPath)
     {
+        if (string.IsNullOrWhiteSpace(flacPath))
+            throw new ArgumentException("FLAC cache path cannot be empty.", nameof(flacPath));
+
         string normalizedHash = contentHash.Trim().ToLowerInvariant();
         string fullFlac = Path.GetFullPath(flacPath);
-        if (!IsValidFlacFile(fullFlac, out long sizeBytes))
-            throw new FileNotFoundException("Generated FLAC cache file does not exist or is empty.", fullFlac);
-
         string fileName = Path.GetFileName(fullFlac);
+        if (!IsOwnedCacheFlacFileName(fileName))
+            throw new ArgumentException($"FLAC cache file name '{fileName}' is not an owned cache file name.", nameof(flacPath));
+
         var now = clock.GetUtcNow();
 
         lock (gate)
         {
+            if (!TryResolveOwnedCachePath(cacheDirectory, fileName, out string expectedFull)
+                || !string.Equals(fullFlac, expectedFull, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException("FLAC cache file must be located directly inside the active cache directory.", nameof(flacPath));
+            }
+
+            if (!IsValidFlacFile(fullFlac, out long sizeBytes))
+                throw new FileNotFoundException("Generated FLAC cache file does not exist or is empty.", fullFlac);
+
             if (!string.IsNullOrWhiteSpace(mediaPath))
             {
                 string fp = BuildFingerprintKey(mediaPath);
@@ -207,8 +381,11 @@ public sealed class SeparatedCacheStore
                 && string.Equals(e.ModelId, modelId, StringComparison.OrdinalIgnoreCase));
             if (existing is not null)
             {
-                if (!string.Equals(existing.FileName, fileName, StringComparison.OrdinalIgnoreCase))
-                    DeleteBestEffort(Path.Combine(cacheDirectory, existing.FileName));
+                if (!string.Equals(existing.FileName, fileName, StringComparison.OrdinalIgnoreCase)
+                    && TryResolveOwnedCachePath(cacheDirectory, existing.FileName, out string oldFull))
+                {
+                    DeleteBestEffort(oldFull);
+                }
                 existing.FileName = fileName;
                 existing.SizeBytes = sizeBytes;
                 existing.LastAccessUtc = now;
@@ -239,7 +416,8 @@ public sealed class SeparatedCacheStore
             int count = 0;
             foreach (var entry in index.Entries)
             {
-                string full = Path.Combine(cacheDirectory, entry.FileName);
+                if (!TryResolveOwnedCachePath(cacheDirectory, entry.FileName, out string full))
+                    continue;
                 if (IsValidFlacFile(full, out long size))
                 {
                     entry.SizeBytes = size;
@@ -264,7 +442,8 @@ public sealed class SeparatedCacheStore
             long total = 0;
             foreach (var entry in index.Entries)
             {
-                string full = Path.Combine(cacheDirectory, entry.FileName);
+                if (!TryResolveOwnedCachePath(cacheDirectory, entry.FileName, out string full))
+                    continue;
                 if (IsValidFlacFile(full, out long size))
                 {
                     entry.SizeBytes = size;
@@ -283,7 +462,12 @@ public sealed class SeparatedCacheStore
             foreach (var victim in index.Entries.OrderBy(e => e.LastAccessUtc).ThenBy(e => e.CreatedUtc).ToList())
             {
                 if (total <= maxBytes) break;
-                string full = Path.Combine(cacheDirectory, victim.FileName);
+                if (!TryResolveOwnedCachePath(cacheDirectory, victim.FileName, out string full))
+                {
+                    index.Entries.Remove(victim);
+                    changed = true;
+                    continue;
+                }
                 if (protectedFull is not null && string.Equals(full, protectedFull, StringComparison.OrdinalIgnoreCase))
                     continue;
 
@@ -314,7 +498,11 @@ public sealed class SeparatedCacheStore
 
             foreach (var entry in index.Entries.ToList())
             {
-                string full = Path.Combine(cacheDirectory, entry.FileName);
+                if (!TryResolveOwnedCachePath(cacheDirectory, entry.FileName, out string full))
+                {
+                    index.Entries.Remove(entry);
+                    continue;
+                }
                 if (protectedFull is not null && string.Equals(full, protectedFull, StringComparison.OrdinalIgnoreCase))
                 {
                     skipped++;
@@ -338,11 +526,14 @@ public sealed class SeparatedCacheStore
                 }
             }
 
-            // Clean any stray .flac or .tmp files
+            // Clean any stray owned .flac or owned temp files
             if (Directory.Exists(cacheDirectory))
             {
                 foreach (string file in Directory.EnumerateFiles(cacheDirectory, "*.flac", SearchOption.TopDirectoryOnly))
                 {
+                    string name = Path.GetFileName(file);
+                    if (!IsOwnedCacheFlacFileName(name))
+                        continue;
                     string full = Path.GetFullPath(file);
                     if (protectedFull is not null && string.Equals(full, protectedFull, StringComparison.OrdinalIgnoreCase))
                         continue;
@@ -350,14 +541,19 @@ public sealed class SeparatedCacheStore
                     if (TryDeleteFile(full)) { freed += len; deleted++; }
                     else skipped++;
                 }
-                foreach (string tmp in Directory.EnumerateFiles(cacheDirectory, "*.tmp*", SearchOption.TopDirectoryOnly))
-                    DeleteBestEffort(tmp);
+                foreach (string file in Directory.EnumerateFiles(cacheDirectory, "*", SearchOption.TopDirectoryOnly))
+                {
+                    if (IsOwnedTempFileName(Path.GetFileName(file)))
+                        DeleteBestEffort(file);
+                }
             }
 
             if (index.Entries.Count == 0)
                 index.FileFingerprints.Clear();
 
             SaveIndexLocked();
+            indexCorruptedOnLoad = false;
+            indexWarningMessage = null;
             return (freed, deleted, skipped);
         }
     }
@@ -406,14 +602,20 @@ public sealed class SeparatedCacheStore
 
         // Verify target directory is writable and check free disk space.
         long totalBytes = 0;
-        var filesToMigrate = new List<(CacheEntryRecord Entry, string SourcePath, long SizeBytes)>();
+        var filesToMigrate = new List<(CacheEntryRecord Entry, string SourcePath, string TargetPath, long SizeBytes)>();
+        var validEntries = new List<CacheEntryRecord>();
         foreach (var entry in snapshotEntries)
         {
-            string src = Path.Combine(sourceDir, entry.FileName);
+            if (!TryResolveOwnedCachePath(sourceDir, entry.FileName, out string src)
+                || !TryResolveOwnedCachePath(targetDir, entry.FileName, out string dst))
+            {
+                continue;
+            }
             if (IsValidFlacFile(src, out long len))
             {
                 totalBytes += len;
-                filesToMigrate.Add((entry, src, len));
+                filesToMigrate.Add((entry, src, dst, len));
+                validEntries.Add(entry);
             }
         }
 
@@ -454,7 +656,7 @@ public sealed class SeparatedCacheStore
             foreach (var item in filesToMigrate)
             {
                 ct.ThrowIfCancellationRequested();
-                string dstFinal = Path.Combine(targetDir, item.Entry.FileName);
+                string dstFinal = item.TargetPath;
                 string dstTemp = dstFinal + ".migrating";
                 tempFiles.Add(dstTemp);
 
@@ -506,7 +708,7 @@ public sealed class SeparatedCacheStore
             // Atomically write index to targetDir and switch active directory.
             var newDoc = new CacheIndexDocument
             {
-                Entries = snapshotEntries,
+                Entries = validEntries,
                 FileFingerprints = snapshotFingerprints
             };
             WriteIndexFile(targetDir, newDoc);
@@ -515,6 +717,8 @@ public sealed class SeparatedCacheStore
             {
                 cacheDirectory = targetDir;
                 index = newDoc;
+                indexCorruptedOnLoad = false;
+                indexWarningMessage = null;
             }
 
             // Cleanup old files after target is verified and active.
@@ -545,20 +749,60 @@ public sealed class SeparatedCacheStore
         if (!File.Exists(indexPath))
         {
             index = new CacheIndexDocument();
+            indexCorruptedOnLoad = false;
+            indexWarningMessage = null;
+            corruptIndexBackupPath = null;
             return;
         }
         try
         {
             string json = File.ReadAllText(indexPath);
-            index = JsonSerializer.Deserialize<CacheIndexDocument>(json) ?? new CacheIndexDocument();
+            var loaded = JsonSerializer.Deserialize<CacheIndexDocument>(json);
+            if (loaded is null)
+            {
+                HandleCorruptIndexLocked(indexPath);
+                return;
+            }
+            index = loaded;
             index.Entries ??= [];
             index.FileFingerprints ??= new(StringComparer.OrdinalIgnoreCase);
-            if (PruneMissingEntriesLocked()) SaveIndexLocked();
+            indexCorruptedOnLoad = false;
+            indexWarningMessage = null;
+            corruptIndexBackupPath = null;
         }
         catch
         {
-            index = new CacheIndexDocument();
+            HandleCorruptIndexLocked(indexPath);
+            return;
         }
+
+        if (PruneMissingEntriesLocked()) SaveIndexLocked();
+    }
+
+    private void HandleCorruptIndexLocked(string indexPath)
+    {
+        string stamp = clock.GetUtcNow().ToString("yyyyMMdd-HHmmss-fff");
+        string backupPath = Path.Combine(cacheDirectory, $"{IndexFileName}.corrupt.{stamp}.bak");
+        try
+        {
+            File.Move(indexPath, backupPath, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                File.Copy(indexPath, backupPath, overwrite: true);
+            }
+            catch
+            {
+                // Best effort backup; still preserve all existing FLAC files.
+            }
+        }
+
+        index = new CacheIndexDocument();
+        indexCorruptedOnLoad = true;
+        corruptIndexBackupPath = backupPath;
+        indexWarningMessage = CorruptIndexWarningText;
     }
 
     private bool PruneMissingEntriesLocked()
@@ -566,8 +810,8 @@ public sealed class SeparatedCacheStore
         bool changed = false;
         for (int i = index.Entries.Count - 1; i >= 0; i--)
         {
-            string full = Path.Combine(cacheDirectory, index.Entries[i].FileName);
-            if (!IsValidFlacFile(full, out _))
+            if (!TryResolveOwnedCachePath(cacheDirectory, index.Entries[i].FileName, out string full)
+                || !IsValidFlacFile(full, out _))
             {
                 index.Entries.RemoveAt(i);
                 changed = true;
@@ -578,11 +822,15 @@ public sealed class SeparatedCacheStore
 
     private void DeleteOrphanFlacFilesLocked(string? protectedFull)
     {
-        if (!Directory.Exists(cacheDirectory)) return;
-        var tracked = index.Entries.Select(e => e.FileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (indexCorruptedOnLoad || !Directory.Exists(cacheDirectory)) return;
+        var tracked = index.Entries
+            .Select(e => e.FileName)
+            .Where(IsOwnedCacheFlacFileName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (string file in Directory.EnumerateFiles(cacheDirectory, "*.flac", SearchOption.TopDirectoryOnly))
         {
             string name = Path.GetFileName(file);
+            if (!IsOwnedCacheFlacFileName(name)) continue;
             if (tracked.Contains(name)) continue;
             string full = Path.GetFullPath(file);
             if (protectedFull is not null && string.Equals(full, protectedFull, StringComparison.OrdinalIgnoreCase))
@@ -600,8 +848,12 @@ public sealed class SeparatedCacheStore
         string tmpPath = indexPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            string json = JsonSerializer.Serialize(doc, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(tmpPath, json);
+            byte[] utf8 = JsonSerializer.SerializeToUtf8Bytes(doc, new JsonSerializerOptions { WriteIndented = true });
+            using (var fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 65536, FileOptions.SequentialScan))
+            {
+                fs.Write(utf8);
+                fs.Flush(flushToDisk: true);
+            }
             File.Move(tmpPath, indexPath, overwrite: true);
         }
         finally

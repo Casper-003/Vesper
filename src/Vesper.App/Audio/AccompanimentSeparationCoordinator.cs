@@ -70,6 +70,8 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
     public string ModelsDirectory => downloader.ModelsDirectory;
     public string CacheDirectory => cacheStore.CacheDirectory;
     public DxgiAdapterChoice DetectedGpu => separator.DetectedGpu;
+    public bool HasCacheIndexWarning => cacheStore.IndexCorruptedOnLoad;
+    public string? CacheIndexWarning => cacheStore.IndexWarningMessage;
 
     public AccompanimentSeparationCoordinator(
         string? modelsDirectory = null,
@@ -370,7 +372,9 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
             PublishProgress(new SeparationJobProgress(job.SongId, job.SongTitle, spec.Id,
                 SeparationJobStage.PreparingAudio, 0.21, "正在解码原始音频…", job.IsPreSeparation));
 
-            var (left, right) = await Task.Run(() =>
+            float[]? left;
+            float[]? right;
+            (left, right) = await Task.Run(() =>
                 FfmpegFlacCodec.DecodeAllTo44k1StereoFloat32(
                     job.MediaPath,
                     job.PreferredStreamIndex,
@@ -383,7 +387,10 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
                         job.IsPreSeparation))), ct).ConfigureAwait(false);
 
             // 4. Separate using DirectML GPU (with automatic CPU fallback).
-            var (instL, instR, providerUsed) = await separator.SeparateAsync(
+            float[]? instL;
+            float[]? instR;
+            string providerUsed;
+            (instL, instR, providerUsed) = await separator.SeparateAsync(
                 spec,
                 modelPath,
                 left,
@@ -401,14 +408,20 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
                 },
                 ct: ct).ConfigureAwait(false);
 
+            left = null;
+            right = null;
+
             // 5. Encode single-track lossless FLAC accompaniment and enforce 2 GB LRU limit.
             PublishProgress(new SeparationJobProgress(job.SongId, job.SongTitle, spec.Id,
                 SeparationJobStage.Encoding, 0.90, "正在写入无损 FLAC 伴奏缓存…", job.IsPreSeparation, providerUsed));
 
             string targetFlac = cacheStore.GetTargetFlacPath(contentHash, spec.Id);
             await Task.Run(() =>
-                FfmpegFlacCodec.EncodeStereoFlac16Bit(targetFlac, instL, instR, MdxStftProcessor.TargetSampleRate, ct), ct)
+                FfmpegFlacCodec.EncodeStereoFlac16Bit(targetFlac, instL!, instR!, MdxStftProcessor.TargetSampleRate, ct), ct)
                 .ConfigureAwait(false);
+
+            instL = null;
+            instR = null;
 
             cacheStore.RegisterFile(job.MediaPath, contentHash, spec.Id, targetFlac);
             EnforceCacheLimitInternal(protectedPath: targetFlac);

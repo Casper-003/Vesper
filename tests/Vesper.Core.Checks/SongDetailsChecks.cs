@@ -93,6 +93,29 @@ internal static class SongDetailsChecks
         try { await new BilibiliVideoClient(unavailable).SearchAsync("歌名", "歌手"); }
         catch (HttpRequestException) { rejected = true; }
         check(rejected, "B 站接口异常明确作为检索失败，不冒充无匹配或自动采用候选");
+
+        using var oversizedHeaderHttp = new HttpClient(new RawResponseHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{}", Encoding.UTF8, "application/json")
+            };
+            response.Content.Headers.ContentLength = 2 * 1024 * 1024 + 1;
+            return response;
+        }));
+        bool oversizedHeaderRejected = false;
+        try { await new BilibiliVideoClient(oversizedHeaderHttp).SearchAsync("歌名", "歌手"); }
+        catch (InvalidDataException) { oversizedHeaderRejected = true; }
+        check(oversizedHeaderRejected, "B 站响应声明 Content-Length 超过两 MiB 时直接拒绝");
+
+        using var oversizedStreamHttp = new HttpClient(new RawResponseHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(new OversizedStream(2 * 1024 * 1024 + 1024))
+        }));
+        bool oversizedStreamRejected = false;
+        try { await new BilibiliVideoClient(oversizedStreamHttp).SearchAsync("歌名", "歌手"); }
+        catch (InvalidDataException) { oversizedStreamRejected = true; }
+        check(oversizedStreamRejected, "B 站流式响应无 Content-Length 但超过两 MiB 时在读取上限处拒绝");
     }
 
     private static async Task CheckScanDuringEditAsync(string root, Action<bool, string> check)
@@ -126,5 +149,44 @@ internal static class SongDetailsChecks
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             { Content = new StringContent(response(request), Encoding.UTF8, "application/json") });
         }
+    }
+
+    private sealed class RawResponseHandler(Func<HttpRequestMessage, HttpResponseMessage> response) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(response(request));
+        }
+    }
+
+    private sealed class OversizedStream(long remainingBytes) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (remainingBytes <= 0 || count <= 0) return 0;
+            int n = (int)Math.Min(count, remainingBytes);
+            buffer.AsSpan(offset, n).Fill((byte)' ');
+            remainingBytes -= n;
+            return n;
+        }
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (remainingBytes <= 0 || buffer.IsEmpty) return ValueTask.FromResult(0);
+            int n = (int)Math.Min(buffer.Length, remainingBytes);
+            buffer.Span[..n].Fill((byte)' ');
+            remainingBytes -= n;
+            return ValueTask.FromResult(n);
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }

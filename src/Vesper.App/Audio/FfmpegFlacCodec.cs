@@ -10,12 +10,26 @@ internal static unsafe class FfmpegFlacCodec
         string mediaPath,
         int? preferredStreamIndex = null,
         CancellationToken ct = default,
-        Action<double>? onProgress = null)
+        Action<double>? onProgress = null,
+        TimeSpan? maxDuration = null)
     {
         ct.ThrowIfCancellationRequested();
+        TimeSpan effectiveMax = maxDuration ?? SeparationCacheLimits.MaxSeparationDuration;
+        if (effectiveMax <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(maxDuration), "最大允许分离时长必须大于零。");
+
+        long maxFrames = Math.Clamp(
+            (long)Math.Ceiling(effectiveMax.TotalSeconds * MdxStftProcessor.TargetSampleRate),
+            1L,
+            Array.MaxLength);
+
         using var decoder = new FfmpegAudioDecoder(Path.GetFullPath(mediaPath));
         if (decoder.Tracks.Count == 0)
             throw new InvalidOperationException("媒体文件不含可解码的音频流。");
+
+        TimeSpan tolerance = effectiveMax >= TimeSpan.FromSeconds(10) ? TimeSpan.FromSeconds(1) : TimeSpan.Zero;
+        if (decoder.Duration > effectiveMax + tolerance)
+            throw new InvalidOperationException(FormatDurationExceededMessage(decoder.Duration, effectiveMax));
 
         int streamIndex = preferredStreamIndex is { } pref && decoder.Tracks.Any(t => t.StreamIndex == pref)
             ? pref
@@ -27,10 +41,13 @@ internal static unsafe class FfmpegFlacCodec
             ? Math.Max(4096L, (long)Math.Ceiling(decoder.Duration.TotalSeconds * MdxStftProcessor.TargetSampleRate))
             : 44100L * 180;
 
-        var leftChunks = new List<float[]>();
-        var rightChunks = new List<float[]>();
-        var chunkLengths = new List<int>();
-        long totalFrames = 0;
+        int initialCapacity = decoder.Duration > TimeSpan.Zero
+            ? (int)Math.Min(maxFrames, Math.Max(8192L, (long)Math.Ceiling(decoder.Duration.TotalSeconds * MdxStftProcessor.TargetSampleRate) + 4096L))
+            : (int)Math.Min(maxFrames, 44100L * 180);
+
+        float[] left = new float[initialCapacity];
+        float[] right = new float[initialCapacity];
+        int totalFrames = 0;
 
         const int ChunkFrames = 8192;
         float[] interleaved = new float[ChunkFrames * 2];
@@ -41,36 +58,60 @@ internal static unsafe class FfmpegFlacCodec
             int read = decoder.ReadStereoFrames(interleaved);
             if (read <= 0) break;
 
-            float[] l = new float[read];
-            float[] r = new float[read];
-            for (int i = 0; i < read; i++)
+            if ((long)totalFrames + read > maxFrames)
             {
-                l[i] = interleaved[i * 2];
-                r[i] = interleaved[i * 2 + 1];
+                throw new InvalidOperationException(FormatDurationExceededMessage(
+                    TimeSpan.FromSeconds((totalFrames + read) / (double)MdxStftProcessor.TargetSampleRate),
+                    effectiveMax));
             }
 
-            leftChunks.Add(l);
-            rightChunks.Add(r);
-            chunkLengths.Add(read);
+            if (totalFrames + read > left.Length)
+            {
+                int nextCapacity = (int)Math.Min(maxFrames, Math.Max((long)left.Length * 2, (long)totalFrames + read));
+                Array.Resize(ref left, nextCapacity);
+                Array.Resize(ref right, nextCapacity);
+            }
+
+            for (int i = 0; i < read; i++)
+            {
+                left[totalFrames + i] = interleaved[i * 2];
+                right[totalFrames + i] = interleaved[i * 2 + 1];
+            }
+
             totalFrames += read;
 
             if (estimatedFrames > 0)
                 onProgress?.Invoke(Math.Clamp((double)totalFrames / estimatedFrames, 0.0, 0.99));
         }
 
-        float[] allLeft = new float[totalFrames];
-        float[] allRight = new float[totalFrames];
-        int offset = 0;
-        for (int i = 0; i < leftChunks.Count; i++)
+        if (totalFrames != left.Length)
         {
-            int len = chunkLengths[i];
-            Array.Copy(leftChunks[i], 0, allLeft, offset, len);
-            Array.Copy(rightChunks[i], 0, allRight, offset, len);
-            offset += len;
+            Array.Resize(ref left, totalFrames);
+            Array.Resize(ref right, totalFrames);
         }
 
         onProgress?.Invoke(1.0);
-        return (allLeft, allRight);
+        return (left, right);
+    }
+
+    private static string FormatDurationExceededMessage(TimeSpan actual, TimeSpan limit) =>
+        $"曲目时长（{FormatClock(actual)}）超过 AI 伴奏分离上限（{FormatLimit(limit)}），已取消分离以避免过多内存占用。";
+
+    private static string FormatClock(TimeSpan duration)
+    {
+        if (duration <= TimeSpan.Zero) return "0:00";
+        if (duration.TotalHours >= 1.0)
+            return $"{(int)duration.TotalHours}:{duration.Minutes:D2}:{duration.Seconds:D2}";
+        return $"{(int)duration.TotalMinutes}:{duration.Seconds:D2}";
+    }
+
+    private static string FormatLimit(TimeSpan limit)
+    {
+        if (limit.TotalMinutes >= 1.0 && limit.Seconds == 0 && limit.Milliseconds == 0)
+            return $"{(int)limit.TotalMinutes} 分钟";
+        if (limit.TotalSeconds >= 1.0 && limit.Milliseconds == 0)
+            return $"{(int)limit.TotalSeconds} 秒";
+        return $"{limit.TotalSeconds:F1} 秒";
     }
 
     public static void EncodeStereoFlac16Bit(

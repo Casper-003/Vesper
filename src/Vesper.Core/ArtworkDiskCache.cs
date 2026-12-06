@@ -177,6 +177,47 @@ public sealed class ArtworkDiskCache(HttpClient client, string directory, TimePr
             || host.Equals("upload.wikimedia.org", StringComparison.OrdinalIgnoreCase);
     }
 
+    public static bool IsAllowedRedirectTarget(Uri initialUrl, Uri? finalUrl)
+    {
+        if (finalUrl is not { IsAbsoluteUri: true }
+            || finalUrl.Scheme != Uri.UriSchemeHttps
+            || !finalUrl.IsDefaultPort
+            || finalUrl.UserInfo.Length > 0)
+        {
+            return false;
+        }
+
+        if (IsAllowed(finalUrl)) return true;
+
+        if (initialUrl.IsAbsoluteUri
+            && initialUrl.IdnHost.Equals("coverartarchive.org", StringComparison.OrdinalIgnoreCase))
+        {
+            string finalHost = finalUrl.IdnHost;
+            return finalHost.Equals("archive.org", StringComparison.OrdinalIgnoreCase)
+                || finalHost.EndsWith(".archive.org", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    public static bool HasSupportedImageSignature(ReadOnlySpan<byte> header)
+    {
+        // JPEG
+        if (header.Length >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF)
+            return true;
+        // PNG
+        if (header.Length >= 8
+            && header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47
+            && header[4] == 0x0D && header[5] == 0x0A && header[6] == 0x1A && header[7] == 0x0A)
+            return true;
+        // WebP (RIFF....WEBP)
+        if (header.Length >= 12
+            && header[0] == (byte)'R' && header[1] == (byte)'I' && header[2] == (byte)'F' && header[3] == (byte)'F'
+            && header[8] == (byte)'W' && header[9] == (byte)'E' && header[10] == (byte)'B' && header[11] == (byte)'P')
+            return true;
+        return false;
+    }
+
     public string GetCachePath(Uri url)
     {
         if (!IsAllowed(url)) throw new ArgumentException("Unsupported artwork URL.", nameof(url));
@@ -311,46 +352,99 @@ public sealed class ArtworkDiskCache(HttpClient client, string directory, TimePr
 
     private async Task<string> DownloadAsync(Uri url, string path, CancellationToken token)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.UserAgent.ParseAdd("Vesper/0.1 (+https://github.com/Casper-003/Vesper)");
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
-            await SaveMissingAsync(path, response.StatusCode, token).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        string? mediaType = response.Content.Headers.ContentType?.MediaType;
-        if (mediaType is not null && !mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
-            && !mediaType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Artwork response is not an image.");
-        if (response.Content.Headers.ContentLength is > MaximumBytes or 0)
-            throw new InvalidDataException("Artwork is empty or too large.");
-        Directory.CreateDirectory(directory);
-        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        const int maxRedirects = 5;
+        Uri currentUri = url;
+        HttpResponseMessage? response = null;
         try
         {
-            await using (var source = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false))
-            await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            for (int hop = 0; ; hop++)
             {
-                byte[] buffer = new byte[BufferSize];
-                long total = 0;
-                int count;
-                while ((count = await source.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+                using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
+                request.Headers.UserAgent.ParseAdd("Vesper/0.1 (+https://github.com/Casper-003/Vesper)");
+                response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+                if (response.StatusCode is HttpStatusCode.MovedPermanently
+                    or HttpStatusCode.Found
+                    or HttpStatusCode.SeeOther
+                    or HttpStatusCode.TemporaryRedirect
+                    or HttpStatusCode.PermanentRedirect
+                    && response.Headers.Location is { } location)
                 {
-                    total += count;
-                    if (total > MaximumBytes) throw new InvalidDataException("Artwork is too large.");
-                    await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
+                    if (hop >= maxRedirects)
+                        throw new InvalidDataException("Artwork exceeded maximum redirect hops.");
+                    Uri nextUri = new(currentUri, location);
+                    if (!IsAllowedRedirectTarget(url, nextUri))
+                        throw new InvalidDataException("Artwork redirected to disallowed host.");
+                    response.Dispose();
+                    response = null;
+                    currentUri = nextUri;
+                    continue;
                 }
-                if (total == 0) throw new InvalidDataException("Artwork is empty.");
-                await output.FlushAsync(token).ConfigureAwait(false);
+                break;
             }
-            token.ThrowIfCancellationRequested();
-            File.Move(temporary, path, overwrite: true);
-            DeleteBestEffort(path + ".missing");
-            return path;
+
+            Uri finalUri = response.RequestMessage?.RequestUri ?? currentUri;
+            if (!IsAllowedRedirectTarget(url, finalUri))
+                throw new InvalidDataException("Artwork redirected to disallowed host.");
+
+            if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+                await SaveMissingAsync(path, response.StatusCode, token).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            string? mediaType = response.Content.Headers.ContentType?.MediaType;
+            if (mediaType is not null && !mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
+                && !mediaType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Artwork response is not an image.");
+            if (response.Content.Headers.ContentLength is > MaximumBytes or 0)
+                throw new InvalidDataException("Artwork is empty or too large.");
+            Directory.CreateDirectory(directory);
+            string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                await using (var source = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false))
+                await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                    BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan))
+                {
+                    byte[] buffer = new byte[BufferSize];
+                    byte[] header = new byte[12];
+                    int headerLen = 0;
+                    bool signatureChecked = false;
+                    long total = 0;
+                    int count;
+                    while ((count = await source.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+                    {
+                        total += count;
+                        if (total > MaximumBytes) throw new InvalidDataException("Artwork is too large.");
+                        if (headerLen < header.Length)
+                        {
+                            int copy = Math.Min(count, header.Length - headerLen);
+                            buffer.AsSpan(0, copy).CopyTo(header.AsSpan(headerLen));
+                            headerLen += copy;
+                            if (headerLen == header.Length)
+                            {
+                                signatureChecked = true;
+                                if (!HasSupportedImageSignature(header))
+                                    throw new InvalidDataException("Artwork payload is not a supported image format.");
+                            }
+                        }
+                        await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
+                    }
+                    if (total == 0) throw new InvalidDataException("Artwork is empty.");
+                    if (!signatureChecked && !HasSupportedImageSignature(header.AsSpan(0, headerLen)))
+                        throw new InvalidDataException("Artwork payload is not a supported image format.");
+                    await output.FlushAsync(token).ConfigureAwait(false);
+                }
+                token.ThrowIfCancellationRequested();
+                File.Move(temporary, path, overwrite: true);
+                DeleteBestEffort(path + ".missing");
+                return path;
+            }
+            finally
+            {
+                DeleteBestEffort(temporary);
+            }
         }
         finally
         {
-            DeleteBestEffort(temporary);
+            response?.Dispose();
         }
     }
 

@@ -71,6 +71,8 @@ public static class SeparationCacheLimits
 {
     public const int DefaultCacheLimitGb = 2;
     public const int DefaultArtworkLimitMb = 512;
+    public const int MaxSeparationDurationMinutes = 20;
+    public static readonly TimeSpan MaxSeparationDuration = TimeSpan.FromMinutes(MaxSeparationDurationMinutes);
 
     public static IReadOnlyList<int> ValidCacheLimitGb { get; } = [1, 2, 4, 8, 0];
     public static IReadOnlyList<int> ValidArtworkLimitMb { get; } = [256, 512, 1024, 0];

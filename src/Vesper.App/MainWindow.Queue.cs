@@ -386,4 +386,10 @@ public sealed partial class MainWindow
         };
         batch.End();
     }
+
+    internal void TryFlushStateOnCrash()
+    {
+        if (!closed && canSave)
+            viewModel.TryFlushOnCrash(TimeSpan.FromSeconds(2));
+    }
 }

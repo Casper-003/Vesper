@@ -240,6 +240,178 @@ internal static class SeparationCoreChecks
         check(clearedCount == 1 && skippedCount == 1 && clearedBytes == 1024,
             "伴奏缓存一键清空跳过正在播放文件并安全清理其余缓存");
 
+        // 5b. SeparatedCacheStore ownership guards, traversal rejection, corrupt index backup, and library overlap checks
+        string guardRoot = Path.Combine(sepRoot, "cache-safety");
+        string orphanDir = Path.Combine(guardRoot, "orphan-check");
+        Directory.CreateDirectory(orphanDir);
+        string ownedHex = hash1[..32].ToLowerInvariant();
+        string ownedValidFlacName = $"{ownedHex}_kara_2.flac";
+        string ownedOrphanFlacName = $"{hash2[..32].ToLowerInvariant()}_kara_2.flac";
+
+        check(SeparatedCacheStore.IsSafeSingleSegmentFileName(ownedValidFlacName)
+            && !SeparatedCacheStore.IsSafeSingleSegmentFileName("../escape.flac")
+            && !SeparatedCacheStore.IsSafeSingleSegmentFileName(@"sub\escape.flac")
+            && !SeparatedCacheStore.IsSafeSingleSegmentFileName("sub/escape.flac")
+            && !SeparatedCacheStore.IsSafeSingleSegmentFileName("..")
+            && !SeparatedCacheStore.IsSafeSingleSegmentFileName("."),
+            "IsSafeSingleSegmentFileName 拒绝路径穿越与多段文件名");
+
+        check(SeparatedCacheStore.IsOwnedCacheFlacFileName(ownedValidFlacName)
+            && SeparatedCacheStore.IsOwnedCacheFlacFileName($"{hash1.ToLowerInvariant()}_inst_hq_4.flac")
+            && !SeparatedCacheStore.IsOwnedCacheFlacFileName("song.flac")
+            && !SeparatedCacheStore.IsOwnedCacheFlacFileName("fake_kara_2.flac")
+            && !SeparatedCacheStore.IsOwnedCacheFlacFileName($"{ownedHex}_unknown_model.flac"),
+            "IsOwnedCacheFlacFileName 严格匹配 Vesper 十六进制哈希与目录内模型名");
+
+        check(SeparatedCacheStore.IsOwnedTempFileName("cache-index.json.0123456789abcdef0123456789abcdef.tmp")
+            && SeparatedCacheStore.IsOwnedTempFileName($"{ownedValidFlacName}.migrating")
+            && SeparatedCacheStore.IsOwnedTempFileName($"{ownedHex}_inst_hq_4.flac.deadbeef.tmp")
+            && SeparatedCacheStore.IsOwnedTempFileName($"{ownedValidFlacName}.abcd1234.tmp.flac")
+            && !SeparatedCacheStore.IsOwnedTempFileName("user.tmp")
+            && !SeparatedCacheStore.IsOwnedTempFileName("song.flac.migrating"),
+            "IsOwnedTempFileName 仅匹配 Vesper 自身索引及伴奏临时文件");
+
+        var guardStore = new SeparatedCacheStore(orphanDir, fakeClock);
+        string guardedOwned = Path.Combine(orphanDir, ownedValidFlacName);
+        string ownedOrphanPath = Path.Combine(orphanDir, ownedOrphanFlacName);
+        string unrelatedSongPath = Path.Combine(orphanDir, "song.flac");
+        string unrelatedFakePrefixPath = Path.Combine(orphanDir, "fake_kara_2.flac");
+        string unrelatedTmpPath = Path.Combine(orphanDir, "notes.tmp");
+        string ownedMigratingPath = Path.Combine(orphanDir, $"{ownedValidFlacName}.migrating");
+        await File.WriteAllBytesAsync(guardedOwned, new byte[1024]);
+        await File.WriteAllBytesAsync(ownedOrphanPath, new byte[1024]);
+        await File.WriteAllBytesAsync(unrelatedSongPath, new byte[512]);
+        await File.WriteAllBytesAsync(unrelatedFakePrefixPath, new byte[512]);
+        await File.WriteAllBytesAsync(unrelatedTmpPath, new byte[64]);
+        await File.WriteAllBytesAsync(ownedMigratingPath, new byte[64]);
+        guardStore.RegisterFile(fakeMedia1, hash1, "kara_2", guardedOwned);
+
+        guardStore.EnforceLruLimit(1024 * 1024);
+        check(!File.Exists(ownedOrphanPath)
+            && File.Exists(guardedOwned)
+            && File.Exists(unrelatedSongPath)
+            && File.Exists(unrelatedFakePrefixPath),
+            "EnforceLruLimit 在索引健康时仅清理 Vesper 孤儿缓存并保留 song.flac 与 fake_kara_2.flac");
+
+        guardStore.ClearAll();
+        check(!File.Exists(guardedOwned)
+            && !File.Exists(ownedMigratingPath)
+            && File.Exists(unrelatedSongPath)
+            && File.Exists(unrelatedFakePrefixPath)
+            && File.Exists(unrelatedTmpPath),
+            "ClearAll 仅清理 Vesper 自身缓存与临时文件，永不误删无关 FLAC 或 TMP");
+
+        // Traversal & non-owned injection in cache-index.json + RegisterFile rejection
+        string travDir = Path.Combine(guardRoot, "traversal-cache");
+        string travTargetDir = Path.Combine(guardRoot, "traversal-target");
+        string travSubDir = Path.Combine(travDir, "sub");
+        Directory.CreateDirectory(travSubDir);
+        string outsideEscape = Path.Combine(guardRoot, "escape.flac");
+        string nestedEscape = Path.Combine(travSubDir, "escape.flac");
+        string nonOwnedInCache = Path.Combine(travDir, "user-song.flac");
+        string travValidOwned = Path.Combine(travDir, ownedValidFlacName);
+        await File.WriteAllBytesAsync(outsideEscape, new byte[256]);
+        await File.WriteAllBytesAsync(nestedEscape, new byte[256]);
+        await File.WriteAllBytesAsync(nonOwnedInCache, new byte[256]);
+        await File.WriteAllBytesAsync(travValidOwned, new byte[512]);
+
+        string injectedIndexJson = JsonSerializer.Serialize(new
+        {
+            Entries = new[]
+            {
+                new { ContentHash = hash2, ModelId = "kara_2", FileName = "../escape.flac", SizeBytes = 256L, CreatedUtc = t0, LastAccessUtc = t0 },
+                new { ContentHash = hash3, ModelId = "kara_2", FileName = "sub/escape.flac", SizeBytes = 256L, CreatedUtc = t0, LastAccessUtc = t0 },
+                new { ContentHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ModelId = "kara_2", FileName = "user-song.flac", SizeBytes = 256L, CreatedUtc = t0, LastAccessUtc = t0 },
+                new { ContentHash = hash1, ModelId = "kara_2", FileName = ownedValidFlacName, SizeBytes = 512L, CreatedUtc = t0, LastAccessUtc = t0 }
+            }
+        });
+        await File.WriteAllTextAsync(Path.Combine(travDir, "cache-index.json"), injectedIndexJson);
+
+        var travStore = new SeparatedCacheStore(travDir, fakeClock);
+        var travStats = travStore.GetUsageStats();
+        bool travLookupRejected = !travStore.TryLookupByContentHash(hash2, "kara_2", null, out _)
+            && !travStore.TryLookupByContentHash(hash3, "kara_2", null, out _);
+        travStore.EnforceLruLimit(1); // forces LRU eviction on valid entry if small, must never touch outside/non-owned
+        bool registerRejectedOutside = false;
+        try { travStore.RegisterFile(null, hash2, "kara_2", outsideEscape); }
+        catch (ArgumentException) { registerRejectedOutside = true; }
+        bool registerRejectedNonOwned = false;
+        try { travStore.RegisterFile(null, hash2, "kara_2", nonOwnedInCache); }
+        catch (ArgumentException) { registerRejectedNonOwned = true; }
+
+        check(travStats.FileCount == 1
+            && travLookupRejected
+            && registerRejectedOutside
+            && registerRejectedNonOwned
+            && File.Exists(outsideEscape)
+            && File.Exists(nestedEscape)
+            && File.Exists(nonOwnedInCache),
+            "cache-index.json 注入的路径穿越与非 Vesper 文件名被剥离且 RegisterFile 拒绝越界注册");
+
+        // Re-create valid entry and migrate to ensure traversal files never migrate
+        await File.WriteAllBytesAsync(travValidOwned, new byte[512]);
+        travStore.RegisterFile(fakeMedia1, hash1, "kara_2", travValidOwned);
+        var travMigrateRes = await travStore.MigrateDirectoryAsync(travTargetDir);
+        check(travMigrateRes.Succeeded
+            && travMigrateRes.MigratedFiles == 1
+            && File.Exists(outsideEscape)
+            && File.Exists(nestedEscape)
+            && File.Exists(nonOwnedInCache)
+            && !File.Exists(Path.Combine(travTargetDir, "user-song.flac")),
+            "MigrateDirectoryAsync 仅迁移合法自有缓存且不越界读写");
+
+        // Corrupt cache-index.json backup + orphan preservation
+        string corruptDir = Path.Combine(guardRoot, "corrupt-cache");
+        Directory.CreateDirectory(corruptDir);
+        string corruptOwnedFlac = Path.Combine(corruptDir, ownedValidFlacName);
+        string corruptUserFlac = Path.Combine(corruptDir, "song.flac");
+        await File.WriteAllBytesAsync(corruptOwnedFlac, new byte[1024]);
+        await File.WriteAllBytesAsync(corruptUserFlac, new byte[1024]);
+        await File.WriteAllTextAsync(Path.Combine(corruptDir, "cache-index.json"), "{ invalid json !!!");
+
+        var corruptStore = new SeparatedCacheStore(corruptDir, fakeClock);
+        corruptStore.EnforceLruLimit(128);
+        string[] backups = Directory.GetFiles(corruptDir, "cache-index.json.corrupt.*.bak");
+        bool corruptPreserved = corruptStore.IndexCorruptedOnLoad
+            && !string.IsNullOrWhiteSpace(corruptStore.IndexWarningMessage)
+            && backups.Length == 1
+            && corruptStore.CorruptIndexBackupPath == backups[0]
+            && File.Exists(corruptOwnedFlac)
+            && File.Exists(corruptUserFlac);
+        corruptStore.ClearAll();
+        bool corruptResetOnClear = !corruptStore.IndexCorruptedOnLoad
+            && corruptStore.IndexWarningMessage is null
+            && !File.Exists(corruptOwnedFlac)
+            && File.Exists(corruptUserFlac);
+
+        string nullIndexDir = Path.Combine(guardRoot, "corrupt-null-cache");
+        Directory.CreateDirectory(nullIndexDir);
+        await File.WriteAllTextAsync(Path.Combine(nullIndexDir, "cache-index.json"), "null");
+        var nullIndexStore = new SeparatedCacheStore(nullIndexDir, fakeClock);
+        check(corruptPreserved && corruptResetOnClear && nullIndexStore.IndexCorruptedOnLoad,
+            "损坏或 null 的 cache-index.json 自动备份为 .bak、暂停孤儿清理并在 ClearAll 后恢复");
+
+        // Library overlap & unrelated FLAC count helpers
+        string libMusic = Path.Combine(guardRoot, "LibraryMusic");
+        string libSub = Path.Combine(libMusic, "SubCache");
+        string siblingCache = Path.Combine(guardRoot, "LibraryMusicCache");
+        Directory.CreateDirectory(siblingCache);
+        await File.WriteAllBytesAsync(Path.Combine(siblingCache, ownedValidFlacName), new byte[64]);
+        await File.WriteAllBytesAsync(Path.Combine(siblingCache, "song.flac"), new byte[64]);
+        await File.WriteAllBytesAsync(Path.Combine(siblingCache, "fake_kara_2.flac"), new byte[64]);
+
+        string? exactOverlap = SeparatedCacheStore.FindOverlappingLibraryDirectory(libMusic, [libMusic]);
+        string? childOverlap = SeparatedCacheStore.FindOverlappingLibraryDirectory(libSub, [libMusic]);
+        string? parentOverlap = SeparatedCacheStore.FindOverlappingLibraryDirectory(guardRoot, [libMusic]);
+        string? siblingOverlap = SeparatedCacheStore.FindOverlappingLibraryDirectory(siblingCache, [libMusic]);
+        int unrelatedCount = SeparatedCacheStore.CountUnrelatedFlacFiles(siblingCache);
+        check(exactOverlap == libMusic
+            && childOverlap == libMusic
+            && parentOverlap == libMusic
+            && siblingOverlap is null
+            && unrelatedCount == 2,
+            "FindOverlappingLibraryDirectory 精准拦截重合/父子曲库目录且 CountUnrelatedFlacFiles 仅计数非 Vesper FLAC");
+
         // 6. ArtworkDiskCache stats, LRU, ClearAll
         string artDir = Path.Combine(root, "artwork-lru-tests");
         Directory.CreateDirectory(Path.Combine(artDir, "thumbs"));

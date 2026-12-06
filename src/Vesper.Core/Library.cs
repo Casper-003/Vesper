@@ -54,12 +54,120 @@ public sealed class LibraryStore(string path)
     }
 
     private readonly SemaphoreSlim saveLock = new(1, 1);
+    public string BackupPath => path + ".bak";
+    public bool RecoveredFromBackup { get; private set; }
+    public string? LastRecoveryNotice { get; private set; }
+    public string? LastCorruptBackupPath { get; private set; }
+
+    public static void ValidateState(LibraryState state)
+    {
+        if (state.Directories is null || state.Songs is null || state.Favorites is null
+            || state.Directories.Any(string.IsNullOrWhiteSpace)
+            || state.Songs.Any(s => s is null || string.IsNullOrWhiteSpace(s.Id) || s.Title is null || s.Sources is null)
+            || state.Songs.Select(s => s.Id).Distinct().Count() != state.Songs.Count)
+            throw new InvalidDataException("曲库记录结构不完整。");
+
+        var pending = state.PendingQueue ?? [];
+        var restoredQueue = (state.CurrentQueueSong is { } unfinished
+            ? new[] { unfinished }.Concat(pending.Where(entry => entry is null || entry.Id != unfinished.Id))
+            : pending).ToArray();
+        if (restoredQueue.Any(entry => entry is null || entry.Id == Guid.Empty || string.IsNullOrWhiteSpace(entry.SongId) || entry.Title is null)
+            || restoredQueue.Select(entry => entry.Id).Distinct().Count() != restoredQueue.Length)
+            throw new InvalidDataException("待播记录结构不完整。");
+
+        if (state.Details is not null && state.Details.Values.Any(value => value is null))
+            throw new InvalidDataException("歌曲资料记录不完整。");
+    }
+
     public async Task<LibraryState> LoadAsync()
     {
-        if (!File.Exists(path)) return new();
-        await using var stream = File.OpenRead(path);
-        return await JsonSerializer.DeserializeAsync<LibraryState>(stream)
+        RecoveredFromBackup = false;
+        LastRecoveryNotice = null;
+        LastCorruptBackupPath = null;
+
+        if (!File.Exists(path))
+        {
+            if (File.Exists(BackupPath))
+            {
+                var recovered = await ReadAndValidateAsync(BackupPath);
+                RestorePrimaryFromBackupBestEffort();
+                RecoveredFromBackup = true;
+                LastRecoveryNotice = "主曲库文件缺失，已自动从上一份备份恢复。";
+                return recovered;
+            }
+            return new();
+        }
+
+        try
+        {
+            return await ReadAndValidateAsync(path);
+        }
+        catch (Exception primaryEx) when (primaryEx is JsonException or InvalidDataException or IOException)
+        {
+            if (File.Exists(BackupPath))
+            {
+                LibraryState? recovered = null;
+                try
+                {
+                    recovered = await ReadAndValidateAsync(BackupPath);
+                }
+                catch
+                {
+                    // Fall through and rethrow the original primary exception.
+                }
+
+                if (recovered is not null)
+                {
+                    string corruptCopy = $"{path}.corrupt.{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}.bak";
+                    try
+                    {
+                        File.Copy(path, corruptCopy, overwrite: true);
+                        LastCorruptBackupPath = corruptCopy;
+                    }
+                    catch
+                    {
+                        // Best-effort preservation of the corrupt file.
+                    }
+
+                    RestorePrimaryFromBackupBestEffort();
+                    RecoveredFromBackup = true;
+                    LastRecoveryNotice = "检测到曲库文件损坏，已自动从上一份备份恢复（已保留损坏副本）。";
+                    return recovered;
+                }
+            }
+            throw;
+        }
+    }
+
+    private static async Task<LibraryState> ReadAndValidateAsync(string filePath)
+    {
+        await using var stream = File.OpenRead(filePath);
+        var loaded = await JsonSerializer.DeserializeAsync<LibraryState>(stream)
             ?? throw new InvalidDataException("曲库记录为空，请先备份并检查本机曲库文件。");
+        ValidateState(loaded);
+        return loaded;
+    }
+
+    private void RestorePrimaryFromBackupBestEffort()
+    {
+        string temporary = path + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+            using (var source = File.OpenRead(BackupPath))
+            using (var output = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None,
+                16384, FileOptions.SequentialScan))
+            {
+                source.CopyTo(output);
+                output.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, path, overwrite: true);
+        }
+        catch
+        {
+            try { if (File.Exists(temporary)) File.Delete(temporary); }
+            catch { }
+        }
     }
 
     public async Task SaveAsync(LibraryState state, bool reconcileCatalog = true)
@@ -80,13 +188,27 @@ public sealed class LibraryStore(string path)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
             string temporary = path + ".tmp";
-            await Task.Run(async () =>
+            try
             {
-                await using var output = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None,
-                    16384, FileOptions.Asynchronous | FileOptions.SequentialScan);
-                await JsonSerializer.SerializeAsync(output, snapshot, new JsonSerializerOptions { WriteIndented = true });
-            });
-            File.Move(temporary, path, overwrite: true);
+                await Task.Run(async () =>
+                {
+                    await using var output = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None,
+                        16384, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                    await JsonSerializer.SerializeAsync(output, snapshot, new JsonSerializerOptions { WriteIndented = true });
+                    await output.FlushAsync();
+                    output.Flush(flushToDisk: true);
+                });
+                if (File.Exists(path))
+                    File.Replace(temporary, path, BackupPath, ignoreMetadataErrors: true);
+                else
+                    File.Move(temporary, path, overwrite: true);
+            }
+            catch
+            {
+                try { if (File.Exists(temporary)) File.Delete(temporary); }
+                catch { }
+                throw;
+            }
         }
         finally { saveLock.Release(); }
     }

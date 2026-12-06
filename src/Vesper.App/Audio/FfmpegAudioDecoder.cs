@@ -72,7 +72,20 @@ internal sealed unsafe class FfmpegAudioDecoder : IDisposable
 
         string fullPath = Path.GetFullPath(filePath);
         AVFormatContext* opened = null;
-        int ret = ffmpeg.avformat_open_input(&opened, fullPath, null, null);
+        AVDictionary* openOpts = null;
+        int ret;
+        try
+        {
+            ffmpeg.av_dict_set(&openOpts, "protocol_whitelist", "file", 0);
+            ffmpeg.av_dict_set(&openOpts, "probesize", "10000000", 0);
+            ffmpeg.av_dict_set(&openOpts, "analyzeduration", "5000000", 0);
+            ret = ffmpeg.avformat_open_input(&opened, fullPath, null, &openOpts);
+        }
+        finally
+        {
+            if (openOpts is not null)
+                ffmpeg.av_dict_free(&openOpts);
+        }
         if (ret < 0 || opened is null)
             throw new InvalidOperationException($"无法打开媒体文件 ({FormatError(ret)})");
 
