@@ -47,7 +47,13 @@ public sealed partial class MainWindow
         viewModel.Queue.Pending.CollectionChanged += OnQueueCollectionChanged;
         viewModel.Queue.PropertyChanged += OnQueueStateChanged;
         viewModel.PropertyChanged += OnQueueLibraryChanged;
-        queueUndoTimer.Tick += (_, _) => { queueUndoTimer.Stop(); queueUndo.Clear(); QueueUndoToast.Visibility = Visibility.Collapsed; };
+        queueUndoTimer.Tick += (_, _) =>
+        {
+            queueUndoTimer.Stop();
+            queueUndo.Clear();
+            QueueUndoToast.Visibility = Visibility.Collapsed;
+            UpdateSingingQueueDrawer();
+        };
         queueAdditionTimer.Tick += (_, _) => { queueAdditionTimer.Stop(); QueueAdditionToast.Visibility = Visibility.Collapsed; };
         queueAvailabilityTimer.Tick += async (_, _) => await CheckQueueAvailabilityAsync();
         InitializeQueueDrag();
@@ -282,13 +288,18 @@ public sealed partial class MainWindow
         NavigateShell(new ShellNavigationRequest("歌曲详情:" + row.Song.Song.Id, this, row.Song.Song.Id));
     }
     private void OnQueueRemove(object sender, RoutedEventArgs args) { if (sender is FrameworkElement { DataContext: QueueSongItem row }) RemoveQueued(row); }
-    private void RemoveQueued(QueueSongItem row)
+    private void RemoveQueued(QueueSongItem row) => RemovePendingEntry(row.Entry.Id);
+
+    internal void RemovePendingEntry(Guid entryId)
     {
-        if (viewModel.Queue.RemovePending(row.Entry.Id) is not { } removal) return;
+        if (viewModel.Queue.RemovePending(entryId) is not { } removal) return;
         queueUndo.Push(removal); QueueUndoToast.Visibility = Visibility.Visible;
         queueUndoTimer.Stop(); queueUndoTimer.Start();
+        UpdateSingingQueueDrawer();
     }
-    private void OnQueueUndo(object sender, RoutedEventArgs args)
+    private void OnQueueUndo(object sender, RoutedEventArgs args) => UndoQueueRemoval();
+
+    internal void UndoQueueRemoval()
     {
         if (queueUndo.TryPop(out var removal))
         {
@@ -297,6 +308,7 @@ public sealed partial class MainWindow
         }
         queueUndoTimer.Stop();
         if (queueUndo.Count == 0) QueueUndoToast.Visibility = Visibility.Collapsed; else queueUndoTimer.Start();
+        UpdateSingingQueueDrawer();
     }
     private void OnQueueContextRequested(UIElement sender, ContextRequestedEventArgs args)
     {

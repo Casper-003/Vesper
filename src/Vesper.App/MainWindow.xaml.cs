@@ -385,7 +385,8 @@ public sealed partial class MainWindow : Window
                 SeparatedCacheLimitGb: separationCoordinator?.CacheLimitGb ?? SeparationCacheLimits.DefaultCacheLimitGb,
                 SeparatedCacheDirectory: customSeparatedCacheDirectory,
                 ArtworkCacheLimitMb: artworkCacheLimitMb,
-                SeparationPlaybackPolicy: SeparationPlaybackPolicies.ToStorageName(separationCoordinator?.PlaybackPolicy ?? SeparationPlaybackPolicies.Default))));
+                SeparationPlaybackPolicy: SeparationPlaybackPolicies.ToStorageName(separationCoordinator?.PlaybackPolicy ?? SeparationPlaybackPolicies.Default),
+                ShowSingingQueueShortcut: SingingShortcutQueueCheck.IsChecked == true)));
             File.Move(temporary, preferencesPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

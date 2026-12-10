@@ -53,6 +53,23 @@ internal sealed class SingingSession : IDisposable
         await PrepareAndPlaySongAsync(song, request, cancellation);
     }
 
+    public async Task PlayPendingEntryAsync(Guid entryId)
+    {
+        if (disposed) return;
+        Song? song = queue.StartPendingEntry(entryId, library());
+        if (song is null) return;
+
+        long request = ++revision;
+        preparation?.Cancel();
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        preparation = cancellation;
+        Playback.Stop(); Ready = false; FirstFrame = null; Message = "";
+        CurrentSong = song;
+        Loading = true;
+        Changed?.Invoke();
+        await PrepareAndPlaySongAsync(song, request, cancellation);
+    }
+
     public async Task PreviousAsync()
     {
         if (disposed) return;

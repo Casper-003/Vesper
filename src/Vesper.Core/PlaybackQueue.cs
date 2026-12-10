@@ -103,6 +103,27 @@ public sealed class PlaybackQueue : INotifyPropertyChanged
         return null;
     }
 
+    public Song? StartPendingEntry(Guid entryId, IEnumerable<Song> library)
+    {
+        int index = FindPending(entryId);
+        if (index < 0) return null;
+        QueueEntry target = Pending[index];
+        var lookup = library.ToDictionary(s => s.Id);
+        if (!lookup.TryGetValue(target.SongId, out Song? song) || !song.IsAvailable)
+            return null;
+
+        if (Current is { } previous)
+        {
+            history.Add(previous);
+            if (history.Count > MaxHistory) history.RemoveAt(0);
+        }
+
+        Pending.RemoveAt(index);
+        Current = target;
+        State = PlaybackState.Loading;
+        return song;
+    }
+
     public Song? StartPrevious(IEnumerable<Song> library, out int skipped)
     {
         skipped = 0;

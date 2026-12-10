@@ -358,13 +358,14 @@
           <TextBlock Text="单独展开时，单开任一卡片将以磨砂浮层覆盖右侧；展开演唱小窗后可点击右上角图钉将其持续固定。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
           <TextBlock Text="全屏底栏快捷按钮" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,0"/>
           <StackPanel Orientation="Horizontal" Spacing="20">
+            <CheckBox x:Name="SingingShortcutQueueCheck" Content="待播列表" IsChecked="True" MinWidth="0" Checked="OnSingingShortcutsChanged" Unchecked="OnSingingShortcutsChanged"/>
             <CheckBox x:Name="SingingShortcutAccompanimentCheck" Content="原/伴唱" IsChecked="True" MinWidth="0" Checked="OnSingingShortcutsChanged" Unchecked="OnSingingShortcutsChanged"/>
             <CheckBox x:Name="SingingShortcutKeyShiftCheck" Content="升降调" IsChecked="False" MinWidth="0" Checked="OnSingingShortcutsChanged" Unchecked="OnSingingShortcutsChanged"/>
             <CheckBox x:Name="SingingShortcutLyricsCheck" Content="歌词与效果" IsChecked="True" MinWidth="0" Checked="OnSingingShortcutsChanged" Unchecked="OnSingingShortcutsChanged"/>
             <CheckBox x:Name="SingingShortcutMixerCheck" Content="调音" IsChecked="True" MinWidth="0" Checked="OnSingingShortcutsChanged" Unchecked="OnSingingShortcutsChanged"/>
             <CheckBox x:Name="SingingShortcutReverbCheck" Content="混响（快捷切换预设）" IsChecked="False" MinWidth="0" Checked="OnSingingShortcutsChanged" Unchecked="OnSingingShortcutsChanged"/>
           </StackPanel>
-          <TextBlock Text="勾选后直接显示在全屏底栏右侧；未勾选的功能仍可随时点击底栏「•••」打开右侧面板使用。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
+          <TextBlock Text="音乐音量与人声音量调节按钮固定常驻于全屏底栏；以上快捷按钮可按需勾选显隐，未勾选功能仍可点底栏「•••」打开右侧面板使用。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
           <TextBlock Text="全屏演唱快捷键" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,10,0,0"/>
           <Grid HorizontalAlignment="Stretch">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="560"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

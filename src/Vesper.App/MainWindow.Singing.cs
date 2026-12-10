@@ -50,6 +50,7 @@ public sealed partial class MainWindow
         singing.Playback.StateChanged += () => DispatcherQueue.TryEnqueue(UpdateSingingAudioDrawer);
         SeekDuringSingingSwitch.IsOn = preferences.SingingSeekEnabled;
         var initialShortcuts = new SingingToolbarShortcuts(
+            ShowQueue: preferences.ShowSingingQueueShortcut,
             ShowAccompaniment: preferences.ShowSingingAccompanimentShortcut,
             ShowKeyShift: preferences.ShowSingingKeyShiftShortcut,
             ShowLyrics: preferences.ShowSingingLyricsShortcut,
@@ -88,6 +89,11 @@ public sealed partial class MainWindow
         singingView.GenerateAiAccompanimentRequested += OnDrawerGenerateAiAccompanimentRequested;
         singingView.CancelAiAccompanimentRequested += OnDrawerCancelAiAccompanimentRequested;
         singingView.SwitchToAiAccompanimentRequested += OnDrawerSwitchToAiAccompanimentRequested;
+        singingView.QueuePlayEntryRequested += OnDrawerQueuePlayEntryRequested;
+        singingView.QueueInsertNextRequested += OnDrawerQueueInsertNextRequested;
+        singingView.QueueReorderRequested += OnDrawerQueueReorderRequested;
+        singingView.QueueRemoveRequested += OnDrawerQueueRemoveRequested;
+        singingView.QueueUndoRequested += OnDrawerQueueUndoRequested;
         singingClock.Tick += (_, _) =>
         {
             if (singingVisible) singingView.UpdateTime(singing.Playback.Position, singing.Playback.Duration);
@@ -359,6 +365,7 @@ public sealed partial class MainWindow
         syncingSingingShortcuts = true;
         try
         {
+            SingingShortcutQueueCheck.IsChecked = shortcuts.ShowQueue;
             SingingShortcutAccompanimentCheck.IsChecked = shortcuts.ShowAccompaniment;
             SingingShortcutKeyShiftCheck.IsChecked = shortcuts.ShowKeyShift;
             SingingShortcutLyricsCheck.IsChecked = shortcuts.ShowLyrics;
@@ -372,6 +379,7 @@ public sealed partial class MainWindow
     {
         if (!ready || syncingSingingShortcuts || singingView is null) return;
         var next = new SingingToolbarShortcuts(
+            ShowQueue: SingingShortcutQueueCheck.IsChecked == true,
             ShowAccompaniment: SingingShortcutAccompanimentCheck.IsChecked == true,
             ShowKeyShift: SingingShortcutKeyShiftCheck.IsChecked == true,
             ShowLyrics: SingingShortcutLyricsCheck.IsChecked == true,
@@ -571,6 +579,7 @@ public sealed partial class MainWindow
         UpdateSingingLyricsStage(entry, previewSong, swatchColor);
         UpdateSingingLyricsDrawer(entry, previewSong);
         UpdateSingingAudioDrawer();
+        UpdateSingingQueueDrawer();
         UpdateSingingClockCadence();
 
         singingView.UpdateSongInfo(caption, previewSong?.ArtistDetail ?? "");
@@ -938,6 +947,86 @@ public sealed partial class MainWindow
         int targetSemitones = audio.RememberKeyShift ? Math.Clamp(audio.SavedSemitones, PitchShiftProcessor.MinSemitones, PitchShiftProcessor.MaxSemitones) : 0;
         singing.Playback.SetKeyShift(targetSemitones);
         MaybeScheduleQueuePreSeparation();
+    }
+
+    private async void OnDrawerQueuePlayEntryRequested(Guid entryId)
+    {
+        if (closed || singing is null) return;
+        await singing.PlayPendingEntryAsync(entryId);
+    }
+
+    private void OnDrawerQueueInsertNextRequested(Guid entryId)
+    {
+        if (closed) return;
+        viewModel.Queue.InsertNext(entryId);
+        MaybeScheduleQueuePreSeparation();
+    }
+
+    private void OnDrawerQueueReorderRequested(Guid entryId, int targetIndex)
+    {
+        if (closed) return;
+        viewModel.Queue.MovePending(entryId, targetIndex);
+        MaybeScheduleQueuePreSeparation();
+    }
+
+    private void OnDrawerQueueRemoveRequested(Guid entryId)
+    {
+        if (closed) return;
+        RemovePendingEntry(entryId);
+    }
+
+    private void OnDrawerQueueUndoRequested()
+    {
+        if (closed) return;
+        UndoQueueRemoval();
+    }
+
+    private void UpdateSingingQueueDrawer()
+    {
+        if (closed || singingView is null || viewModel is null) return;
+
+        SingingQueueRowSnapshot? currentSnap = null;
+        if (viewModel.Queue.Current is { } currentEntry)
+        {
+            var songItem = viewModel.FindSong(currentEntry.SongId);
+            currentSnap = new SingingQueueRowSnapshot(
+                currentEntry.Id,
+                currentEntry.SongId,
+                0,
+                songItem?.Title ?? currentEntry.Title,
+                songItem?.Artist ?? "未知艺人",
+                songItem?.ListCover as ImageSource ?? songItem?.Cover as ImageSource,
+                songItem?.IsAvailable ?? false);
+        }
+
+        string statusLabel = viewModel.Queue.State switch
+        {
+            PlaybackState.Loading => "加载中",
+            PlaybackState.Paused => "已暂停",
+            PlaybackState.Playing => "演唱中",
+            _ => "等待中"
+        };
+
+        var pendingSnaps = new List<SingingQueueRowSnapshot>(viewModel.Queue.Pending.Count);
+        for (int i = 0; i < viewModel.Queue.Pending.Count; i++)
+        {
+            var entry = viewModel.Queue.Pending[i];
+            var songItem = viewModel.FindSong(entry.SongId);
+            pendingSnaps.Add(new SingingQueueRowSnapshot(
+                entry.Id,
+                entry.SongId,
+                i + 1,
+                songItem?.Title ?? entry.Title,
+                songItem?.Artist ?? "未知艺人",
+                songItem?.ListCover as ImageSource ?? songItem?.Cover as ImageSource,
+                songItem?.IsAvailable ?? false));
+        }
+
+        singingView.UpdateQueueDrawer(new SingingQueueSnapshot(
+            currentSnap,
+            statusLabel,
+            pendingSnaps,
+            queueUndo.Count > 0));
     }
 
     private void UpdateSingingAudioDrawer()
