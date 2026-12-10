@@ -454,7 +454,13 @@
                 <TextBlock x:Name="SettingsSeparationModelHintText" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                 <TextBlock x:Name="SettingsSeparationGpuText" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                 <TextBlock x:Name="SettingsModelsPathText" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                <ToggleSwitch x:Name="SettingsAutoPreSeparateSwitch" Header="入队时自动后台预分离下一首" OnContent="已开启（仅在当前模型已下载且无本地伴奏时自动处理）" OffContent="关闭（仅手动按需分离）" IsOn="False" Toggled="OnSettingsAutoPreSeparateToggled"/>
+                <ToggleSwitch x:Name="SettingsAutoPreSeparateSwitch" Header="入队时自动后台预分离待播歌曲" OnContent="已开启（按待播顺序连续分离无伴奏曲目）" OffContent="关闭（仅手动按需分离）" IsOn="False" Toggled="OnSettingsAutoPreSeparateToggled"/>
+                <ComboBox x:Name="SettingsSeparationPlaybackPolicyCombo" Header="播放时后台分离策略" HorizontalAlignment="Stretch" SelectionChanged="OnSettingsSeparationPlaybackPolicyChanged" AutomationProperties.Name="播放时后台分离策略">
+                  <ComboBoxItem Content="始终加速（优先 GPU，最快）" Tag="AlwaysGpu"/>
+                  <ComboBoxItem Content="播放时避让显卡（切低载 CPU，防卡顿）" Tag="YieldGpu"/>
+                  <ComboBoxItem Content="播放时暂停分离（0 占用，停播自动续跑）" Tag="PauseDuringPlayback"/>
+                </ComboBox>
+                <TextBlock x:Name="SettingsSeparationPolicyHintText" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
               </StackPanel>
             </Border>
           </Grid>

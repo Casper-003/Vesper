@@ -11,7 +11,8 @@ internal static unsafe class FfmpegFlacCodec
         int? preferredStreamIndex = null,
         CancellationToken ct = default,
         Action<double>? onProgress = null,
-        TimeSpan? maxDuration = null)
+        TimeSpan? maxDuration = null,
+        Func<bool>? shouldYield = null)
     {
         ct.ThrowIfCancellationRequested();
         TimeSpan effectiveMax = maxDuration ?? SeparationCacheLimits.MaxSeparationDuration;
@@ -51,6 +52,9 @@ internal static unsafe class FfmpegFlacCodec
 
         const int ChunkFrames = 8192;
         float[] interleaved = new float[ChunkFrames * 2];
+        long lastProgressTick = 0;
+        double lastReportedFrac = -1.0;
+        int decodeChunks = 0;
 
         while (true)
         {
@@ -79,9 +83,22 @@ internal static unsafe class FfmpegFlacCodec
             }
 
             totalFrames += read;
+            decodeChunks++;
 
-            if (estimatedFrames > 0)
-                onProgress?.Invoke(Math.Clamp((double)totalFrames / estimatedFrames, 0.0, 0.99));
+            if (estimatedFrames > 0 && onProgress is not null)
+            {
+                double frac = Math.Clamp((double)totalFrames / estimatedFrames, 0.0, 0.99);
+                long nowTick = Environment.TickCount64;
+                if (nowTick - lastProgressTick >= 100 || frac - lastReportedFrac >= 0.05)
+                {
+                    lastProgressTick = nowTick;
+                    lastReportedFrac = frac;
+                    onProgress(frac);
+                }
+            }
+
+            if (shouldYield is not null && (decodeChunks & 7) == 0 && shouldYield())
+                ct.WaitHandle.WaitOne(1);
         }
 
         if (totalFrames != left.Length)
@@ -119,7 +136,8 @@ internal static unsafe class FfmpegFlacCodec
         float[] left,
         float[] right,
         int sampleRate = MdxStftProcessor.TargetSampleRate,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Func<bool>? shouldYield = null)
     {
         if (left.Length != right.Length)
             throw new ArgumentException("左右声道采样长度必须一致。");
@@ -195,6 +213,7 @@ internal static unsafe class FfmpegFlacCodec
             int total = left.Length;
             int offset = 0;
             long pts = 0;
+            int encodeBlocks = 0;
 
             while (offset < total)
             {
@@ -228,9 +247,13 @@ internal static unsafe class FfmpegFlacCodec
                 frame->pts = pts;
                 pts += count;
                 offset += count;
+                encodeBlocks++;
 
                 SendAndWriteFrame(fmtCtx, codecCtx, stream, frame, pkt);
                 ffmpeg.av_frame_unref(frame);
+
+                if (shouldYield is not null && (encodeBlocks & 15) == 0 && shouldYield())
+                    ct.WaitHandle.WaitOne(1);
             }
 
             // Flush encoder

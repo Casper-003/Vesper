@@ -157,10 +157,10 @@ internal sealed class WasapiMonitoring : IDisposable
     {
         internal readonly IClient Client;
         internal readonly AutoResetEvent Event = new(false);
-        internal readonly int Rate, Channels, Bits, Bytes;
-        internal readonly bool Float;
+        internal readonly int Rate, Channels, Bits, ValidBits, Bytes;
+        internal readonly bool Float, Raw;
         internal readonly uint Period, Capacity;
-        internal Endpoint(IDevices devices, string id, MonitoringMode mode)
+        internal Endpoint(IDevices devices, string id, MonitoringMode mode, bool lowLatencyPeriod = true)
         {
             Check(devices.GetDevice(id, out var device));
             IClient? activated = null; nint format = 0;
@@ -170,7 +170,18 @@ internal sealed class WasapiMonitoring : IDisposable
                 activated = (IClient)value; Client = activated;
                 var properties = new ClientProperties { Size = (uint)Marshal.SizeOf<ClientProperties>(), Category = 11,
                     Options = mode == MonitoringMode.LowLatency ? 1u : 0u }; // Media, RAW via IAudioClient2.
-                Check(Client.SetClientProperties(ref properties));
+                int propHr = Client.SetClientProperties(ref properties);
+                if (propHr < 0 && properties.Options != 0)
+                {
+                    properties.Options = 0u;
+                    Check(Client.SetClientProperties(ref properties));
+                    Raw = false;
+                }
+                else
+                {
+                    Check(propHr);
+                    Raw = properties.Options != 0;
+                }
                 Check(Client.GetMixFormat(out format));
                 if (mode == MonitoringMode.Exclusive)
                 {
@@ -180,17 +191,22 @@ internal sealed class WasapiMonitoring : IDisposable
                 int tag = (ushort)Marshal.ReadInt16(format); Channels = (ushort)Marshal.ReadInt16(format, 2);
                 Rate = Marshal.ReadInt32(format, 4); Bytes = (ushort)Marshal.ReadInt16(format, 12);
                 Bits = (ushort)Marshal.ReadInt16(format, 14);
+                int validBits = Bits;
                 if (tag == 0xfffe)
                 {
+                    validBits = (ushort)Marshal.ReadInt16(format, 18);
+                    if (validBits == 0) validBits = Bits;
                     Guid sub = Marshal.PtrToStructure<Guid>(format + 24);
-                    tag = sub == new Guid("00000003-0000-0010-8000-00AA00389B71") ? 3
-                        : sub == new Guid("00000001-0000-0010-8000-00AA00389B71") ? 1 : 0;
+                    tag = sub == SubtypeFloat ? 3
+                        : sub == SubtypePcm ? 1 : 0;
                 }
+                ValidBits = validBits;
                 Float = tag == 3;
                 if (Rate <= 0 || Channels is < 1 or > 32 || Bytes != Channels * Bits / 8
+                    || ValidBits <= 0 || ValidBits > Bits
                     || !(Float && Bits == 32 || tag == 1 && Bits is 16 or 24 or 32))
                     throw new NotSupportedException("设备音频格式暂不支持，请更换设备或系统默认格式。");
-                if (mode == MonitoringMode.LowLatency)
+                if (mode == MonitoringMode.LowLatency && lowLatencyPeriod)
                 {
                     Check(Client.GetSharedModeEnginePeriod(format, out _, out uint fundamental, out uint min, out uint max));
                     if (fundamental == 0) throw new NotSupportedException("设备没有提供合法的低延迟周期。");
@@ -198,19 +214,53 @@ internal sealed class WasapiMonitoring : IDisposable
                     if (Period > max) throw new NotSupportedException("设备没有提供合法的低延迟周期。");
                     Check(Client.InitializeSharedAudioStream(EventCallback, Period, format, 0));
                 }
+                else if (mode == MonitoringMode.LowLatency)
+                {
+                    // Pure playback (ear monitoring off): align shared event-driven buffer to an integer
+                    // multiple of defaultPeriod (~40 ms) so scheduling bursts never starve output playback.
+                    Check(Client.GetDevicePeriod(out long defaultPeriod, out _));
+                    long safePeriod = Math.Max(1L, defaultPeriod);
+                    Period = (uint)Math.Max(1, Math.Round(safePeriod * Rate / 10_000_000d));
+                    long bufferDuration = AudioPlaybackPolicies.ComputeAlignedSharedBufferHns(safePeriod);
+                    Check(Client.Initialize(0, EventCallback, bufferDuration, 0, format, 0));
+                }
                 else
                 {
-                    Check(Client.GetDevicePeriod(out _, out long minimum));
-                    long duration = Math.Max(1, minimum);
-                    int result = Client.Initialize(1, EventCallback, duration, duration, format, 0);
-                    if (result == unchecked((int)0x88890019)) // AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED
+                    Check(Client.GetDevicePeriod(out long defaultPeriod, out long minimum));
+                    long minLimit = 0, maxLimit = 0;
+                    if (Client.GetBufferSizeLimits(format, true, out long limMin, out long limMax) == 0 && limMax > 0)
                     {
-                        Check(Client.GetBufferSize(out uint alignedFrames));
-                        duration = (long)Math.Round(10000000d * alignedFrames / Rate);
-                        Release(activated); activated = null;
-                        Check(device.Activate(ref iid, 23, 0, out value)); Client = activated = (IClient)value;
-                        Check(Client.SetClientProperties(ref properties));
+                        minLimit = limMin;
+                        maxLimit = limMax;
+                    }
+                    IReadOnlyList<long> candidates = AudioPlaybackPolicies.BuildExclusiveBufferCandidatesHns(
+                        defaultPeriod, minimum, lowLatencyPeriod, minLimit, maxLimit);
+                    int result = unchecked((int)0x80004005);
+                    for (int i = 0; i < candidates.Count; i++)
+                    {
+                        long duration = candidates[i];
                         result = Client.Initialize(1, EventCallback, duration, duration, format, 0);
+                        if (result == unchecked((int)0x88890019)) // AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED
+                        {
+                            Check(Client.GetBufferSize(out uint alignedFrames));
+                            duration = (long)Math.Round(10000000d * alignedFrames / Rate, MidpointRounding.AwayFromZero);
+                            Release(activated); activated = null;
+                            Check(device.Activate(ref iid, 23, 0, out value)); Client = activated = (IClient)value;
+                            Check(Client.SetClientProperties(ref properties));
+                            result = Client.Initialize(1, EventCallback, duration, duration, format, 0);
+                        }
+                        if (result == 0) break;
+                        // Do not retry non-period fatal errors (device busy, access denied, invalidated).
+                        if (result == unchecked((int)0x8889000A)
+                            || result == unchecked((int)0x88890004)
+                            || result == unchecked((int)0x80070005))
+                            break;
+                        if (i + 1 < candidates.Count)
+                        {
+                            Release(activated); activated = null;
+                            Check(device.Activate(ref iid, 23, 0, out value)); Client = activated = (IClient)value;
+                            Check(Client.SetClientProperties(ref properties));
+                        }
                     }
                     Check(result);
                 }
@@ -247,12 +297,17 @@ internal sealed class WasapiMonitoring : IDisposable
                     : 0f;
                 nint p = data + frame * Bytes + c * Bits / 8;
                 if (Float) Marshal.WriteInt32(p, BitConverter.SingleToInt32Bits(value));
-                else if (Bits == 16) Marshal.WriteInt16(p, (short)Math.Clamp((int)(value * 32767), -32768, 32767));
-                else if (Bits == 32) Marshal.WriteInt32(p, (int)(value * 2147483647d));
+                else if (Bits == 16) Marshal.WriteInt16(p, AudioPlaybackPolicies.QuantizePcm16(value));
+                else if (Bits == 32)
+                {
+                    Marshal.WriteInt32(p, AudioPlaybackPolicies.QuantizePcmIn32(value, ValidBits));
+                }
                 else
                 {
-                    int pcm = (int)(value * 8388607); Marshal.WriteByte(p, (byte)pcm);
-                    Marshal.WriteByte(p, 1, (byte)(pcm >> 8)); Marshal.WriteByte(p, 2, (byte)(pcm >> 16));
+                    int pcm = AudioPlaybackPolicies.QuantizePcm24(value);
+                    Marshal.WriteByte(p, (byte)pcm);
+                    Marshal.WriteByte(p, 1, (byte)(pcm >> 8));
+                    Marshal.WriteByte(p, 2, (byte)(pcm >> 16));
                 }
             }
         }
@@ -277,27 +332,109 @@ internal sealed class WasapiMonitoring : IDisposable
         finally { Release(devices); CoUninitialize(); }
     }
 
+    private static readonly Guid SubtypePcm = new("00000001-0000-0010-8000-00AA00389B71");
+    private static readonly Guid SubtypeFloat = new("00000003-0000-0010-8000-00AA00389B71");
+
     private static nint SelectExclusiveFormat(IClient client, nint mixFormat)
     {
-        // Shared mix formats often use float, while USB hardware accepts PCM.
+        // Prefer highest fidelity supported by the endpoint: direct mix format (if supported),
+        // then 32-bit PCM, 24-in-32 PCM (WAVEFORMATEXTENSIBLE), 24-bit packed PCM, and finally 16-bit PCM.
+        if (IsSupportedEndpointFormat(mixFormat) && IsExclusiveFormatAccepted(client, mixFormat))
+        {
+            int cbSize = (ushort)Marshal.ReadInt16(mixFormat, 16);
+            int totalBytes = 18 + cbSize;
+            nint copy = Marshal.AllocCoTaskMem(totalBytes);
+            for (int b = 0; b < totalBytes; b++) Marshal.WriteByte(copy, b, Marshal.ReadByte(mixFormat, b));
+            return copy;
+        }
+
         int originalRate = Marshal.ReadInt32(mixFormat, 4);
         int channels = (ushort)Marshal.ReadInt16(mixFormat, 2);
-        foreach (int rate in new[] { originalRate, 48000, 44100 })
-        foreach (int channelCount in new[] { channels, Math.Min(2, channels) }.Distinct())
-        foreach (int bits in new[] { 16, 32, 24 })
+        var bitPreferences = new (int ContainerBits, int ValidBits, bool Extensible)[]
         {
-            nint candidate = Marshal.AllocCoTaskMem(18);
-            for (int b = 0; b < 18; b++) Marshal.WriteByte(candidate, b, 0);
-            int bytes = channelCount * bits / 8;
-            Marshal.WriteInt16(candidate, 1); Marshal.WriteInt16(candidate, 2, (short)channelCount);
-            Marshal.WriteInt32(candidate, 4, rate); Marshal.WriteInt32(candidate, 8, rate * bytes);
-            Marshal.WriteInt16(candidate, 12, (short)bytes); Marshal.WriteInt16(candidate, 14, (short)bits);
-            int result = client.IsFormatSupported(1, candidate, out nint closest);
-            if (closest != 0) Marshal.FreeCoTaskMem(closest);
-            if (result == 0) return candidate;
+            (32, 32, true),
+            (32, 32, false),
+            (32, 24, true),
+            (24, 24, true),
+            (24, 24, false),
+            (16, 16, false),
+            (16, 16, true)
+        };
+
+        foreach (int rate in new[] { originalRate, 48000, 44100 }.Distinct())
+        foreach (int channelCount in new[] { channels, Math.Min(2, channels) }.Distinct())
+        foreach (var (containerBits, validBits, extensible) in bitPreferences)
+        {
+            nint candidate = extensible
+                ? AllocateWaveFormatExtensiblePcm(rate, channelCount, containerBits, validBits)
+                : AllocateWaveFormatExPcm(rate, channelCount, containerBits);
+            if (IsExclusiveFormatAccepted(client, candidate))
+                return candidate;
             Marshal.FreeCoTaskMem(candidate);
         }
         throw new NotSupportedException("设备未提供受支持的独占 PCM 格式，请改用共享低延迟。");
+    }
+
+    private static bool IsExclusiveFormatAccepted(IClient client, nint candidate)
+    {
+        int result = client.IsFormatSupported(1, candidate, out nint closest);
+        if (closest != 0) Marshal.FreeCoTaskMem(closest);
+        return result == 0;
+    }
+
+    private static bool IsSupportedEndpointFormat(nint format)
+    {
+        int tag = (ushort)Marshal.ReadInt16(format);
+        int channels = (ushort)Marshal.ReadInt16(format, 2);
+        int rate = Marshal.ReadInt32(format, 4);
+        int bytes = (ushort)Marshal.ReadInt16(format, 12);
+        int bits = (ushort)Marshal.ReadInt16(format, 14);
+        int validBits = bits;
+        if (tag == 0xfffe)
+        {
+            validBits = (ushort)Marshal.ReadInt16(format, 18);
+            if (validBits == 0) validBits = bits;
+            Guid sub = Marshal.PtrToStructure<Guid>(format + 24);
+            tag = sub == SubtypeFloat ? 3 : sub == SubtypePcm ? 1 : 0;
+        }
+        return rate > 0
+            && channels is >= 1 and <= 32
+            && bytes == channels * bits / 8
+            && validBits > 0 && validBits <= bits
+            && (tag == 3 && bits == 32 || tag == 1 && bits is 16 or 24 or 32);
+    }
+
+    private static nint AllocateWaveFormatExPcm(int rate, int channelCount, int bits)
+    {
+        nint candidate = Marshal.AllocCoTaskMem(18);
+        for (int b = 0; b < 18; b++) Marshal.WriteByte(candidate, b, 0);
+        int bytes = channelCount * bits / 8;
+        Marshal.WriteInt16(candidate, 0, 1);
+        Marshal.WriteInt16(candidate, 2, (short)channelCount);
+        Marshal.WriteInt32(candidate, 4, rate);
+        Marshal.WriteInt32(candidate, 8, rate * bytes);
+        Marshal.WriteInt16(candidate, 12, (short)bytes);
+        Marshal.WriteInt16(candidate, 14, (short)bits);
+        return candidate;
+    }
+
+    private static nint AllocateWaveFormatExtensiblePcm(int rate, int channelCount, int containerBits, int validBits)
+    {
+        nint candidate = Marshal.AllocCoTaskMem(40);
+        for (int b = 0; b < 40; b++) Marshal.WriteByte(candidate, b, 0);
+        int bytes = channelCount * containerBits / 8;
+        int channelMask = channelCount == 1 ? 0x4 : channelCount == 2 ? 0x3 : 0;
+        Marshal.WriteInt16(candidate, 0, unchecked((short)0xFFFE));
+        Marshal.WriteInt16(candidate, 2, (short)channelCount);
+        Marshal.WriteInt32(candidate, 4, rate);
+        Marshal.WriteInt32(candidate, 8, rate * bytes);
+        Marshal.WriteInt16(candidate, 12, (short)bytes);
+        Marshal.WriteInt16(candidate, 14, (short)containerBits);
+        Marshal.WriteInt16(candidate, 16, 22);
+        Marshal.WriteInt16(candidate, 18, (short)validBits);
+        Marshal.WriteInt32(candidate, 20, channelMask);
+        Marshal.StructureToPtr(SubtypePcm, candidate + 24, false);
+        return candidate;
     }
 
     private void Run()

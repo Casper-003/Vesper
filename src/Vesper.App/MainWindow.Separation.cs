@@ -53,6 +53,7 @@ public sealed partial class MainWindow
             initialModelId: preferences.SeparationModelId,
             autoPreSeparateNextSong: autoPreSep,
             cacheLimitGb: preferences.SeparatedCacheLimitGb,
+            initialPlaybackPolicy: SeparationPlaybackPolicies.Parse(preferences.SeparationPlaybackPolicy),
             httpClient: null);
 
         separationCoordinator.JobProgressChanged += OnSeparationJobProgressChanged;
@@ -65,6 +66,7 @@ public sealed partial class MainWindow
 
         ApplySeparationSettingsToUi();
         RefreshSettingsCacheAndModelUi();
+        SyncSeparationPlaybackPacing();
 
         if (!isolated && !string.IsNullOrWhiteSpace(separationCoordinator.CacheIndexWarning))
             viewModel.ReportProblem(separationCoordinator.CacheIndexWarning);
@@ -92,6 +94,19 @@ public sealed partial class MainWindow
                 isolatedSeparationTempRoot = null;
             }
         };
+    }
+
+    internal void SyncSeparationPlaybackPacing()
+    {
+        if (closed || separationCoordinator is null) return;
+        bool singingActive = (viewModel.Queue.Current is not null && viewModel.Queue.State == PlaybackState.Playing)
+            || singing?.Loading == true
+            || singing?.Playback.State is Windows.Media.Playback.MediaPlaybackState.Playing or Windows.Media.Playback.MediaPlaybackState.Opening;
+        bool previewActive = preview?.SongId is not null
+            && (preview.Loading
+                || (preview.Playback.State is Windows.Media.Playback.MediaPlaybackState.Playing or Windows.Media.Playback.MediaPlaybackState.Opening && !preview.Ended));
+        bool monitoringActive = monitoring?.IsMonitoringActive == true || monitoring?.IsStarting == true;
+        separationCoordinator.SetPlaybackActive(singingActive || previewActive || monitoringActive);
     }
 
     internal (string ModelId, string ShortLabel, double SizeMb, bool IsDownloaded, string ModelsDir) GetSeparationModelSnapshot()
@@ -125,6 +140,7 @@ public sealed partial class MainWindow
         int? preferredTrack = singing.CurrentSong?.Id == song.Id && singing.Playback.ActiveTrackIndex >= 0
             ? singing.Playback.ActiveTrackIndex
             : null;
+        SyncSeparationPlaybackPacing();
         separationCoordinator.RequestSeparation(song.Id, song.Title, path, preferredTrack, isPreSeparation: false, forceRegenerate: forceRegenerate);
         return true;
     }
@@ -155,7 +171,10 @@ public sealed partial class MainWindow
 
             var hit = separationCoordinator.LookupCache(path);
             if (hit is { MatchesPreferredModel: true }) continue;
+            var existingJob = separationCoordinator.GetJobState(song.Id);
+            if (existingJob is { Stage: SeparationJobStage.Failed or SeparationJobStage.Canceled }) continue;
 
+            SyncSeparationPlaybackPacing();
             separationCoordinator.RequestSeparation(song.Id, song.Title, path, isPreSeparation: true, forceRegenerate: false);
             break;
         }
@@ -269,6 +288,17 @@ public sealed partial class MainWindow
 
             SettingsAutoPreSeparateSwitch.IsOn = separationCoordinator.AutoPreSeparateNextSong;
 
+            string policyTag = SeparationPlaybackPolicies.ToStorageName(separationCoordinator.PlaybackPolicy);
+            foreach (ComboBoxItem item in SettingsSeparationPlaybackPolicyCombo.Items.OfType<ComboBoxItem>())
+            {
+                if (string.Equals(item.Tag as string, policyTag, StringComparison.OrdinalIgnoreCase))
+                {
+                    SettingsSeparationPlaybackPolicyCombo.SelectedItem = item;
+                    break;
+                }
+            }
+            UpdateSeparationPolicyHintText(separationCoordinator.PlaybackPolicy);
+
             string limitTag = separationCoordinator.CacheLimitGb.ToString();
             foreach (ComboBoxItem item in SettingsSeparatedCacheLimitCombo.Items.OfType<ComboBoxItem>())
             {
@@ -352,6 +382,27 @@ public sealed partial class MainWindow
         separationCoordinator.AutoPreSeparateNextSong = SettingsAutoPreSeparateSwitch.IsOn;
         SavePreferences();
         MaybeScheduleQueuePreSeparation();
+    }
+
+    private void OnSettingsSeparationPlaybackPolicyChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!ready || syncingSeparationSettings || separationCoordinator is null) return;
+        if (SettingsSeparationPlaybackPolicyCombo.SelectedItem is not ComboBoxItem { Tag: string policyTag }) return;
+        var policy = SeparationPlaybackPolicies.Parse(policyTag);
+        separationCoordinator.PlaybackPolicy = policy;
+        UpdateSeparationPolicyHintText(policy);
+        SavePreferences();
+    }
+
+    private void UpdateSeparationPolicyHintText(SeparationPlaybackPolicy policy)
+    {
+        SettingsSeparationPolicyHintText.Text = policy switch
+        {
+            SeparationPlaybackPolicy.AlwaysGpu => "切换即时生效：在独立低优先子进程中持续启用 GPU（DirectML）全速分离；如遇到个别 USB 声卡/主板偶发杂音，可切至下方两档。",
+            SeparationPlaybackPolicy.YieldGpu => "切换即时生效：前台播放或开耳返时避让显卡改用低载 CPU，停播 3 秒后自动回切全速 GPU。",
+            SeparationPlaybackPolicy.PauseDuringPlayback => "切换即时生效：前台播放或开耳返期间暂停分离推进（0% CPU/GPU），停播 3 秒后从断点自动续跑。",
+            _ => ""
+        };
     }
 
     private async void OnSettingsSeparatedCacheLimitChanged(object sender, SelectionChangedEventArgs e)

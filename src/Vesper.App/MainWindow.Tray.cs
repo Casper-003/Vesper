@@ -173,7 +173,9 @@ public sealed partial class MainWindow
 
     private void UpdateTrayIconState()
     {
-        if (!trayInitialized || closed) return;
+        if (closed) return;
+        SyncSeparationPlaybackPacing();
+        if (!trayInitialized) return;
         bool singingPlaying = viewModel.Queue.Current is not null && viewModel.Queue.State == PlaybackState.Playing;
         bool previewPlaying = preview?.SongId is not null && preview.Playback.State == MediaPlaybackState.Playing && !preview.Ended;
         bool isPlaying = singingPlaying || previewPlaying;

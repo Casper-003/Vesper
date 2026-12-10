@@ -151,6 +151,33 @@ internal static class SeparationCoreChecks
         }
         check(canceledAsExpected && inferCalls == 1, "MdxStftProcessor 在分块推理间隙立即响应 CancellationToken 取消");
 
+        int pacingQueries = 0;
+        var pacingStft = new MdxStftProcessor(SeparationModelCatalog.Kara2);
+        pacingStft.Process(
+            new float[44100 * 6],
+            new float[44100 * 6],
+            (inT, outT) => inT.AsSpan().CopyTo(outT),
+            getInterChunkDelayMs: () => { pacingQueries++; return 5; });
+        using var pacingCancelCts = new CancellationTokenSource();
+        var swCancel = System.Diagnostics.Stopwatch.StartNew();
+        bool pacingCanceledPromptly = false;
+        _ = Task.Run(async () => { await Task.Delay(30); pacingCancelCts.Cancel(); });
+        try
+        {
+            pacingStft.Process(
+                new float[44100 * 6],
+                new float[44100 * 6],
+                (inT, outT) => inT.AsSpan().CopyTo(outT),
+                ct: pacingCancelCts.Token,
+                getInterChunkDelayMs: () => 1500);
+        }
+        catch (OperationCanceledException)
+        {
+            pacingCanceledPromptly = swCancel.ElapsedMilliseconds < 600;
+        }
+        check(pacingQueries >= 1 && pacingCanceledPromptly,
+            "MdxStftProcessor 支持分块间自适应节流并在节流等待期即时响应取消");
+
         // 4. LockFreeDualStereoRingBuffer wrap-around & paired frame integrity
         var dualRing = new LockFreeDualStereoRingBuffer(128);
         float[] qIn = new float[80 * 4];
@@ -454,6 +481,96 @@ internal static class SeparationCoreChecks
             && oldShell.ArtworkCacheLimitMb == 512
             && rtShell == newShell,
             "ShellPreferences 向后兼容旧配置并完整往返 4C 模型与缓存设置");
+
+        // 8. AudioPlaybackPolicies: shared alignment, exclusive candidates, capture headroom, PCM quantization
+        long shared48k = AudioPlaybackPolicies.ComputeAlignedSharedBufferHns(100_000);
+        long shared44k = AudioPlaybackPolicies.ComputeAlignedSharedBufferHns(101_587);
+        long shared3ms = AudioPlaybackPolicies.ComputeAlignedSharedBufferHns(30_000);
+        long sharedHuge = AudioPlaybackPolicies.ComputeAlignedSharedBufferHns(300_000);
+        long sharedZero = AudioPlaybackPolicies.ComputeAlignedSharedBufferHns(0);
+        check(shared48k == 400_000
+            && shared44k == 406_348
+            && shared3ms == 420_000
+            && shared3ms % 30_000 == 0
+            && sharedHuge == 900_000 && sharedHuge <= AudioPlaybackPolicies.MaxPurePlaybackBufferHns
+            && sharedZero >= 400_000,
+            "ComputeAlignedSharedBufferHns 将共享纯播放缓冲按默认周期整数倍对齐至约 40ms 并限制上限");
+
+        var exclLowLat = AudioPlaybackPolicies.BuildExclusiveBufferCandidatesHns(100_000, 30_000, lowLatencyPeriod: true);
+        var exclPure = AudioPlaybackPolicies.BuildExclusiveBufferCandidatesHns(100_000, 30_000, lowLatencyPeriod: false);
+        var exclBounded = AudioPlaybackPolicies.BuildExclusiveBufferCandidatesHns(100_000, 30_000, lowLatencyPeriod: false, minLimitHns: 100_000, maxLimitHns: 250_000);
+        var exclEqual = AudioPlaybackPolicies.BuildExclusiveBufferCandidatesHns(100_000, 100_000, lowLatencyPeriod: false);
+        check(exclLowLat.SequenceEqual([30_000L])
+            && exclPure.SequenceEqual([400_000L, 300_000L, 200_000L, 100_000L, 30_000L])
+            && exclBounded.SequenceEqual([250_000L, 200_000L, 100_000L])
+            && exclEqual.SequenceEqual([400_000L, 300_000L, 200_000L, 100_000L]),
+            "BuildExclusiveBufferCandidatesHns 在耳返模式保留最小周期，纯播放模式按 40/30/20/默认/最小降级并遵守硬件边界");
+
+        uint capMonOnly = AudioPlaybackPolicies.ComputeSharedCaptureMaxQueuedFrames(480, 1056, hasActiveDeck: false);
+        uint capWithDeck = AudioPlaybackPolicies.ComputeSharedCaptureMaxQueuedFrames(480, 1056, hasActiveDeck: true);
+        uint capClamped = AudioPlaybackPolicies.ComputeSharedCaptureMaxQueuedFrames(600, 1056, hasActiveDeck: true);
+        uint capOverflow = AudioPlaybackPolicies.ComputeSharedCaptureMaxQueuedFrames(uint.MaxValue, 1056, hasActiveDeck: true);
+        uint capZero = AudioPlaybackPolicies.ComputeSharedCaptureMaxQueuedFrames(0, 1056, hasActiveDeck: true);
+        check(capMonOnly == 480 && capWithDeck == 960 && capClamped == 1056 && capOverflow == 1056 && capZero == 0,
+            "ComputeSharedCaptureMaxQueuedFrames 纯耳返维持单周期，带伴奏放宽至双周期余量且防溢出");
+
+        short q16Zero = AudioPlaybackPolicies.QuantizePcm16(0f);
+        short q16Round = AudioPlaybackPolicies.QuantizePcm16(0.6f / 32767f);
+        short q16Nan = AudioPlaybackPolicies.QuantizePcm16(float.NaN);
+        short q16PosClip = AudioPlaybackPolicies.QuantizePcm16(2.5f);
+        short q16NegClip = AudioPlaybackPolicies.QuantizePcm16(-2.5f);
+        int q24Full = AudioPlaybackPolicies.QuantizePcm24(1.0f);
+        int q24In32Pos = AudioPlaybackPolicies.QuantizePcm24In32(0.5f);
+        int q24In32Neg = AudioPlaybackPolicies.QuantizePcm24In32(-0.5f);
+        int q32Full = AudioPlaybackPolicies.QuantizePcm32(1.0f);
+        int q32Inf = AudioPlaybackPolicies.QuantizePcm32(float.PositiveInfinity);
+        int q20In32 = AudioPlaybackPolicies.QuantizePcmIn32(0.5f, 20);
+        int q16In32 = AudioPlaybackPolicies.QuantizePcmIn32(-0.5f, 16);
+        int q32In32 = AudioPlaybackPolicies.QuantizePcmIn32(1.0f, 32);
+        int q24ViaIn32 = AudioPlaybackPolicies.QuantizePcmIn32(0.5f, 24);
+        int qBadBits = AudioPlaybackPolicies.QuantizePcmIn32(0.5f, 0);
+        check(q16Zero == 0 && q16Round == 1 && q16Nan == 0 && q16PosClip == 32767 && q16NegClip == -32767
+            && q24Full == 8388607
+            && (q24In32Pos & 0xFF) == 0 && (q24In32Pos >> 8) == AudioPlaybackPolicies.QuantizePcm24(0.5f)
+            && (q24In32Neg & 0xFF) == 0 && (q24In32Neg >> 8) == AudioPlaybackPolicies.QuantizePcm24(-0.5f)
+            && q24ViaIn32 == q24In32Pos
+            && (q20In32 & 0xFFF) == 0 && (q20In32 >> 12) == (int)Math.Round(0.5 * ((1L << 19) - 1))
+            && (q16In32 & 0xFFFF) == 0 && (q16In32 >> 16) == AudioPlaybackPolicies.QuantizePcm16(-0.5f)
+            && q32In32 == int.MaxValue && qBadBits == 0
+            && q32Full == int.MaxValue && q32Inf == 0,
+            "PCM 量化支持四舍五入、非有限值归零及 16/20/24/32-in-32 高位对齐编码");
+
+        // 9. SeparationGpuYieldPolicy: AlwaysGpu, YieldGpu (3s cooldown), and PauseDuringPlayback
+        check(SeparationPlaybackPolicies.Parse(null) == SeparationPlaybackPolicy.AlwaysGpu
+            && SeparationPlaybackPolicies.Parse("unknown") == SeparationPlaybackPolicy.AlwaysGpu
+            && SeparationPlaybackPolicies.Parse("YieldGpu") == SeparationPlaybackPolicy.YieldGpu
+            && SeparationPlaybackPolicies.Parse("PauseDuringPlayback") == SeparationPlaybackPolicy.PauseDuringPlayback,
+            "SeparationPlaybackPolicies 正确解析三档策略并安全回退默认值");
+
+        var yieldPolicy = new SeparationGpuYieldPolicy(gpuPromotionCooldownMs: 3000, initialPolicy: SeparationPlaybackPolicy.YieldGpu);
+        bool initIdle = !yieldPolicy.ShouldYieldGpuToCpu(0) && !yieldPolicy.ShouldPauseWork(0);
+        yieldPolicy.SetPlaybackActive(true, 1000);
+        bool immediateDemote = yieldPolicy.IsPlaybackActive && yieldPolicy.ShouldYieldGpuToCpu(1000) && !yieldPolicy.ShouldPauseWork(1000);
+        yieldPolicy.SetPlaybackActive(false, 5000);
+        // Repeated inactive notifications during cooldown must not extend the 3s timer.
+        yieldPolicy.SetPlaybackActive(false, 6500);
+        bool holdDuringCooldown = !yieldPolicy.IsPlaybackActive
+            && yieldPolicy.ShouldYieldGpuToCpu(5000)
+            && yieldPolicy.ShouldYieldGpuToCpu(7999);
+        bool promoteAfterCooldown = !yieldPolicy.ShouldYieldGpuToCpu(8000);
+        yieldPolicy.SetPlaybackActive(true, 8100);
+        yieldPolicy.SetPlaybackActive(false, 8200);
+        yieldPolicy.SetPlaybackActive(true, 9000);
+        bool stayYieldOnTrackSwitch = yieldPolicy.ShouldYieldGpuToCpu(9000);
+        yieldPolicy.Policy = SeparationPlaybackPolicy.AlwaysGpu;
+        bool alwaysGpuNeverYields = !yieldPolicy.ShouldYieldGpuToCpu(9000) && !yieldPolicy.ShouldPauseWork(9000);
+        yieldPolicy.Policy = SeparationPlaybackPolicy.PauseDuringPlayback;
+        bool pauseModePauses = !yieldPolicy.ShouldYieldGpuToCpu(9000) && yieldPolicy.ShouldPauseWork(9000);
+        yieldPolicy.SetPlaybackActive(false, 9100);
+        bool pauseModeCooldown = yieldPolicy.ShouldPauseWork(12099) && !yieldPolicy.ShouldPauseWork(12100);
+        check(initIdle && immediateDemote && holdDuringCooldown && promoteAfterCooldown && stayYieldOnTrackSwitch
+            && alwaysGpuNeverYields && pauseModePauses && pauseModeCooldown,
+            "SeparationGpuYieldPolicy 支持 AlwaysGpu/YieldGpu/PauseDuringPlayback 实时热切与 3s 冷却防抖");
     }
 
     private sealed class MutableFakeTimeProvider(DateTimeOffset utcNow) : TimeProvider

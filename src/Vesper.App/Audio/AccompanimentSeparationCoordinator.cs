@@ -28,7 +28,9 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
     private readonly SemaphoreSlim wakeSignal = new(0);
     private readonly CancellationTokenSource coordinatorCts = new();
     private readonly SeparationModelDownloader downloader;
-    private readonly OnnxMdxSeparator separator;
+    private readonly SeparationWorkerClient workerClient;
+    private readonly DxgiAdapterChoice detectedGpu;
+    private OnnxMdxSeparator? inProcessFallbackSeparator;
     private readonly SeparatedCacheStore cacheStore;
 
     private readonly ConcurrentDictionary<string, SeparationJobProgress> jobStates = new(StringComparer.Ordinal);
@@ -39,6 +41,7 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
     private string selectedModelId;
     private bool autoPreSeparateNextSong;
     private int cacheLimitGb;
+    private readonly SeparationGpuYieldPolicy gpuYieldPolicy = new();
     private bool disposed;
 
     public event Action<SeparationJobProgress>? JobProgressChanged;
@@ -67,9 +70,19 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
         set { lock (stateLock) cacheLimitGb = SeparationCacheLimits.NormalizeCacheLimitGb(value); }
     }
 
+    public SeparationPlaybackPolicy PlaybackPolicy
+    {
+        get => gpuYieldPolicy.Policy;
+        set
+        {
+            gpuYieldPolicy.Policy = value;
+            workerClient.SetPlaybackPolicy(value);
+        }
+    }
+
     public string ModelsDirectory => downloader.ModelsDirectory;
     public string CacheDirectory => cacheStore.CacheDirectory;
-    public DxgiAdapterChoice DetectedGpu => separator.DetectedGpu;
+    public DxgiAdapterChoice DetectedGpu => detectedGpu;
     public bool HasCacheIndexWarning => cacheStore.IndexCorruptedOnLoad;
     public string? CacheIndexWarning => cacheStore.IndexWarningMessage;
 
@@ -79,17 +92,27 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
         string? initialModelId = null,
         bool autoPreSeparateNextSong = false,
         int cacheLimitGb = SeparationCacheLimits.DefaultCacheLimitGb,
+        SeparationPlaybackPolicy initialPlaybackPolicy = SeparationPlaybackPolicies.Default,
         HttpClient? httpClient = null)
     {
         downloader = new SeparationModelDownloader(modelsDirectory, httpClient);
-        separator = new OnnxMdxSeparator();
+        detectedGpu = DxgiGpuSelector.DetectPreferredAdapter();
+        workerClient = new SeparationWorkerClient();
         string resolvedCacheDir = AppStoragePaths.ResolveSeparatedCacheDirectory(cacheDirectory);
         cacheStore = new SeparatedCacheStore(resolvedCacheDir);
         selectedModelId = SeparationModelCatalog.GetById(initialModelId).Id;
         this.autoPreSeparateNextSong = autoPreSeparateNextSong;
         this.cacheLimitGb = SeparationCacheLimits.NormalizeCacheLimitGb(cacheLimitGb);
+        gpuYieldPolicy.Policy = initialPlaybackPolicy;
+        workerClient.SetPlaybackPolicy(initialPlaybackPolicy);
 
         workerTask = Task.Run(ProcessQueueLoopAsync);
+    }
+
+    public void SetPlaybackActive(bool active)
+    {
+        gpuYieldPolicy.SetPlaybackActive(active, Environment.TickCount64);
+        workerClient.SetPlaybackActive(active);
     }
 
     public bool IsModelDownloaded(string? modelId = null)
@@ -368,60 +391,28 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
             });
             modelPath = await downloader.EnsureModelReadyAsync(spec, dlProgress, ct).ConfigureAwait(false);
 
-            // 3. Decode source audio to 44.1 kHz Stereo Float32 via bundled FFmpeg.
-            PublishProgress(new SeparationJobProgress(job.SongId, job.SongTitle, spec.Id,
-                SeparationJobStage.PreparingAudio, 0.21, "正在解码原始音频…", job.IsPreSeparation));
-
-            float[]? left;
-            float[]? right;
-            (left, right) = await Task.Run(() =>
-                FfmpegFlacCodec.DecodeAllTo44k1StereoFloat32(
+            // 3–5. Decode -> Separate -> Encode FLAC in an isolated low-priority worker subprocess
+            // so heavy LOH / Gen2 GC pauses never stall the main process's real-time WASAPI audio thread.
+            string targetFlac = cacheStore.GetTargetFlacPath(contentHash, spec.Id);
+            string providerUsed;
+            if (workerClient.IsSupported)
+            {
+                string workerJobId = Guid.NewGuid().ToString("N");
+                providerUsed = await workerClient.RunSeparationJobAsync(
+                    workerJobId,
+                    spec,
+                    modelPath,
                     job.MediaPath,
                     job.PreferredStreamIndex,
-                    ct,
-                    decodeFrac => PublishProgress(new SeparationJobProgress(
-                        job.SongId, job.SongTitle, spec.Id,
-                        SeparationJobStage.PreparingAudio,
-                        0.21 + decodeFrac * 0.09,
-                        $"正在解码音频 ({decodeFrac * 100:F0}%)…",
-                        job.IsPreSeparation))), ct).ConfigureAwait(false);
-
-            // 4. Separate using DirectML GPU (with automatic CPU fallback).
-            float[]? instL;
-            float[]? instR;
-            string providerUsed;
-            (instL, instR, providerUsed) = await separator.SeparateAsync(
-                spec,
-                modelPath,
-                left,
-                right,
-                onChunkProgress: (chunk, total, provider) =>
-                {
-                    double sepFrac = total > 0 ? (double)chunk / total : 0;
-                    PublishProgress(new SeparationJobProgress(
-                        job.SongId, job.SongTitle, spec.Id,
-                        SeparationJobStage.Separating,
-                        0.30 + sepFrac * 0.58,
-                        $"AI 分离中 ({chunk}/{total}) · {provider}",
-                        job.IsPreSeparation,
-                        ExecutionProvider: provider));
-                },
-                ct: ct).ConfigureAwait(false);
-
-            left = null;
-            right = null;
-
-            // 5. Encode single-track lossless FLAC accompaniment and enforce 2 GB LRU limit.
-            PublishProgress(new SeparationJobProgress(job.SongId, job.SongTitle, spec.Id,
-                SeparationJobStage.Encoding, 0.90, "正在写入无损 FLAC 伴奏缓存…", job.IsPreSeparation, providerUsed));
-
-            string targetFlac = cacheStore.GetTargetFlacPath(contentHash, spec.Id);
-            await Task.Run(() =>
-                FfmpegFlacCodec.EncodeStereoFlac16Bit(targetFlac, instL!, instR!, MdxStftProcessor.TargetSampleRate, ct), ct)
-                .ConfigureAwait(false);
-
-            instL = null;
-            instR = null;
+                    targetFlac,
+                    onProgress: (stage, frac, statusText, provider) => PublishProgress(new SeparationJobProgress(
+                        job.SongId, job.SongTitle, spec.Id, stage, frac, statusText, job.IsPreSeparation, provider ?? "")),
+                    ct).ConfigureAwait(false);
+            }
+            else
+            {
+                providerUsed = await RunInProcessFallbackAsync(job, spec, modelPath, targetFlac, ct).ConfigureAwait(false);
+            }
 
             cacheStore.RegisterFile(job.MediaPath, contentHash, spec.Id, targetFlac);
             EnforceCacheLimitInternal(protectedPath: targetFlac);
@@ -441,6 +432,121 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
             PublishProgress(new SeparationJobProgress(job.SongId, job.SongTitle, spec.Id,
                 SeparationJobStage.Failed, 0, $"分离失败：{ex.Message}", job.IsPreSeparation, ErrorMessage: ex.Message));
         }
+    }
+
+    private async Task<string> RunInProcessFallbackAsync(
+        JobRequest job,
+        SeparationModelSpec spec,
+        string modelPath,
+        string targetFlac,
+        CancellationToken ct)
+    {
+        inProcessFallbackSeparator ??= new OnnxMdxSeparator();
+
+        PublishProgress(new SeparationJobProgress(job.SongId, job.SongTitle, spec.Id,
+            SeparationJobStage.PreparingAudio, 0.21, "正在解码原始音频…", job.IsPreSeparation));
+
+        double lastFraction = 0.21;
+        void WaitWhilePaused(CancellationToken token)
+        {
+            bool announced = false;
+            while (gpuYieldPolicy.ShouldPauseWork(Environment.TickCount64))
+            {
+                token.ThrowIfCancellationRequested();
+                if (!announced)
+                {
+                    announced = true;
+                    PublishProgress(new SeparationJobProgress(
+                        job.SongId, job.SongTitle, spec.Id,
+                        SeparationJobStage.Separating, lastFraction,
+                        "已暂停分离（播放中让路）", job.IsPreSeparation, "已暂停"));
+                }
+                if (token.WaitHandle.WaitOne(150))
+                    token.ThrowIfCancellationRequested();
+            }
+        }
+
+        WaitWhilePaused(ct);
+
+        var (left, right) = await RunOnLowestPriorityThreadAsync(() =>
+            FfmpegFlacCodec.DecodeAllTo44k1StereoFloat32(
+                job.MediaPath,
+                job.PreferredStreamIndex,
+                ct,
+                decodeFrac =>
+                {
+                    lastFraction = 0.21 + decodeFrac * 0.09;
+                    PublishProgress(new SeparationJobProgress(
+                        job.SongId, job.SongTitle, spec.Id,
+                        SeparationJobStage.PreparingAudio,
+                        lastFraction,
+                        $"正在解码音频 ({decodeFrac * 100:F0}%)…",
+                        job.IsPreSeparation));
+                },
+                shouldYield: () => gpuYieldPolicy.IsPlaybackActive)).ConfigureAwait(false);
+
+        var (instL, instR, providerUsed) = await RunOnLowestPriorityThreadAsync(() =>
+            inProcessFallbackSeparator.SeparateAsync(
+                spec,
+                modelPath,
+                left,
+                right,
+                onChunkProgress: (chunk, total, provider) =>
+                {
+                    double sepFrac = total > 0 ? (double)chunk / total : 0;
+                    lastFraction = 0.30 + sepFrac * 0.58;
+                    PublishProgress(new SeparationJobProgress(
+                        job.SongId, job.SongTitle, spec.Id,
+                        SeparationJobStage.Separating,
+                        lastFraction,
+                        $"AI 分离中 ({chunk}/{total}) · {provider}",
+                        job.IsPreSeparation,
+                        ExecutionProvider: provider));
+                },
+                ct: ct,
+                getInterChunkDelayMs: () => gpuYieldPolicy.IsPlaybackActive
+                    ? SeparationWorkerProcess.PlaybackInterChunkDelayMs
+                    : 0,
+                shouldYieldGpuToCpu: () => gpuYieldPolicy.ShouldYieldGpuToCpu(Environment.TickCount64),
+                waitWhilePaused: WaitWhilePaused).GetAwaiter().GetResult()).ConfigureAwait(false);
+
+        left = [];
+        right = [];
+
+        PublishProgress(new SeparationJobProgress(job.SongId, job.SongTitle, spec.Id,
+            SeparationJobStage.Encoding, 0.90, "正在写入无损 FLAC 伴奏缓存…", job.IsPreSeparation, providerUsed));
+
+        await RunOnLowestPriorityThreadAsync(() =>
+        {
+            FfmpegFlacCodec.EncodeStereoFlac16Bit(
+                targetFlac,
+                instL,
+                instR,
+                MdxStftProcessor.TargetSampleRate,
+                ct,
+                shouldYield: () => gpuYieldPolicy.IsPlaybackActive);
+            return 0;
+        }).ConfigureAwait(false);
+
+        return providerUsed;
+    }
+
+    private static Task<T> RunOnLowestPriorityThreadAsync<T>(Func<T> action)
+    {
+        var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try { tcs.TrySetResult(action()); }
+            catch (OperationCanceledException oce) { tcs.TrySetCanceled(oce.CancellationToken); }
+            catch (Exception ex) { tcs.TrySetException(ex); }
+        })
+        {
+            IsBackground = true,
+            Priority = ThreadPriority.Lowest,
+            Name = "Vesper In-Process Separation Fallback"
+        };
+        thread.Start();
+        return tcs.Task;
     }
 
     private void PublishProgress(SeparationJobProgress progress)
@@ -463,7 +569,8 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
         wakeSignal.Release();
         try { workerTask.Wait(TimeSpan.FromSeconds(2)); }
         catch { /* Ignore shutdown timeout. */ }
-        separator.Dispose();
+        workerClient.Dispose();
+        inProcessFallbackSeparator?.Dispose();
         downloader.Dispose();
         wakeSignal.Dispose();
         coordinatorCts.Dispose();

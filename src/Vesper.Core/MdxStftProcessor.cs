@@ -44,7 +44,9 @@ public sealed class MdxStftProcessor
         float[] rightChannel,
         Action<float[], float[]> inferChunk,
         Action<int, int>? onChunkProgress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Func<int>? getInterChunkDelayMs = null,
+        Action<CancellationToken>? waitWhilePaused = null)
     {
         if (leftChannel.Length != rightChannel.Length)
             throw new ArgumentException("左右声道采样帧数必须一致。");
@@ -88,6 +90,8 @@ public sealed class MdxStftProcessor
 
         for (int idx = 0; idx < chunkStarts.Count; idx++)
         {
+            ct.ThrowIfCancellationRequested();
+            waitWhilePaused?.Invoke(ct);
             ct.ThrowIfCancellationRequested();
             onChunkProgress?.Invoke(idx + 1, chunkStarts.Count);
 
@@ -192,6 +196,16 @@ public sealed class MdxStftProcessor
                 accumPrimaryL[globalIdx] += chunkTimeL[i] * norm * env;
                 accumPrimaryR[globalIdx] += chunkTimeR[i] * norm * env;
                 accumWeight[globalIdx] += env;
+            }
+
+            if (idx + 1 < chunkStarts.Count && getInterChunkDelayMs is not null)
+            {
+                int delayMs = getInterChunkDelayMs();
+                if (delayMs > 0)
+                {
+                    if (ct.WaitHandle.WaitOne(Math.Min(delayMs, 2000)))
+                        ct.ThrowIfCancellationRequested();
+                }
             }
         }
 

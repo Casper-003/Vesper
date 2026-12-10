@@ -19,6 +19,7 @@ internal sealed class OnnxMdxSeparator : IDisposable
     private string activeOutputName = "";
     private string activeProviderName = "";
     private bool activeUsingDirectMl;
+    private bool activeCpuQuietMode;
     private int disposedFlag;
     private bool IsDisposed => Volatile.Read(ref disposedFlag) != 0;
 
@@ -36,7 +37,10 @@ internal sealed class OnnxMdxSeparator : IDisposable
         float[] left44k1,
         float[] right44k1,
         Action<int, int, string>? onChunkProgress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Func<int>? getInterChunkDelayMs = null,
+        Func<bool>? shouldYieldGpuToCpu = null,
+        Action<CancellationToken>? waitWhilePaused = null)
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
         await sessionGate.WaitAsync(ct).ConfigureAwait(false);
@@ -45,9 +49,31 @@ internal sealed class OnnxMdxSeparator : IDisposable
             ObjectDisposedException.ThrowIf(IsDisposed, this);
             idleTimer.Change(Timeout.Infinite, Timeout.Infinite);
 
-            EnsureSessionLoaded(spec, modelPath, forceCpu: false);
+            bool directMlFailed = false;
+            waitWhilePaused?.Invoke(ct);
+            bool initialYield = shouldYieldGpuToCpu?.Invoke() == true;
+            if (!EnsureSessionLoaded(spec, modelPath, forceCpu: initialYield, cpuQuietMode: initialYield))
+                directMlFailed = true;
             var stft = new MdxStftProcessor(spec);
             int[] tensorShape = [1, 4, spec.DimF, spec.DimT];
+            int lastChunk = 0;
+            int lastTotal = 0;
+
+            void SyncProviderForChunk()
+            {
+                bool yieldGpu = shouldYieldGpuToCpu?.Invoke() == true;
+                bool wantCpu = directMlFailed || yieldGpu;
+                if (wantCpu)
+                {
+                    if (activeUsingDirectMl || activeCpuQuietMode != yieldGpu)
+                        EnsureSessionLoaded(spec, modelPath, forceCpu: true, cpuQuietMode: yieldGpu);
+                }
+                else if (!activeUsingDirectMl && gpuChoice.IsHardware)
+                {
+                    if (!EnsureSessionLoaded(spec, modelPath, forceCpu: false, cpuQuietMode: false))
+                        directMlFailed = true;
+                }
+            }
 
             try
             {
@@ -56,10 +82,26 @@ internal sealed class OnnxMdxSeparator : IDisposable
                     right44k1,
                     inferChunk: (inputFlat, outputFlat) =>
                     {
+                        waitWhilePaused?.Invoke(ct);
+                        // Re-check right before GPU submission so playback starting mid-STFT never launches a GPU burst.
+                        if (!directMlFailed && activeUsingDirectMl && shouldYieldGpuToCpu?.Invoke() == true)
+                        {
+                            EnsureSessionLoaded(spec, modelPath, forceCpu: true, cpuQuietMode: true);
+                            if (lastTotal > 0)
+                                onChunkProgress?.Invoke(lastChunk, lastTotal, activeProviderName);
+                        }
                         RunChunkInference(inputFlat, outputFlat, tensorShape);
                     },
-                    onChunkProgress: (chunk, total) => onChunkProgress?.Invoke(chunk, total, activeProviderName),
-                    ct: ct);
+                    onChunkProgress: (chunk, total) =>
+                    {
+                        lastChunk = chunk;
+                        lastTotal = total;
+                        SyncProviderForChunk();
+                        onChunkProgress?.Invoke(chunk, total, activeProviderName);
+                    },
+                    ct: ct,
+                    getInterChunkDelayMs: getInterChunkDelayMs,
+                    waitWhilePaused: waitWhilePaused);
                 return (result.InstrumentalLeft, result.InstrumentalRight, activeProviderName);
             }
             catch (OperationCanceledException)
@@ -69,16 +111,25 @@ internal sealed class OnnxMdxSeparator : IDisposable
             catch when (activeUsingDirectMl)
             {
                 // If DirectML execution fails mid-run on a driver quirk, gracefully rebuild on CPU and retry.
-                EnsureSessionLoaded(spec, modelPath, forceCpu: true);
+                directMlFailed = true;
+                bool yieldGpu = shouldYieldGpuToCpu?.Invoke() == true;
+                EnsureSessionLoaded(spec, modelPath, forceCpu: true, cpuQuietMode: yieldGpu);
                 var result = stft.Process(
                     left44k1,
                     right44k1,
                     inferChunk: (inputFlat, outputFlat) =>
                     {
+                        waitWhilePaused?.Invoke(ct);
                         RunChunkInference(inputFlat, outputFlat, tensorShape);
                     },
-                    onChunkProgress: (chunk, total) => onChunkProgress?.Invoke(chunk, total, activeProviderName),
-                    ct: ct);
+                    onChunkProgress: (chunk, total) =>
+                    {
+                        SyncProviderForChunk();
+                        onChunkProgress?.Invoke(chunk, total, activeProviderName);
+                    },
+                    ct: ct,
+                    getInterChunkDelayMs: getInterChunkDelayMs,
+                    waitWhilePaused: waitWhilePaused);
                 return (result.InstrumentalLeft, result.InstrumentalRight, activeProviderName);
             }
         }
@@ -121,20 +172,27 @@ internal sealed class OnnxMdxSeparator : IDisposable
                     outputFlat[idx++] = outTensor[0, c, f, t];
     }
 
-    private void EnsureSessionLoaded(SeparationModelSpec spec, string modelPath, bool forceCpu)
+    /// <summary>
+    /// Ensures the requested session provider is active. Returns <see langword="false"/> only when
+    /// DirectML initialization was requested and failed (falling back to CPU).
+    /// </summary>
+    private bool EnsureSessionLoaded(SeparationModelSpec spec, string modelPath, bool forceCpu, bool cpuQuietMode = false)
     {
         string fullModel = Path.GetFullPath(modelPath);
+        bool wantDirectMl = !forceCpu && gpuChoice.IsHardware && gpuChoice.DeviceId.HasValue;
         if (activeSession is not null
             && string.Equals(activeModelId, spec.Id, StringComparison.OrdinalIgnoreCase)
             && string.Equals(activeModelPath, fullModel, StringComparison.OrdinalIgnoreCase)
-            && (!forceCpu || !activeUsingDirectMl))
+            && activeUsingDirectMl == wantDirectMl
+            && (activeUsingDirectMl || activeCpuQuietMode == cpuQuietMode))
         {
-            return;
+            return true;
         }
 
         DisposeActiveSessionLocked();
+        bool directMlOk = true;
 
-        if (!forceCpu && gpuChoice.IsHardware && gpuChoice.DeviceId is { } gpuId)
+        if (wantDirectMl && gpuChoice.DeviceId is { } gpuId)
         {
             try
             {
@@ -143,36 +201,49 @@ internal sealed class OnnxMdxSeparator : IDisposable
                     // DirectML requires disabling memory pattern and using sequential execution.
                     EnableMemoryPattern = false,
                     ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
+                    IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 4, 1, 2),
+                    InterOpNumThreads = 1,
                     GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL
                 };
+                dmlOpts.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
+                dmlOpts.AddSessionConfigEntry("session.inter_op.allow_spinning", "0");
                 dmlOpts.AppendExecutionProvider_DML(gpuId);
                 activeSession = new InferenceSession(fullModel, dmlOpts);
                 activeUsingDirectMl = true;
+                activeCpuQuietMode = false;
                 activeProviderName = $"DirectML · {gpuChoice.Description}";
             }
             catch
             {
-                activeSession = CreateCpuSession(fullModel);
+                directMlOk = false;
+                activeSession = CreateCpuSession(fullModel, cpuQuietMode);
                 activeUsingDirectMl = false;
+                activeCpuQuietMode = cpuQuietMode;
                 activeProviderName = "CPU (DirectML 回退)";
             }
         }
         else
         {
-            activeSession = CreateCpuSession(fullModel);
+            activeSession = CreateCpuSession(fullModel, cpuQuietMode);
             activeUsingDirectMl = false;
-            activeProviderName = "CPU";
+            activeCpuQuietMode = cpuQuietMode;
+            activeProviderName = cpuQuietMode && gpuChoice.IsHardware
+                ? "CPU (播放避让 GPU)"
+                : "CPU";
         }
 
         activeModelId = spec.Id;
         activeModelPath = fullModel;
         activeInputName = activeSession.InputMetadata.Keys.First();
         activeOutputName = activeSession.OutputMetadata.Keys.First();
+        return directMlOk;
     }
 
-    private static InferenceSession CreateCpuSession(string modelPath)
+    private static InferenceSession CreateCpuSession(string modelPath, bool quietMode)
     {
-        int cpuThreads = Math.Max(1, Environment.ProcessorCount - 2);
+        int cpuThreads = quietMode
+            ? Math.Clamp(Environment.ProcessorCount / 4, 1, 3)
+            : Math.Clamp(Environment.ProcessorCount / 2, 1, Math.Max(1, Environment.ProcessorCount - 2));
         using var cpuOpts = new SessionOptions
         {
             EnableMemoryPattern = true,
@@ -181,6 +252,8 @@ internal sealed class OnnxMdxSeparator : IDisposable
             InterOpNumThreads = 1,
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL
         };
+        cpuOpts.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
+        cpuOpts.AddSessionConfigEntry("session.inter_op.allow_spinning", "0");
         return new InferenceSession(modelPath, cpuOpts);
     }
 
@@ -217,6 +290,7 @@ internal sealed class OnnxMdxSeparator : IDisposable
         activeOutputName = "";
         activeProviderName = "";
         activeUsingDirectMl = false;
+        activeCpuQuietMode = false;
     }
 
     public void Dispose()

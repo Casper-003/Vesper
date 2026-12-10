@@ -13,6 +13,7 @@ internal static class WasapiInterop
     [DllImport("ole32.dll")] internal static extern int CoInitializeEx(nint reserved, uint flags);
     [DllImport("ole32.dll")] internal static extern void CoUninitialize();
     [DllImport("avrt.dll", CharSet = CharSet.Unicode)] internal static extern nint AvSetMmThreadCharacteristics(string taskName, out uint taskIndex);
+    [DllImport("avrt.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool AvSetMmThreadPriority(nint handle, int priority);
     [DllImport("avrt.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool AvRevertMmThreadCharacteristics(nint handle);
 
     [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] internal class Enumerator { }

@@ -93,7 +93,7 @@ internal sealed class WasapiAudioEngine : IDisposable
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         if (Interlocked.Exchange(ref launched, 1) != 0) throw new InvalidOperationException("音频引擎线程已经启动。");
-        var thread = new Thread(Run) { IsBackground = true, Name = "Vesper WASAPI unified audio" };
+        var thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "Vesper WASAPI unified audio" };
         thread.SetApartmentState(ApartmentState.MTA);
         thread.Start();
     }
@@ -122,7 +122,7 @@ internal sealed class WasapiAudioEngine : IDisposable
             if (stop.WaitOne(0)) throw new OperationCanceledException();
 
             devices = (WasapiInterop.IDevices)new WasapiInterop.Enumerator();
-            output = new(devices, outputId, mode);
+            output = new(devices, outputId, mode, lowLatencyPeriod: captureEnabled);
             Guid iid = RenderId;
             Check(output.Client.GetService(ref iid, out object service));
             render = (WasapiInterop.IRender)service;
@@ -151,12 +151,15 @@ internal sealed class WasapiAudioEngine : IDisposable
             bool outputStarted = false;
             if (stop.WaitOne(0)) throw new OperationCanceledException();
             mmcss = AvSetMmThreadCharacteristics("Pro Audio", out _);
+            if (mmcss != 0) AvSetMmThreadPriority(mmcss, 2); // AVRT_PRIORITY_CRITICAL
 
             if (input is not null) Check(input.Client.Start());
             if (!captureEnabled)
             {
                 // Prime initial render buffer with silence before starting event-driven Exclusive/Shared render.
-                uint primeFrames = exclusive ? output.Capacity : Math.Min(output.Period, output.Capacity);
+                uint primeFrames = exclusive
+                    ? output.Capacity
+                    : (uint)Math.Min((ulong)output.Period * 2UL, output.Capacity);
                 if (primeFrames > 0)
                 {
                     Check(render.GetBuffer(primeFrames, out _));
@@ -164,7 +167,7 @@ internal sealed class WasapiAudioEngine : IDisposable
                 }
                 Check(output.Client.Start());
                 outputStarted = true;
-                started.TrySetResult(new(output.Rate, output.Rate, 0, output.Period, !exclusive, exclusive));
+                started.TrySetResult(new(output.Rate, output.Rate, 0, output.Period, output.Raw, exclusive));
             }
 
             var smoother = new MonitoringSignalSmoother(output.Rate);
@@ -226,6 +229,8 @@ internal sealed class WasapiAudioEngine : IDisposable
                 uint padding = 0;
                 if (!exclusive) Check(output.Client.GetCurrentPadding(out padding));
 
+                long droppedBefore = buffer?.DroppedSamples ?? 0;
+
                 if (captureEnabled && buffer is not null && !hasActiveDeck)
                 {
                     // Pure monitoring mode keeps exact single-period latency pacing.
@@ -248,8 +253,7 @@ internal sealed class WasapiAudioEngine : IDisposable
                     buffer.BeginRender();
                 }
 
-                long droppedBefore = buffer?.DroppedSamples ?? 0;
-                if (buffer is not null && (outputGap || buffer.DroppedSamples != droppedBefore))
+                if (buffer is not null && ((outputGap && buffer.AvailableOutputFrames > 0) || buffer.DroppedSamples != droppedBefore))
                 {
                     smoother.Discontinuity();
                     outputGap = false;
@@ -264,9 +268,16 @@ internal sealed class WasapiAudioEngine : IDisposable
                 {
                     available = MonitoringRenderQueue.FramesToWrite(output.Capacity, padding, output.Period, buffer.AvailableOutputFrames);
                 }
+                else if (!captureEnabled)
+                {
+                    // Pure playback (no mic monitoring): keep the shared ~40 ms endpoint buffer topped up
+                    // so scheduling jitter never starves output playback.
+                    if (padding >= output.Capacity) continue;
+                    available = output.Capacity - padding;
+                }
                 else
                 {
-                    uint maxQueued = Math.Min(output.Period, output.Capacity);
+                    uint maxQueued = AudioPlaybackPolicies.ComputeSharedCaptureMaxQueuedFrames(output.Period, output.Capacity, hasActiveDeck);
                     if (padding >= maxQueued) continue;
                     available = Math.Min(maxQueued - padding, output.Capacity - padding);
                 }
@@ -310,7 +321,7 @@ internal sealed class WasapiAudioEngine : IDisposable
                         {
                             bool missing = f >= sourceFrames;
                             shortage |= missing;
-                            if (missing && !outputGap && !hasActiveDeck) { smoother.Discontinuity(); outputGap = true; }
+                            if (missing && !outputGap) { smoother.Discontinuity(); outputGap = true; }
                             float raw = missing ? 0f : buffer.Read();
                             tap?.WriteDrySample(raw, sampleIdx);
                             float guarded = howling.Process(raw, howlingOn, allowHowlingDetect && !missing);
@@ -344,7 +355,7 @@ internal sealed class WasapiAudioEngine : IDisposable
                         output.Rate,
                         input?.Period ?? 0,
                         output.Period,
-                        !exclusive,
+                        output.Raw,
                         exclusive));
                 }
 
@@ -362,8 +373,9 @@ internal sealed class WasapiAudioEngine : IDisposable
                 reverb.SetParameters(VocalReverbPreset.Off, 0);
                 int tails = Math.Clamp((int)Math.Ceiling(output.Rate * .012 / Math.Max(1, output.Period)), 1, 4);
                 int totalFadeFrames = Math.Max(1, tails * (int)output.Period);
+                int tailWaitMs = Math.Max(60, (int)Math.Ceiling(output.Period * 1000d / Math.Max(1, output.Rate)) * 2 + 20);
                 int fadedFrames = 0;
-                for (int block = 0; block < tails && output.Event.WaitOne(50); block++)
+                for (int block = 0; block < tails && output.Event.WaitOne(tailWaitMs); block++)
                 {
                     uint queued = 0;
                     if (!exclusive) Check(output.Client.GetCurrentPadding(out queued));
@@ -382,7 +394,7 @@ internal sealed class WasapiAudioEngine : IDisposable
                     }
                     finally { Check(render.ReleaseBuffer(frames, 0)); }
                 }
-                output.Event.WaitOne(50);
+                output.Event.WaitOne(tailWaitMs);
             }
         }
         catch (Exception error)

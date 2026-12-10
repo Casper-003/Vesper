@@ -8,8 +8,8 @@ internal sealed class DecodedAudioDeck : IDisposable
 {
     private const int DecodeChunkFrames = 512;
     private const int CrossfadeMs = 80;
-    private const int RingBufferMs = 300;
-    private const int StartupPrefillMs = 60;
+    private const int RingBufferMs = 600;
+    private const int StartupPrefillMs = 80;
 
     private readonly DispatcherQueue dispatcher;
     private readonly string primaryPath;
@@ -44,6 +44,7 @@ internal sealed class DecodedAudioDeck : IDisposable
     private volatile bool decodeEof;
     private volatile bool endedRaised;
     private volatile bool disposed;
+    private int workerWaiting;
 
     // Master clock state.
     private long anchorBits = BitConverter.DoubleToInt64Bits(0.0);
@@ -375,7 +376,7 @@ internal sealed class DecodedAudioDeck : IDisposable
             });
         }
 
-        if (rb.FreeFrames >= DecodeChunkFrames)
+        if (rb.FreeFrames >= DecodeChunkFrames && Volatile.Read(ref workerWaiting) != 0)
             workerWake.Set();
 
         return requestedFrames;
@@ -491,7 +492,7 @@ internal sealed class DecodedAudioDeck : IDisposable
             });
         }
 
-        if (drb.FreeFrames >= DecodeChunkFrames)
+        if (drb.FreeFrames >= DecodeChunkFrames && Volatile.Read(ref workerWaiting) != 0)
             workerWake.Set();
 
         return requestedFrames;
@@ -519,7 +520,19 @@ internal sealed class DecodedAudioDeck : IDisposable
 
                 if (decodeEof || freeFrames < DecodeChunkFrames)
                 {
-                    WaitHandle.WaitAny([stopEvent.WaitHandle, workerWake], 25);
+                    Interlocked.Exchange(ref workerWaiting, 1);
+                    try
+                    {
+                        freeFrames = dualRingBuffer is { } recheckDual
+                            ? recheckDual.FreeFrames
+                            : ringBuffer.FreeFrames;
+                        if (decodeEof || freeFrames < DecodeChunkFrames)
+                            WaitHandle.WaitAny([stopEvent.WaitHandle, workerWake], 25);
+                    }
+                    finally
+                    {
+                        Volatile.Write(ref workerWaiting, 0);
+                    }
                     continue;
                 }
 
@@ -699,7 +712,16 @@ internal sealed class DecodedAudioDeck : IDisposable
             Volatile.Write(ref outputSampleRate, newRate);
             if (useAiBlendActive)
             {
-                blendResampler?.UpdateOutputRate(newRate);
+                if (newRate != MdxStftProcessor.TargetSampleRate)
+                {
+                    blendResampler ??= new DualStemResampler(MdxStftProcessor.TargetSampleRate, newRate);
+                    blendResampler.UpdateOutputRate(newRate);
+                }
+                else
+                {
+                    blendResampler?.Dispose();
+                    blendResampler = null;
+                }
                 dualRingBuffer = pitchShift.IsBypassed ? CreateDualRingBuffer(newRate) : null;
             }
             else

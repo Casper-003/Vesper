@@ -384,7 +384,8 @@ public sealed partial class MainWindow : Window
                 AutoPreSeparateNextSong: separationCoordinator?.AutoPreSeparateNextSong ?? false,
                 SeparatedCacheLimitGb: separationCoordinator?.CacheLimitGb ?? SeparationCacheLimits.DefaultCacheLimitGb,
                 SeparatedCacheDirectory: customSeparatedCacheDirectory,
-                ArtworkCacheLimitMb: artworkCacheLimitMb)));
+                ArtworkCacheLimitMb: artworkCacheLimitMb,
+                SeparationPlaybackPolicy: SeparationPlaybackPolicies.ToStorageName(separationCoordinator?.PlaybackPolicy ?? SeparationPlaybackPolicies.Default))));
             File.Move(temporary, preferencesPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

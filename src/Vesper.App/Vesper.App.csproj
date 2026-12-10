@@ -19,6 +19,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <ApplicationIcon>Assets\Vesper.ico</ApplicationIcon>
     <VersionPrefix>0.1.1</VersionPrefix>
     <VersionSuffix>beta.1</VersionSuffix>
