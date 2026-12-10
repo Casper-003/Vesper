@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Windows.Storage.Pickers;
@@ -9,6 +10,8 @@ namespace Vesper.App;
 public sealed partial class MainWindow
 {
     private AccompanimentSeparationCoordinator? separationCoordinator;
+    private ModelManagerView? modelManagerView;
+    private SeparationJobProgress? latestActiveSeparationJob;
     private string? isolatedSeparationTempRoot;
     private int artworkCacheLimitMb = SeparationCacheLimits.DefaultArtworkLimitMb;
     private string customSeparatedCacheDirectory = "";
@@ -19,6 +22,119 @@ public sealed partial class MainWindow
     internal event Action<string?>? SeparationStateChanged;
 
     internal AccompanimentSeparationCoordinator? SeparationCoordinator => separationCoordinator;
+    internal bool IsLibraryReadOnly => viewModel.ReadOnly;
+    internal string GetSeparationBackendLabel() => lastDetectedGpuLabel;
+    internal static string FormatByteSizeStatic(long bytes) => FormatByteSize(bytes);
+
+    private ModelManagerView GetOrCreateModelManagerView() => modelManagerView ??= new ModelManagerView(this);
+
+    internal void NavigateToModelManager()
+    {
+        if (closed) return;
+        NavigateShell(new ShellNavigationRequest(ModelManagerPageKey, this));
+    }
+
+    internal void RefreshModelManagerUi()
+    {
+        if (closed) return;
+        modelManagerView?.RefreshAll();
+    }
+
+    internal void RefreshHomeAiAccompanimentUi()
+    {
+        if (closed || separationCoordinator is null || HomeSections is null) return;
+        string modelId = separationCoordinator.SelectedModelId;
+        bool downloaded = separationCoordinator.IsModelDownloaded(modelId);
+        long partialBytes = downloaded ? 0 : separationCoordinator.GetPartialModelDownloadBytes(modelId);
+        var dlState = separationCoordinator.GetModelDownloadState(modelId);
+        HomeSections.UpdateAiAccompanimentState(
+            selectedModelId: modelId,
+            isDownloaded: downloaded,
+            partialBytes: partialBytes,
+            downloadState: dlState,
+            autoPreSeparate: separationCoordinator.AutoPreSeparateNextSong,
+            canManage: !viewModel.ReadOnly);
+    }
+
+    internal void SelectSeparationModel(string modelId)
+    {
+        if (closed || separationCoordinator is null) return;
+        string normalized = SeparationModelCatalog.GetById(modelId).Id;
+        if (string.Equals(separationCoordinator.SelectedModelId, normalized, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        separationCoordinator.SelectedModelId = normalized;
+        ApplySeparationSettingsToUi();
+        RefreshSettingsCacheAndModelUi();
+        RefreshHomeAiAccompanimentUi();
+        RefreshModelManagerUi();
+        UpdateSingingAudioDrawer();
+        SeparationStateChanged?.Invoke(null);
+        SavePreferences();
+        MaybeScheduleQueuePreSeparation();
+    }
+
+    internal void SetAutoPreSeparateNextSong(bool enabled)
+    {
+        if (closed || separationCoordinator is null) return;
+        if (separationCoordinator.AutoPreSeparateNextSong == enabled)
+            return;
+
+        separationCoordinator.AutoPreSeparateNextSong = enabled;
+        ApplySeparationSettingsToUi();
+        RefreshHomeAiAccompanimentUi();
+        SavePreferences();
+        MaybeScheduleQueuePreSeparation();
+    }
+
+    internal void StartStandaloneModelDownload(string modelId)
+    {
+        if (closed || viewModel.ReadOnly || separationCoordinator is null) return;
+        _ = separationCoordinator.DownloadModelAsync(modelId);
+    }
+
+    internal void CancelStandaloneModelDownload(string modelId)
+    {
+        if (closed || separationCoordinator is null) return;
+        separationCoordinator.CancelModelDownload(modelId);
+    }
+
+    internal async Task DeleteSeparationModelAsync(string modelId, bool alsoDeleteModelCaches)
+    {
+        if (closed || viewModel.ReadOnly || separationCoordinator is null) return;
+        string? protectedCachePath = singing.Playback.AiBlendInstrumentalPath;
+        var result = await separationCoordinator.DeleteModelAsync(modelId, alsoDeleteModelCaches, protectedCachePath);
+        if (closed) return;
+
+        if (!result.Succeeded && !string.IsNullOrWhiteSpace(result.ErrorMessage))
+        {
+            viewModel.ReportProblem(result.ErrorMessage);
+            return;
+        }
+
+        ApplySeparationSettingsToUi();
+        RefreshSettingsCacheAndModelUi();
+        RefreshHomeAiAccompanimentUi();
+        RefreshModelManagerUi();
+        UpdateSingingAudioDrawer();
+        SeparationStateChanged?.Invoke(null);
+        SavePreferences();
+    }
+
+    internal void OpenModelsDirectory()
+    {
+        if (closed) return;
+        string dir = separationCoordinator?.ModelsDirectory ?? AppStoragePaths.GetFixedModelsDirectory();
+        try
+        {
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            viewModel.ReportProblem($"无法打开模型目录：{ex.Message}");
+        }
+    }
 
     private void InitializeSeparation(ShellPreferences preferences)
     {
@@ -59,6 +175,8 @@ public sealed partial class MainWindow
         separationCoordinator.JobProgressChanged += OnSeparationJobProgressChanged;
         separationCoordinator.SeparationCompleted += OnSeparationCompleted;
         separationCoordinator.CacheChanged += OnSeparationCacheChanged;
+        separationCoordinator.ModelDownloadStateChanged += OnModelDownloadStateChanged;
+        separationCoordinator.ModelsChanged += OnSeparationModelsChanged;
 
         lastDetectedGpuLabel = separationCoordinator.DetectedGpu.IsHardware
             ? $"DirectML GPU · {separationCoordinator.DetectedGpu.Description}"
@@ -84,6 +202,8 @@ public sealed partial class MainWindow
                 coord.JobProgressChanged -= OnSeparationJobProgressChanged;
                 coord.SeparationCompleted -= OnSeparationCompleted;
                 coord.CacheChanged -= OnSeparationCacheChanged;
+                coord.ModelDownloadStateChanged -= OnModelDownloadStateChanged;
+                coord.ModelsChanged -= OnSeparationModelsChanged;
                 coord.Dispose();
                 separationCoordinator = null;
             }
@@ -180,6 +300,60 @@ public sealed partial class MainWindow
         }
     }
 
+    private void SyncSeparationActivityStatus()
+    {
+        if (closed || separationCoordinator is null) return;
+
+        var activeModelDownload = separationCoordinator.GetActiveModelDownloads().FirstOrDefault();
+        if (activeModelDownload is not null)
+        {
+            var spec = SeparationModelCatalog.GetById(activeModelDownload.ModelId);
+            viewModel.SetSeparationActivity(true, "下载伴奏模型", $"{spec.ShortLabel} · {activeModelDownload.StatusText}");
+            return;
+        }
+
+        if (latestActiveSeparationJob is { IsActive: true } job)
+        {
+            string label = job.Stage == SeparationJobStage.DownloadingModel ? "下载伴奏模型"
+                : job.IsPreSeparation ? "后台预分离伴奏"
+                : "AI 伴奏分离";
+            viewModel.SetSeparationActivity(true, label, $"{job.SongTitle} · {job.StatusText}");
+            return;
+        }
+
+        viewModel.SetSeparationActivity(false, "", "");
+    }
+
+    private void OnModelDownloadStateChanged(ModelDownloadState state)
+    {
+        if (closed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (closed) return;
+            SyncSeparationActivityStatus();
+            RefreshHomeAiAccompanimentUi();
+            RefreshModelManagerUi();
+            if (!state.IsActive)
+                RefreshSettingsCacheAndModelUi();
+        });
+    }
+
+    private void OnSeparationModelsChanged()
+    {
+        if (closed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (closed) return;
+            ApplySeparationSettingsToUi();
+            RefreshSettingsCacheAndModelUi();
+            RefreshHomeAiAccompanimentUi();
+            RefreshModelManagerUi();
+            UpdateSingingAudioDrawer();
+            SeparationStateChanged?.Invoke(null);
+            MaybeScheduleQueuePreSeparation();
+        });
+    }
+
     private void OnSeparationJobProgressChanged(SeparationJobProgress progress)
     {
         if (closed) return;
@@ -188,15 +362,13 @@ public sealed partial class MainWindow
             if (closed) return;
             if (progress.IsActive)
             {
-                string label = progress.Stage == SeparationJobStage.DownloadingModel ? "下载伴奏模型"
-                    : progress.IsPreSeparation ? "后台预分离伴奏"
-                    : "AI 伴奏分离";
-                viewModel.SetSeparationActivity(true, label, $"{progress.SongTitle} · {progress.StatusText}");
+                latestActiveSeparationJob = progress;
             }
-            else
+            else if (latestActiveSeparationJob is null || string.Equals(latestActiveSeparationJob.SongId, progress.SongId, StringComparison.Ordinal))
             {
-                viewModel.SetSeparationActivity(false, "", "");
+                latestActiveSeparationJob = null;
             }
+            SyncSeparationActivityStatus();
 
             if (singing.CurrentSong?.Id == progress.SongId)
                 UpdateSingingAudioDrawer();
@@ -265,6 +437,7 @@ public sealed partial class MainWindow
         {
             if (closed) return;
             RefreshSettingsCacheAndModelUi();
+            RefreshModelManagerUi();
             UpdateSingingAudioDrawer();
             SeparationStateChanged?.Invoke(null);
         });
@@ -334,7 +507,7 @@ public sealed partial class MainWindow
 
         SettingsSeparationModelHintText.Text = downloaded
             ? $"已就绪：{shortLabel}（约 {sizeMb:F1} MB，本地 SHA-256 校验通过）"
-            : $"未下载：{shortLabel}（约 {sizeMb:F1} MB，首次在歌曲页或全屏点击生成时按需下载）";
+            : $"未下载：{shortLabel}（约 {sizeMb:F1} MB，可在首页「AI 伴奏」或「管理 AI 模型」随时下载，或在分离时按需下载）";
         SettingsSeparationGpuText.Text = $"推理后端：{lastDetectedGpuLabel}";
         SettingsModelsPathText.Text = $"模型固定路径（C 盘防误删）：{modelsDir}";
         SettingsSeparatedCachePathText.Text = cacheDir;
@@ -364,24 +537,23 @@ public sealed partial class MainWindow
         return $"{bytes / (1024.0 * 1024.0 * 1024.0):F2} GB";
     }
 
+    private void OnSettingsManageModelsClicked(object sender, RoutedEventArgs e)
+    {
+        if (closed) return;
+        NavigateToModelManager();
+    }
+
     private void OnSettingsSeparationModelChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!ready || syncingSeparationSettings || separationCoordinator is null) return;
         if (SettingsSeparationModelCombo.SelectedItem is not ComboBoxItem { Tag: string modelId }) return;
-        separationCoordinator.SelectedModelId = modelId;
-        RefreshSettingsCacheAndModelUi();
-        UpdateSingingAudioDrawer();
-        SeparationStateChanged?.Invoke(null);
-        SavePreferences();
-        MaybeScheduleQueuePreSeparation();
+        SelectSeparationModel(modelId);
     }
 
     private void OnSettingsAutoPreSeparateToggled(object sender, RoutedEventArgs e)
     {
         if (!ready || syncingSeparationSettings || separationCoordinator is null) return;
-        separationCoordinator.AutoPreSeparateNextSong = SettingsAutoPreSeparateSwitch.IsOn;
-        SavePreferences();
-        MaybeScheduleQueuePreSeparation();
+        SetAutoPreSeparateNextSong(SettingsAutoPreSeparateSwitch.IsOn);
     }
 
     private void OnSettingsSeparationPlaybackPolicyChanged(object sender, SelectionChangedEventArgs e)

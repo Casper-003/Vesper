@@ -422,7 +422,7 @@ public sealed partial class MainWindow : Window
         }
         finally { changingSelection = false; }
         LibraryActions.Visibility = page == "曲库" ? Visibility.Visible : Visibility.Collapsed;
-        SongFeedbackPanel.Visibility = page is "曲库" or "收藏" or "搜索" || request.SongId is not null || request.EntityId is not null ? Visibility.Visible : Visibility.Collapsed;
+        SongFeedbackPanel.Visibility = page is "曲库" or "收藏" or "搜索" or ModelManagerPageKey || request.SongId is not null || request.EntityId is not null ? Visibility.Visible : Visibility.Collapsed;
         BackButton.IsEnabled = ContentFrame.CanGoBack;
         ForwardButton.IsEnabled = ContentFrame.CanGoForward;
         OnSearchPageNavigated(page);
@@ -436,6 +436,8 @@ public sealed partial class MainWindow : Window
         else
         {
             CancelSettingsShortcutCapture();
+            if (page == ModelManagerPageKey)
+                RefreshModelManagerUi();
         }
         ApplyPendingBrowserCardTransition();
         DispatcherQueue.TryEnqueue(UpdateTitleLayout);
@@ -447,7 +449,7 @@ public sealed partial class MainWindow : Window
         {
             content = songId is not null ? new SongDetailsView(this, songId)
                 : entityId is not null ? CreateEntityDetails(key, entityId, isAlbum)
-                : key switch { "首页" => HomePage, "曲库" => LibraryPage, "收藏" => FavoritesPage, "创作" => CreationPage, "设置" => AppearancePanel, "搜索" => SearchResults, _ => new Grid() };
+                : key switch { "首页" => HomePage, "曲库" => LibraryPage, "收藏" => FavoritesPage, "创作" => CreationPage, "设置" => AppearancePanel, "搜索" => SearchResults, ModelManagerPageKey => GetOrCreateModelManagerView(), _ => new Grid() };
             PageStorage.Children.Remove(content);
             pageContent[key] = content;
         }

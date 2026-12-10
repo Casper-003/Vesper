@@ -571,6 +571,67 @@ internal static class SeparationCoreChecks
         check(initIdle && immediateDemote && holdDuringCooldown && promoteAfterCooldown && stayYieldOnTrackSwitch
             && alwaysGpuNeverYields && pauseModePauses && pauseModeCooldown,
             "SeparationGpuYieldPolicy 支持 AlwaysGpu/YieldGpu/PauseDuringPlayback 实时热切与 3s 冷却防抖");
+
+        // 10. Model deletion fallback & download state progress semantics
+        string keepSelected = SeparationModelCatalog.ResolveFallbackModelAfterDelete("inst_hq_4", "kara_2", ["kara_2"]);
+        string switchToOther = SeparationModelCatalog.ResolveFallbackModelAfterDelete("kara_2", "kara_2", ["inst_hq_4"]);
+        string fallbackToDefault = SeparationModelCatalog.ResolveFallbackModelAfterDelete("inst_hq_4", "inst_hq_4", []);
+        string fallbackDefaultDeleted = SeparationModelCatalog.ResolveFallbackModelAfterDelete("kara_2", "kara_2", []);
+        check(keepSelected == "kara_2"
+            && switchToOther == "inst_hq_4"
+            && fallbackToDefault == SeparationModelCatalog.Default.Id
+            && fallbackDefaultDeleted == SeparationModelCatalog.Default.Id,
+            "ResolveFallbackModelAfterDelete 在删除非默认/默认模型时正确保留、切换至其余已下载模型或回退默认推荐");
+
+        var dlHalf = new ModelDownloadState("kara_2", ModelDownloadStage.Downloading, 250, 1000, "hf-mirror.com", "下载中");
+        var dlVerify = new ModelDownloadState("kara_2", ModelDownloadStage.Verifying, 1000, 1000, "hf-mirror.com", "校验中");
+        var dlDone = new ModelDownloadState("kara_2", ModelDownloadStage.Completed, 1000, 1000, "", "已就绪");
+        var dlCancel = new ModelDownloadState("kara_2", ModelDownloadStage.Canceled, 400, 1000, "", "已取消");
+        check(dlHalf.IsActive && Math.Abs(dlHalf.Progress01 - 0.25) < 1e-6
+            && dlVerify.IsActive && Math.Abs(dlVerify.Progress01 - 1.0) < 1e-6
+            && !dlDone.IsActive && Math.Abs(dlDone.Progress01 - 1.0) < 1e-6
+            && !dlCancel.IsActive && dlCancel.Progress01 == 0.0,
+            "ModelDownloadState 活跃状态与进度比例计算准确");
+
+        // 11. SeparatedCacheStore per-model usage stats & ClearByModel isolation + protected file skip
+        string modelCacheTemp = Path.Combine(Path.GetTempPath(), $"VesperModelCacheCheck-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(modelCacheTemp);
+        try
+        {
+            var modelStore = new SeparatedCacheStore(modelCacheTemp);
+            string h1 = new string('a', 32);
+            string h2 = new string('b', 32);
+            string k1 = modelStore.GetTargetFlacPath(h1, "kara_2");
+            string k2 = modelStore.GetTargetFlacPath(h2, "kara_2");
+            string i1 = modelStore.GetTargetFlacPath(h1, "inst_hq_4");
+            string unrelated = Path.Combine(modelCacheTemp, "my-music.flac");
+            File.WriteAllBytes(k1, new byte[1200]);
+            File.WriteAllBytes(k2, new byte[1800]);
+            File.WriteAllBytes(i1, new byte[2400]);
+            File.WriteAllBytes(unrelated, new byte[500]);
+            modelStore.RegisterFile(null, h1, "kara_2", k1);
+            modelStore.RegisterFile(null, h2, "kara_2", k2);
+            modelStore.RegisterFile(null, h1, "inst_hq_4", i1);
+
+            var karaStatsBefore = modelStore.GetUsageStatsForModel("kara_2");
+            var instStatsBefore = modelStore.GetUsageStatsForModel("inst_hq_4");
+            var (freedModel, delModel, skipModel) = modelStore.ClearByModel("kara_2", protectedFilePath: k1);
+            var karaStatsAfter = modelStore.GetUsageStatsForModel("kara_2");
+            var instStatsAfter = modelStore.GetUsageStatsForModel("inst_hq_4");
+
+            check(karaStatsBefore.FileCount == 2 && karaStatsBefore.TotalBytes == 3000
+                && instStatsBefore.FileCount == 1 && instStatsBefore.TotalBytes == 2400
+                && delModel == 1 && skipModel == 1 && freedModel == 1800
+                && File.Exists(k1) && !File.Exists(k2)
+                && File.Exists(i1) && File.Exists(unrelated)
+                && karaStatsAfter.FileCount == 1 && karaStatsAfter.TotalBytes == 1200
+                && instStatsAfter.FileCount == 1 && instStatsAfter.TotalBytes == 2400,
+                "SeparatedCacheStore.GetUsageStatsForModel 与 ClearByModel 精准隔离按模型清理并跳过正在播放的伴奏与非缓存 FLAC");
+        }
+        finally
+        {
+            try { Directory.Delete(modelCacheTemp, recursive: true); } catch { }
+        }
     }
 
     private sealed class MutableFakeTimeProvider(DateTimeOffset utcNow) : TimeProvider

@@ -60,6 +60,31 @@ public static class SeparationModelCatalog
     public static SeparationModelSpec GetById(string? id) =>
         All.FirstOrDefault(m => string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase)) ?? Default;
 
+    public static string ResolveFallbackModelAfterDelete(
+        string deletedModelId,
+        string currentSelectedModelId,
+        IEnumerable<string> remainingDownloadedModelIds)
+    {
+        string normalizedCurrent = GetById(currentSelectedModelId).Id;
+        string normalizedDeleted = GetById(deletedModelId).Id;
+        if (!string.Equals(normalizedCurrent, normalizedDeleted, StringComparison.OrdinalIgnoreCase))
+            return normalizedCurrent;
+
+        var downloadedSet = new HashSet<string>(
+            remainingDownloadedModelIds.Where(id => !string.IsNullOrWhiteSpace(id)),
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (var spec in All)
+        {
+            if (string.Equals(spec.Id, normalizedDeleted, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (downloadedSet.Contains(spec.Id))
+                return spec.Id;
+        }
+
+        return Default.Id;
+    }
+
     public static IReadOnlyList<string> MirrorBaseUrls { get; } =
     [
         "https://hf-mirror.com",
@@ -125,4 +150,33 @@ public sealed record SeparationJobProgress(
         or SeparationJobStage.PreparingAudio
         or SeparationJobStage.Separating
         or SeparationJobStage.Encoding;
+}
+
+public enum ModelDownloadStage
+{
+    Idle = 0,
+    Downloading = 1,
+    Verifying = 2,
+    Completed = 3,
+    Canceled = 4,
+    Failed = 5
+}
+
+public sealed record ModelDownloadState(
+    string ModelId,
+    ModelDownloadStage Stage,
+    long DownloadedBytes,
+    long TotalBytes,
+    string MirrorHost,
+    string StatusText,
+    string ErrorMessage = "")
+{
+    public bool IsActive => Stage is ModelDownloadStage.Downloading or ModelDownloadStage.Verifying;
+
+    public double Progress01 => Stage switch
+    {
+        ModelDownloadStage.Completed or ModelDownloadStage.Verifying => 1.0,
+        ModelDownloadStage.Downloading when TotalBytes > 0 => Math.Clamp((double)DownloadedBytes / TotalBytes, 0.0, 1.0),
+        _ => 0.0
+    };
 }

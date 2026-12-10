@@ -24,6 +24,15 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
         public CancellationTokenSource Cts { get; } = new();
     }
 
+    private sealed class ActiveModelDownload(string modelId, bool isStandalone)
+    {
+        public string ModelId { get; } = modelId;
+        public bool IsStandalone { get; set; } = isStandalone;
+        public CancellationTokenSource Cts { get; } = new();
+        public Task<string>? Task { get; set; }
+        public int JobWaiterCount;
+    }
+
     private readonly Lock stateLock = new();
     private readonly SemaphoreSlim wakeSignal = new(0);
     private readonly CancellationTokenSource coordinatorCts = new();
@@ -34,6 +43,8 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
     private readonly SeparatedCacheStore cacheStore;
 
     private readonly ConcurrentDictionary<string, SeparationJobProgress> jobStates = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, ModelDownloadState> modelDownloadStates = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, ActiveModelDownload> activeModelDownloads = new(StringComparer.OrdinalIgnoreCase);
     private readonly LinkedList<JobRequest> pendingQueue = new();
     private JobRequest? currentJob;
     private readonly Task workerTask;
@@ -47,6 +58,8 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
     public event Action<SeparationJobProgress>? JobProgressChanged;
     public event Action<string, string, string>? SeparationCompleted;
     public event Action? CacheChanged;
+    public event Action<ModelDownloadState>? ModelDownloadStateChanged;
+    public event Action? ModelsChanged;
 
     public string SelectedModelId
     {
@@ -119,6 +132,327 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
     {
         var spec = SeparationModelCatalog.GetById(modelId ?? SelectedModelId);
         return downloader.IsModelPresentQuick(spec);
+    }
+
+    public long GetPartialModelDownloadBytes(string modelId)
+    {
+        var spec = SeparationModelCatalog.GetById(modelId);
+        return downloader.GetPartialDownloadBytes(spec);
+    }
+
+    public ModelDownloadState? GetModelDownloadState(string modelId)
+    {
+        string normalized = SeparationModelCatalog.GetById(modelId).Id;
+        return modelDownloadStates.TryGetValue(normalized, out var state) ? state : null;
+    }
+
+    public IReadOnlyList<ModelDownloadState> GetActiveModelDownloads()
+    {
+        return modelDownloadStates.Values.Where(s => s.IsActive).ToList();
+    }
+
+    public (long TotalBytes, int FileCount) GetCacheUsageStatsForModel(string modelId)
+    {
+        string normalized = SeparationModelCatalog.GetById(modelId).Id;
+        return cacheStore.GetUsageStatsForModel(normalized);
+    }
+
+    public async Task<bool> DownloadModelAsync(string modelId)
+    {
+        if (disposed) return false;
+        var spec = SeparationModelCatalog.GetById(modelId);
+
+        if (downloader.IsModelPresentQuick(spec))
+        {
+            PublishModelDownloadState(new ModelDownloadState(
+                spec.Id, ModelDownloadStage.Completed, spec.ExpectedBytes, spec.ExpectedBytes, "", "已就绪"));
+            ModelsChanged?.Invoke();
+            return true;
+        }
+
+        try
+        {
+            await EnsureModelReadyCoordinatedAsync(spec, isStandalone: true, onJobDownloadProgress: null, ct: CancellationToken.None).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public void CancelModelDownload(string modelId)
+    {
+        if (disposed) return;
+        string normalized = SeparationModelCatalog.GetById(modelId).Id;
+        lock (stateLock)
+        {
+            if (activeModelDownloads.TryGetValue(normalized, out var active))
+                active.Cts.Cancel();
+        }
+    }
+
+    public async Task<(bool Succeeded, string? ErrorMessage, string NextSelectedModelId, int DeletedCacheCount, int SkippedCacheCount)> DeleteModelAsync(
+        string modelId,
+        bool alsoDeleteModelCaches,
+        string? protectedCachePath = null)
+    {
+        if (disposed)
+            return (false, "分离服务已关闭。", SelectedModelId, 0, 0);
+
+        var spec = SeparationModelCatalog.GetById(modelId);
+
+        // 1. Cancel any active download for this model and wait briefly for handle release.
+        Task<string>? pendingDownload = null;
+        bool canceledActiveJobForModel = false;
+        lock (stateLock)
+        {
+            if (activeModelDownloads.TryGetValue(spec.Id, out var activeDl))
+            {
+                activeDl.Cts.Cancel();
+                pendingDownload = activeDl.Task;
+            }
+
+            if (currentJob is not null && string.Equals(currentJob.ModelId, spec.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                currentJob.Cts.Cancel();
+                canceledActiveJobForModel = true;
+            }
+
+            var node = pendingQueue.First;
+            while (node is not null)
+            {
+                var next = node.Next;
+                if (string.Equals(node.Value.ModelId, spec.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    node.Value.Cts.Cancel();
+                    pendingQueue.Remove(node);
+                    PublishProgress(new SeparationJobProgress(node.Value.SongId, node.Value.SongTitle, node.Value.ModelId,
+                        SeparationJobStage.Canceled, 0, "已取消（模型已删除）", node.Value.IsPreSeparation));
+                }
+                node = next;
+            }
+        }
+
+        if (pendingDownload is not null)
+        {
+            try { await pendingDownload.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
+            catch { /* Ignore cancellation/failure while releasing file handle. */ }
+        }
+
+        if (canceledActiveJobForModel)
+        {
+            long deadline = Environment.TickCount64 + 1500;
+            while (Environment.TickCount64 < deadline)
+            {
+                bool stillRunning;
+                lock (stateLock)
+                    stillRunning = currentJob is not null && string.Equals(currentJob.ModelId, spec.Id, StringComparison.OrdinalIgnoreCase);
+                if (!stillRunning) break;
+                await Task.Delay(50).ConfigureAwait(false);
+            }
+        }
+
+        // Release any open ONNX Runtime handle held by the worker subprocess or fallback separator.
+        workerClient.ShutdownWorkerIfRunning();
+        inProcessFallbackSeparator?.Dispose();
+        inProcessFallbackSeparator = null;
+
+        if (!downloader.DeleteModelFiles(spec, out string? deleteError))
+            return (false, deleteError, SelectedModelId, 0, 0);
+
+        modelDownloadStates.TryRemove(spec.Id, out _);
+
+        int deletedCacheCount = 0;
+        int skippedCacheCount = 0;
+        if (alsoDeleteModelCaches)
+        {
+            var (_, delCount, skipCount) = cacheStore.ClearByModel(spec.Id, protectedCachePath);
+            deletedCacheCount = delCount;
+            skippedCacheCount = skipCount;
+            CacheChanged?.Invoke();
+        }
+
+        var remainingDownloaded = SeparationModelCatalog.All
+            .Where(m => !string.Equals(m.Id, spec.Id, StringComparison.OrdinalIgnoreCase) && downloader.IsModelPresentQuick(m))
+            .Select(m => m.Id)
+            .ToList();
+
+        string nextModelId = SeparationModelCatalog.ResolveFallbackModelAfterDelete(spec.Id, SelectedModelId, remainingDownloaded);
+        SelectedModelId = nextModelId;
+
+        PublishModelDownloadState(new ModelDownloadState(spec.Id, ModelDownloadStage.Idle, 0, spec.ExpectedBytes, "", "未下载"));
+        ModelsChanged?.Invoke();
+        return (true, null, nextModelId, deletedCacheCount, skippedCacheCount);
+    }
+
+    private Task<string> EnsureModelReadyCoordinatedAsync(
+        SeparationModelSpec spec,
+        bool isStandalone,
+        Action<ModelDownloadProgress>? onJobDownloadProgress,
+        CancellationToken ct)
+    {
+        ActiveModelDownload entry;
+        bool startedNew = false;
+
+        lock (stateLock)
+        {
+            if (activeModelDownloads.TryGetValue(spec.Id, out var existing) && existing.Task is not null && !existing.Task.IsCompleted)
+            {
+                entry = existing;
+                if (isStandalone) entry.IsStandalone = true;
+                else entry.JobWaiterCount++;
+            }
+            else
+            {
+                entry = new ActiveModelDownload(spec.Id, isStandalone);
+                if (!isStandalone) entry.JobWaiterCount = 1;
+                activeModelDownloads[spec.Id] = entry;
+                startedNew = true;
+            }
+        }
+
+        if (startedNew)
+        {
+            long initialPartial = downloader.GetPartialDownloadBytes(spec);
+            PublishModelDownloadState(new ModelDownloadState(
+                spec.Id,
+                ModelDownloadStage.Downloading,
+                initialPartial,
+                spec.ExpectedBytes,
+                "",
+                initialPartial > 0
+                    ? $"继续下载 {initialPartial / (1024.0 * 1024.0):F1}/{spec.SizeMb:F1} MB…"
+                    : $"正在连接镜像下载 {spec.ShortLabel}…"));
+
+            entry.Task = Task.Run(async () =>
+            {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(coordinatorCts.Token, entry.Cts.Token);
+                var progress = new Progress<ModelDownloadProgress>(p =>
+                {
+                    if (p.IsVerifying)
+                    {
+                        PublishModelDownloadState(new ModelDownloadState(
+                            spec.Id, ModelDownloadStage.Verifying, p.TotalBytes, p.TotalBytes, p.MirrorHost,
+                            $"正在校验 SHA-256… · {p.MirrorHost}"));
+                    }
+                    else
+                    {
+                        double pct = p.TotalBytes > 0 ? Math.Clamp((double)p.DownloadedBytes / p.TotalBytes, 0, 1) : 0;
+                        double dlMb = p.DownloadedBytes / (1024.0 * 1024.0);
+                        double totMb = p.TotalBytes / (1024.0 * 1024.0);
+                        PublishModelDownloadState(new ModelDownloadState(
+                            spec.Id, ModelDownloadStage.Downloading, p.DownloadedBytes, p.TotalBytes, p.MirrorHost,
+                            $"下载中 {dlMb:F1}/{totMb:F1} MB ({pct * 100:F0}%) · {p.MirrorHost}"));
+                    }
+                });
+
+                try
+                {
+                    string path = await downloader.EnsureModelReadyAsync(spec, progress, linked.Token).ConfigureAwait(false);
+                    PublishModelDownloadState(new ModelDownloadState(
+                        spec.Id, ModelDownloadStage.Completed, spec.ExpectedBytes, spec.ExpectedBytes, "", "已就绪"));
+                    ModelsChanged?.Invoke();
+                    return path;
+                }
+                catch (OperationCanceledException)
+                {
+                    long partial = downloader.GetPartialDownloadBytes(spec);
+                    string cancelMsg = partial > 0
+                        ? $"已取消（保留 {partial / (1024.0 * 1024.0):F1} MB 断点，可继续下载）"
+                        : "已取消下载";
+                    PublishModelDownloadState(new ModelDownloadState(
+                        spec.Id, ModelDownloadStage.Canceled, partial, spec.ExpectedBytes, "", cancelMsg));
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    PublishModelDownloadState(new ModelDownloadState(
+                        spec.Id, ModelDownloadStage.Failed, 0, spec.ExpectedBytes, "", $"下载失败：{ex.Message}", ErrorMessage: ex.Message));
+                    throw;
+                }
+                finally
+                {
+                    lock (stateLock)
+                    {
+                        if (activeModelDownloads.TryGetValue(spec.Id, out var cur) && ReferenceEquals(cur, entry))
+                            activeModelDownloads.Remove(spec.Id);
+                    }
+                    entry.Cts.Dispose();
+                }
+            });
+        }
+
+        return AwaitSharedDownloadAsync(entry, spec, isStandalone, onJobDownloadProgress, ct);
+    }
+
+    private async Task<string> AwaitSharedDownloadAsync(
+        ActiveModelDownload entry,
+        SeparationModelSpec spec,
+        bool isStandalone,
+        Action<ModelDownloadProgress>? onJobDownloadProgress,
+        CancellationToken ct)
+    {
+        Action<ModelDownloadState>? relay = null;
+        if (onJobDownloadProgress is not null)
+        {
+            relay = state =>
+            {
+                if (!string.Equals(state.ModelId, spec.Id, StringComparison.OrdinalIgnoreCase)) return;
+                if (state.Stage is ModelDownloadStage.Downloading or ModelDownloadStage.Verifying)
+                {
+                    onJobDownloadProgress(new ModelDownloadProgress(
+                        state.DownloadedBytes,
+                        state.TotalBytes > 0 ? state.TotalBytes : spec.ExpectedBytes,
+                        state.MirrorHost,
+                        state.Stage == ModelDownloadStage.Verifying));
+                }
+            };
+            ModelDownloadStateChanged += relay;
+        }
+
+        try
+        {
+            if (isStandalone || !ct.CanBeCanceled)
+                return await entry.Task!.ConfigureAwait(false);
+
+            using var reg = ct.Register(() =>
+            {
+                lock (stateLock)
+                {
+                    if (activeModelDownloads.TryGetValue(spec.Id, out var cur)
+                        && ReferenceEquals(cur, entry)
+                        && !entry.IsStandalone
+                        && entry.JobWaiterCount <= 1)
+                    {
+                        entry.Cts.Cancel();
+                    }
+                }
+            });
+            return await entry.Task!.WaitAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (relay is not null)
+                ModelDownloadStateChanged -= relay;
+            if (!isStandalone)
+            {
+                lock (stateLock)
+                {
+                    if (entry.JobWaiterCount > 0) entry.JobWaiterCount--;
+                }
+            }
+        }
+    }
+
+    private void PublishModelDownloadState(ModelDownloadState state)
+    {
+        modelDownloadStates[state.ModelId] = state;
+        ModelDownloadStateChanged?.Invoke(state);
     }
 
     public SeparatedCacheHit? LookupCache(string? mediaPath, string? preferredModelId = null)
@@ -371,25 +705,35 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
                 return;
             }
 
-            // 2. Ensure ONNX weight is downloaded and SHA-256 verified.
+            // 2. Ensure ONNX weight is downloaded and SHA-256 verified (shared with standalone model downloads).
             string modelPath;
-            if (!downloader.IsModelPresentQuick(spec))
+            if (downloader.IsModelPresentQuick(spec))
+            {
+                modelPath = await downloader.EnsureModelReadyAsync(spec, progress: null, ct).ConfigureAwait(false);
+            }
+            else
             {
                 PublishProgress(new SeparationJobProgress(job.SongId, job.SongTitle, spec.Id,
                     SeparationJobStage.DownloadingModel, 0.03, $"正在下载模型 {spec.ShortLabel}…", job.IsPreSeparation));
+                modelPath = await EnsureModelReadyCoordinatedAsync(
+                    spec,
+                    isStandalone: false,
+                    onJobDownloadProgress: p =>
+                    {
+                        double dlPct = p.TotalBytes > 0 ? Math.Clamp((double)p.DownloadedBytes / p.TotalBytes, 0, 1) : 0;
+                        double dlMb = p.DownloadedBytes / (1024.0 * 1024.0);
+                        double totMb = p.TotalBytes / (1024.0 * 1024.0);
+                        string status = p.IsVerifying
+                            ? $"正在校验模型 SHA-256… · {p.MirrorHost}"
+                            : $"下载模型 {dlMb:F1}/{totMb:F1} MB ({dlPct * 100:F0}%) · {p.MirrorHost}";
+                        PublishProgress(new SeparationJobProgress(job.SongId, job.SongTitle, spec.Id,
+                            SeparationJobStage.DownloadingModel,
+                            0.03 + dlPct * 0.17,
+                            status,
+                            job.IsPreSeparation));
+                    },
+                    ct).ConfigureAwait(false);
             }
-            var dlProgress = new Progress<ModelDownloadProgress>(p =>
-            {
-                double dlPct = p.TotalBytes > 0 ? Math.Clamp((double)p.DownloadedBytes / p.TotalBytes, 0, 1) : 0;
-                double dlMb = p.DownloadedBytes / (1024.0 * 1024.0);
-                double totMb = p.TotalBytes / (1024.0 * 1024.0);
-                PublishProgress(new SeparationJobProgress(job.SongId, job.SongTitle, spec.Id,
-                    SeparationJobStage.DownloadingModel,
-                    0.03 + dlPct * 0.17,
-                    $"下载模型 {dlMb:F1}/{totMb:F1} MB ({dlPct * 100:F0}%) · {p.MirrorHost}",
-                    job.IsPreSeparation));
-            });
-            modelPath = await downloader.EnsureModelReadyAsync(spec, dlProgress, ct).ConfigureAwait(false);
 
             // 3–5. Decode -> Separate -> Encode FLAC in an isolated low-priority worker subprocess
             // so heavy LOH / Gen2 GC pauses never stall the main process's real-time WASAPI audio thread.
@@ -565,6 +909,10 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
             currentJob?.Cts.Cancel();
             foreach (var p in pendingQueue) p.Cts.Cancel();
             pendingQueue.Clear();
+            foreach (var dl in activeModelDownloads.Values)
+            {
+                try { dl.Cts.Cancel(); } catch { }
+            }
         }
         wakeSignal.Release();
         try { workerTask.Wait(TimeSpan.FromSeconds(2)); }

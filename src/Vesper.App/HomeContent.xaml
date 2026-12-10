@@ -108,7 +108,7 @@
               <RowDefinition x:Name="HomeBodyRow1" Height="0"/>
             </Grid.RowDefinitions>
 
-            <!-- 左侧：Win11 设置风格原生纵向列表（2 组 7 条） -->
+            <!-- 左侧：Win11 设置风格原生纵向列表（调音 / AI 伴奏 / 音频） -->
             <StackPanel
                 x:Name="ControlsDeckGrid"
                 Grid.Row="0"
@@ -585,7 +585,171 @@
                 </Border>
               </StackPanel>
 
-              <!-- 分组 2：音频 -->
+              <!-- 分组 2：AI 伴奏 -->
+              <StackPanel x:Name="AiAccompanimentGroupPanel" Spacing="4">
+                <Grid x:Name="AiAccompanimentGroupHeader" Margin="4,0,4,4" MinHeight="28" ColumnSpacing="8">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock
+                      x:Name="AiAccompanimentGroupTitle"
+                      Grid.Column="0"
+                      Text="AI 伴奏"
+                      Style="{StaticResource BodyStrongTextBlockStyle}"
+                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                      VerticalAlignment="Center"/>
+                  <Button
+                      x:Name="HomeManageModelsButton"
+                      Grid.Column="1"
+                      Style="{StaticResource SubtleButtonStyle}"
+                      Height="30"
+                      Padding="10,0"
+                      CornerRadius="4"
+                      VerticalAlignment="Center"
+                      Click="OnHomeManageModelsClicked"
+                      ToolTipService.ToolTip="管理模型"
+                      AutomationProperties.Name="打开 AI 模型管理">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <TextBlock x:Name="HomeManageModelsText" Text="管理模型" FontSize="12.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                      <FontIcon x:Name="HomeManageModelsChevron" Glyph="&#xE76C;" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </Button>
+                </Grid>
+
+                <!-- AI-1. 伴奏模型（选择 + 一键下载/取消/已就绪 + 下载进度子行） -->
+                <Border x:Name="AiModelBorder" Style="{StaticResource BentoSlotCardStyle}">
+                  <Grid>
+                    <Border x:Name="AiModelHoverLayer" Style="{StaticResource ListRowHoverOverlayStyle}"/>
+                    <Grid x:Name="AiModelCard" Background="Transparent">
+                      <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                      </Grid.RowDefinitions>
+
+                      <Grid x:Name="AiModelMainRow" Grid.Row="0" Padding="18,12" ColumnSpacing="16" MinHeight="58">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*" MinWidth="96"/>
+                          <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                          <FontIcon x:Name="AiModelHeaderIcon" Glyph="&#xE950;" FontSize="15" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                          <TextBlock x:Name="AiModelHeaderTitle" Text="伴奏模型" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                        </StackPanel>
+                        <Grid x:Name="AiModelBodyGrid" Grid.Column="1" Width="320" ColumnSpacing="10" VerticalAlignment="Center">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                          </Grid.ColumnDefinitions>
+                          <ComboBox
+                              x:Name="HomeAiModelBox"
+                              Grid.Column="0"
+                              HorizontalAlignment="Stretch"
+                              VerticalAlignment="Center"
+                              VerticalContentAlignment="Center"
+                              SelectionChanged="OnHomeAiModelChanged"
+                              AutomationProperties.Name="离线 AI 伴奏模型"/>
+                          <Button
+                              x:Name="HomeAiModelActionButton"
+                              Grid.Column="1"
+                              Width="104"
+                              Height="32"
+                              Style="{StaticResource AudioStatusButtonStyle}"
+                              Click="OnHomeAiModelActionClicked"
+                              ToolTipService.ToolTip="伴奏模型状态"
+                              AutomationProperties.Name="下载或管理伴奏模型">
+                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                              <FontIcon x:Name="HomeAiModelActionIcon" Glyph="&#xE896;" FontSize="12" VerticalAlignment="Center"/>
+                              <TextBlock x:Name="HomeAiModelActionText" Text="下载" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxLines="1"/>
+                            </StackPanel>
+                          </Button>
+                        </Grid>
+                      </Grid>
+
+                      <Border
+                          x:Name="AiModelProgressDivider"
+                          Grid.Row="1"
+                          Height="1"
+                          Background="{ThemeResource CardStrokeColorDefaultBrush}"
+                          Opacity="0.7"
+                          Visibility="Collapsed"/>
+
+                      <Border
+                          x:Name="AiModelDownloadPanel"
+                          Grid.Row="2"
+                          Padding="18,10"
+                          CornerRadius="0,0,7,7"
+                          Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                          Visibility="Collapsed">
+                        <StackPanel Spacing="6">
+                          <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="*"/>
+                              <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                x:Name="HomeAiDownloadStatusText"
+                                Grid.Column="0"
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextTrimming="CharacterEllipsis"
+                                MaxLines="1"
+                                VerticalAlignment="Center"/>
+                            <TextBlock
+                                x:Name="HomeAiDownloadPercentText"
+                                Grid.Column="1"
+                                FontSize="12"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Typography.NumeralAlignment="Tabular"
+                                VerticalAlignment="Center"/>
+                          </Grid>
+                          <ProgressBar
+                              x:Name="HomeAiDownloadBar"
+                              Minimum="0"
+                              Maximum="100"
+                              Value="0"
+                              Height="5"
+                              AutomationProperties.Name="AI 模型下载进度"/>
+                        </StackPanel>
+                      </Border>
+                    </Grid>
+                  </Grid>
+                </Border>
+
+                <!-- AI-2. 入队自动预分离 -->
+                <Border x:Name="AiAutoPreSepBorder" Style="{StaticResource BentoSlotCardStyle}">
+                  <Grid>
+                    <Border x:Name="AiAutoPreSepHoverLayer" Style="{StaticResource ListRowHoverOverlayStyle}"/>
+                    <Grid x:Name="AiAutoPreSepCard" Background="Transparent" Padding="18,12" ColumnSpacing="16" MinHeight="58">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" MinWidth="96"/>
+                        <ColumnDefinition Width="Auto"/>
+                      </Grid.ColumnDefinitions>
+                      <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                        <FontIcon x:Name="AiAutoPreSepIcon" Glyph="&#xE945;" FontSize="15" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                          <TextBlock x:Name="AiAutoPreSepTitle" Text="入队自动预分离" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                          <TextBlock x:Name="AiAutoPreSepHint" Text="仅手动按需分离" FontSize="11.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                        </StackPanel>
+                      </StackPanel>
+                      <ToggleSwitch
+                          x:Name="HomeAutoPreSeparateSwitch"
+                          Grid.Column="1"
+                          MinWidth="0"
+                          Padding="0"
+                          OnContent=""
+                          OffContent=""
+                          VerticalAlignment="Center"
+                          Toggled="OnHomeAutoPreSeparateToggled"
+                          AutomationProperties.Name="入队自动预分离待播歌曲"/>
+                    </Grid>
+                  </Grid>
+                </Border>
+              </StackPanel>
+
+              <!-- 分组 3：音频 -->
               <StackPanel x:Name="AudioGroupPanel" Spacing="4">
                 <Grid x:Name="AudioGroupHeader" Margin="4,0,4,4" MinHeight="28" ColumnSpacing="8">
                   <Grid.ColumnDefinitions>

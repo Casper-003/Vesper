@@ -429,6 +429,145 @@ public sealed class SeparatedCacheStore
         }
     }
 
+    public (long TotalBytes, int FileCount) GetUsageStatsForModel(string modelId)
+    {
+        if (string.IsNullOrWhiteSpace(modelId)) return (0, 0);
+        string safeModel = SanitizeModelId(modelId);
+        string expectedSuffix = $"_{safeModel}.flac";
+
+        lock (gate)
+        {
+            PruneMissingEntriesLocked();
+            long total = 0;
+            int count = 0;
+            var countedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var entry in index.Entries)
+            {
+                if (!string.Equals(entry.ModelId, modelId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!TryResolveOwnedCachePath(cacheDirectory, entry.FileName, out string full))
+                    continue;
+                if (IsValidFlacFile(full, out long size))
+                {
+                    entry.SizeBytes = size;
+                    total += size;
+                    count++;
+                    countedNames.Add(entry.FileName);
+                }
+            }
+
+            if (Directory.Exists(cacheDirectory))
+            {
+                foreach (string file in Directory.EnumerateFiles(cacheDirectory, "*.flac", SearchOption.TopDirectoryOnly))
+                {
+                    string name = Path.GetFileName(file);
+                    if (countedNames.Contains(name)) continue;
+                    if (!IsOwnedCacheFlacFileName(name) || !name.EndsWith(expectedSuffix, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (IsValidFlacFile(file, out long size))
+                    {
+                        total += size;
+                        count++;
+                    }
+                }
+            }
+
+            return (total, count);
+        }
+    }
+
+    public (long FreedBytes, int DeletedCount, int SkippedLockedCount) ClearByModel(string modelId, string? protectedFilePath = null)
+    {
+        if (string.IsNullOrWhiteSpace(modelId)) return (0, 0, 0);
+        string? protectedFull = string.IsNullOrWhiteSpace(protectedFilePath) ? null : Path.GetFullPath(protectedFilePath);
+        string safeModel = SanitizeModelId(modelId);
+        string expectedSuffix = $"_{safeModel}.flac";
+
+        lock (gate)
+        {
+            long freed = 0;
+            int deleted = 0;
+            int skipped = 0;
+            bool changed = false;
+
+            foreach (var entry in index.Entries.ToList())
+            {
+                if (!string.Equals(entry.ModelId, modelId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (!TryResolveOwnedCachePath(cacheDirectory, entry.FileName, out string full))
+                {
+                    index.Entries.Remove(entry);
+                    changed = true;
+                    continue;
+                }
+                if (protectedFull is not null && string.Equals(full, protectedFull, StringComparison.OrdinalIgnoreCase))
+                {
+                    skipped++;
+                    continue;
+                }
+                if (!File.Exists(full))
+                {
+                    index.Entries.Remove(entry);
+                    changed = true;
+                    continue;
+                }
+
+                long len = new FileInfo(full).Length;
+                if (TryDeleteFile(full))
+                {
+                    freed += len;
+                    deleted++;
+                    index.Entries.Remove(entry);
+                    changed = true;
+                }
+                else
+                {
+                    skipped++;
+                }
+            }
+
+            if (Directory.Exists(cacheDirectory))
+            {
+                foreach (string file in Directory.EnumerateFiles(cacheDirectory, "*.flac", SearchOption.TopDirectoryOnly))
+                {
+                    string name = Path.GetFileName(file);
+                    if (!IsOwnedCacheFlacFileName(name) || !name.EndsWith(expectedSuffix, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    string full = Path.GetFullPath(file);
+                    if (protectedFull is not null && string.Equals(full, protectedFull, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!index.Entries.Any(e => string.Equals(e.FileName, name, StringComparison.OrdinalIgnoreCase)))
+                            skipped++;
+                        continue;
+                    }
+                    long len = new FileInfo(full).Length;
+                    if (TryDeleteFile(full))
+                    {
+                        freed += len;
+                        deleted++;
+                    }
+                    else
+                    {
+                        skipped++;
+                    }
+                }
+            }
+
+            if (index.Entries.Count == 0 && index.FileFingerprints.Count > 0)
+            {
+                index.FileFingerprints.Clear();
+                changed = true;
+            }
+
+            if (changed)
+                SaveIndexLocked();
+
+            return (freed, deleted, skipped);
+        }
+    }
+
     public (long FreedBytes, int DeletedCount) EnforceLruLimit(long maxBytes, string? protectedFilePath = null)
     {
         if (maxBytes <= 0) return (0, 0);

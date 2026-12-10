@@ -9,7 +9,8 @@ namespace Vesper.App.Audio;
 internal sealed record ModelDownloadProgress(
     long DownloadedBytes,
     long TotalBytes,
-    string MirrorHost);
+    string MirrorHost,
+    bool IsVerifying = false);
 
 internal sealed class SeparationModelDownloader : IDisposable
 {
@@ -70,6 +71,43 @@ internal sealed class SeparationModelDownloader : IDisposable
         }
         catch (IOException) { return false; }
         catch (UnauthorizedAccessException) { return false; }
+    }
+
+    public long GetPartialDownloadBytes(SeparationModelSpec spec)
+    {
+        try
+        {
+            var info = new FileInfo(GetModelPath(spec) + ".part");
+            return info.Exists && info.Length > 0 && info.Length < spec.ExpectedBytes ? info.Length : 0;
+        }
+        catch (IOException) { return 0; }
+        catch (UnauthorizedAccessException) { return 0; }
+    }
+
+    public bool DeleteModelFiles(SeparationModelSpec spec, out string? errorMessage)
+    {
+        errorMessage = null;
+        string targetPath = GetModelPath(spec);
+        string tempPath = targetPath + ".part";
+        string mirrorMarkerPath = tempPath + ".mirror";
+
+        verifiedSessionHashes.TryRemove(targetPath, out _);
+        DeleteFileBestEffort(tempPath);
+        DeleteFileBestEffort(mirrorMarkerPath);
+
+        if (!File.Exists(targetPath))
+            return true;
+
+        try
+        {
+            File.Delete(targetPath);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            errorMessage = $"无法删除模型文件 {spec.FileName}（可能正被占用）：{ex.Message}";
+            return false;
+        }
     }
 
     public async Task<string> EnsureModelReadyAsync(
@@ -198,6 +236,8 @@ internal sealed class SeparationModelDownloader : IDisposable
                     throw new InvalidDataException($"下载模型大小不匹配（实际 {partInfo.Length} 字节，预期 {spec.ExpectedBytes} 字节）。");
                 }
 
+                string shortHost = host.Replace("https://", "", StringComparison.OrdinalIgnoreCase);
+                progress?.Report(new ModelDownloadProgress(spec.ExpectedBytes, spec.ExpectedBytes, shortHost, IsVerifying: true));
                 string sha = await ComputeSha256Async(tempPath, ct).ConfigureAwait(false);
                 if (!string.Equals(sha, spec.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
                 {

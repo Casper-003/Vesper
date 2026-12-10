@@ -89,6 +89,12 @@ public sealed partial class MainWindow
         singingView.GenerateAiAccompanimentRequested += OnDrawerGenerateAiAccompanimentRequested;
         singingView.CancelAiAccompanimentRequested += OnDrawerCancelAiAccompanimentRequested;
         singingView.SwitchToAiAccompanimentRequested += OnDrawerSwitchToAiAccompanimentRequested;
+        singingView.OpenModelManagerRequested += () =>
+        {
+            if (closed || singingExitPrompt) return;
+            ReturnToBrowsing();
+            NavigateToModelManager();
+        };
         singingView.QueuePlayEntryRequested += OnDrawerQueuePlayEntryRequested;
         singingView.QueueInsertNextRequested += OnDrawerQueueInsertNextRequested;
         singingView.QueueReorderRequested += OnDrawerQueueReorderRequested;

@@ -143,8 +143,8 @@
         <Grid Margin="-2,0" ColumnSpacing="8" Background="Transparent">
           <Grid.ColumnDefinitions><ColumnDefinition Width="20"/><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <TextBlock Text="{x:Bind Number, Mode=OneWay}" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-          <Button Grid.Column="1" Width="48" Height="48" Padding="0" Click="OnQueueOpenDetails" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="详情" AutomationProperties.Name="查看歌曲详情">
-            <Border Width="48" Height="48" CornerRadius="4" Background="{ThemeResource ControlFillColorSecondaryBrush}"><Grid>
+          <Button Grid.Column="1" Width="48" Height="48" Padding="0" BorderThickness="0" CornerRadius="4" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Click="OnQueueOpenDetails" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="详情" AutomationProperties.Name="查看歌曲详情">
+            <Border CornerRadius="4" Background="{ThemeResource ControlFillColorSecondaryBrush}"><Grid>
               <FontIcon Glyph="&#xE93C;" FontSize="22" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Visibility="{x:Bind HasNoCover, Mode=OneWay}"/>
               <Image Source="{Binding Cover}" Stretch="UniformToFill" Visibility="{x:Bind HasCover, Mode=OneWay}"/>
             </Grid></Border>
@@ -447,7 +447,16 @@
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="560"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <Border Style="{StaticResource ShellCardStyle}" Padding="16,14" HorizontalAlignment="Stretch">
               <StackPanel Spacing="10">
-                <TextBlock Text="离线分离模型" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                <Grid ColumnSpacing="12">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <TextBlock Text="离线分离模型" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center"/>
+                  <Button x:Name="SettingsManageModelsButton" Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Padding="10,4" Click="OnSettingsManageModelsClicked" ToolTipService.ToolTip="下载、切换或删除离线 AI 模型" AutomationProperties.Name="管理 AI 模型">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <TextBlock Text="管理 AI 模型" FontSize="12.5"/>
+                      <FontIcon Glyph="&#xE76C;" FontSize="11"/>
+                    </StackPanel>
+                  </Button>
+                </Grid>
                 <ComboBox x:Name="SettingsSeparationModelCombo" HorizontalAlignment="Stretch" SelectionChanged="OnSettingsSeparationModelChanged" AutomationProperties.Name="离线 AI 伴奏分离模型">
                   <ComboBoxItem Content="UVR_MDXNET_KARA_2 — KTV 留和声（默认，约 50 MB）" Tag="kara_2"/>
                   <ComboBoxItem Content="UVR-MDX-NET-Inst_HQ_4 — 纯净伴奏（约 56 MB）" Tag="inst_hq_4"/>

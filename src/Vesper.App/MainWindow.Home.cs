@@ -13,12 +13,18 @@ public sealed partial class MainWindow
         HomeSections.ToggleSingingPauseRequested += OnHomeToggleSingingPauseRequested;
         HomeSections.AudioDiagnosticsRequested += OnHomeAudioDiagnosticsRequested;
         HomeSections.AddFolderRequested += OnHomeAddFolderRequested;
+        HomeSections.AiModelSelected += OnHomeAiModelSelected;
+        HomeSections.AiModelDownloadRequested += OnHomeAiModelDownloadRequested;
+        HomeSections.AiModelDownloadCancelRequested += OnHomeAiModelDownloadCancelRequested;
+        HomeSections.ManageModelsRequested += OnHomeManageModelsRequested;
+        HomeSections.AutoPreSeparateToggled += OnHomeAutoPreSeparateToggled;
         viewModel.PropertyChanged += OnHomeLibraryPropertyChanged;
         viewModel.Directories.CollectionChanged += OnHomeDirectoriesChanged;
         HomePage.Loaded += (_, _) =>
         {
             UpdateHomeConsoleActiveState();
             UpdateHomeEmptyLibraryGuide();
+            RefreshHomeAiAccompanimentUi();
         };
         HomePage.Unloaded += (_, _) => UpdateHomeConsoleActiveState();
         Closed += (_, _) =>
@@ -27,6 +33,11 @@ public sealed partial class MainWindow
             HomeSections.ToggleSingingPauseRequested -= OnHomeToggleSingingPauseRequested;
             HomeSections.AudioDiagnosticsRequested -= OnHomeAudioDiagnosticsRequested;
             HomeSections.AddFolderRequested -= OnHomeAddFolderRequested;
+            HomeSections.AiModelSelected -= OnHomeAiModelSelected;
+            HomeSections.AiModelDownloadRequested -= OnHomeAiModelDownloadRequested;
+            HomeSections.AiModelDownloadCancelRequested -= OnHomeAiModelDownloadCancelRequested;
+            HomeSections.ManageModelsRequested -= OnHomeManageModelsRequested;
+            HomeSections.AutoPreSeparateToggled -= OnHomeAutoPreSeparateToggled;
             viewModel.PropertyChanged -= OnHomeLibraryPropertyChanged;
             viewModel.Directories.CollectionChanged -= OnHomeDirectoriesChanged;
             HomeSections.SetActive(false);
@@ -34,6 +45,7 @@ public sealed partial class MainWindow
         };
         UpdateHomeConsoleActiveState();
         UpdateHomeEmptyLibraryGuide();
+        RefreshHomeAiAccompanimentUi();
     }
 
     private void OnHomeLibraryPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -63,6 +75,36 @@ public sealed partial class MainWindow
     {
         if (closed) return;
         OnAddFolder(HomeSections, new RoutedEventArgs());
+    }
+
+    private void OnHomeAiModelSelected(string modelId)
+    {
+        if (closed) return;
+        SelectSeparationModel(modelId);
+    }
+
+    private void OnHomeAiModelDownloadRequested(string modelId)
+    {
+        if (closed) return;
+        StartStandaloneModelDownload(modelId);
+    }
+
+    private void OnHomeAiModelDownloadCancelRequested(string modelId)
+    {
+        if (closed) return;
+        CancelStandaloneModelDownload(modelId);
+    }
+
+    private void OnHomeManageModelsRequested()
+    {
+        if (closed) return;
+        NavigateToModelManager();
+    }
+
+    private void OnHomeAutoPreSeparateToggled(bool enabled)
+    {
+        if (closed) return;
+        SetAutoPreSeparateNextSong(enabled);
     }
 
     private void OnHomeAudioDiagnosticsRequested()

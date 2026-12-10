@@ -174,6 +174,7 @@ internal sealed partial class SingingView
 
     private readonly TextBlock aiStatusText = new() { FontSize = 11.5, Foreground = new SolidColorBrush(MixerSecondaryTextColor), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 2, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button generateAiButton = new() { Content = "一键生成伴奏", FontSize = 11.5, Padding = new Thickness(9, 4, 9, 4), MinHeight = 0, CornerRadius = new CornerRadius(5) };
+    private readonly Button manageModelsButton = new() { Content = "管理模型", FontSize = 11.5, Padding = new Thickness(8, 4, 8, 4), MinHeight = 0, CornerRadius = new CornerRadius(5) };
     private readonly Button switchToAiButton = new() { Content = "切至 AI 伴奏", FontSize = 11.5, Padding = new Thickness(8, 4, 8, 4), MinHeight = 0, CornerRadius = new CornerRadius(5), Visibility = Visibility.Collapsed };
     private readonly Button regenerateAiButton = new() { Content = "用当前模型重新生成", FontSize = 11.5, Padding = new Thickness(8, 4, 8, 4), MinHeight = 0, CornerRadius = new CornerRadius(5), Visibility = Visibility.Collapsed };
     private readonly Border inlineDownloadConfirmPanel = new()
@@ -387,6 +388,7 @@ internal sealed partial class SingingView
     public event Action<bool>? GenerateAiAccompanimentRequested;
     public event Action? CancelAiAccompanimentRequested;
     public event Action? SwitchToAiAccompanimentRequested;
+    public event Action? OpenModelManagerRequested;
 
     private void InitializeDrawerOverlay()
     {
@@ -775,6 +777,7 @@ internal sealed partial class SingingView
             associateInstrumentalButton.Style = subtleStyle;
             clearInstrumentalButton.Style = subtleStyle;
             generateAiButton.Style = subtleStyle;
+            manageModelsButton.Style = subtleStyle;
             switchToAiButton.Style = subtleStyle;
             regenerateAiButton.Style = subtleStyle;
             cancelDownloadConfirmButton.Style = subtleStyle;
@@ -797,6 +800,7 @@ internal sealed partial class SingingView
         }
 
         generateAiButton.Click += (_, _) => TriggerAiGeneration(forceRegen: false);
+        manageModelsButton.Click += (_, _) => { Interact(); OpenModelManagerRequested?.Invoke(); };
         regenerateAiButton.Click += (_, _) => TriggerAiGeneration(forceRegen: true);
         switchToAiButton.Click += (_, _) => { Interact(); SwitchToAiAccompanimentRequested?.Invoke(); };
         confirmDownloadAiButton.Click += (_, _) =>
@@ -823,6 +827,7 @@ internal sealed partial class SingingView
         aiButtonsStack.Children.Add(switchToAiButton);
         aiButtonsStack.Children.Add(regenerateAiButton);
         aiButtonsStack.Children.Add(generateAiButton);
+        aiButtonsStack.Children.Add(manageModelsButton);
         Grid.SetColumn(aiButtonsStack, 1);
         aiActionRow.Children.Add(aiButtonsStack);
         accompBody.Children.Add(aiActionRow);

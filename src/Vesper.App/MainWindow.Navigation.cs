@@ -18,8 +18,11 @@ public sealed partial class MainWindow
     private int? pendingBrowserCardVerticalDirection;
     private int lastBrowserCardVerticalDirection;
 
+    internal const string ModelManagerPageKey = "模型管理";
+
     private static bool IsDetailRequest(ShellNavigationRequest? request) =>
-        request is { SongId: not null } or { EntityId: not null };
+        request is { SongId: not null } or { EntityId: not null }
+        || string.Equals(request?.Key, ModelManagerPageKey, StringComparison.Ordinal);
 
     private static int RootPageRank(string key) => key switch
     {
