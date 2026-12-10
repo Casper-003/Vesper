@@ -19,12 +19,14 @@ namespace Vesper.App;
 
 internal enum SingingDrawerTab
 {
-    Tuning = 0,
-    Lyrics = 1,
-    Settings = 2
+    Queue = 0,
+    Tuning = 1,
+    Lyrics = 2,
+    Settings = 3
 }
 
 internal sealed record SingingToolbarShortcuts(
+    bool ShowQueue = true,
     bool ShowAccompaniment = true,
     bool ShowKeyShift = false,
     bool ShowLyrics = true,
@@ -93,12 +95,14 @@ internal sealed partial class SingingView
 
     private readonly record struct PivotTab(Button Button, TextBlock Label, Border Indicator);
 
+    private readonly PivotTab queueTab = CreatePivotTab("待播");
     private readonly PivotTab tuningTab = CreatePivotTab("调音");
     private readonly PivotTab lyricsTab = CreatePivotTab("歌词与效果");
     private readonly PivotTab settingsTab = CreatePivotTab("设置");
-    private readonly StackPanel tabStrip = new() { Orientation = Orientation.Horizontal, Spacing = 14, VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel tabStrip = new() { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button closeDrawerButton = CreateDrawerHeaderIconButton("\uE711", "关闭面板");
 
+    private readonly CheckBox shortcutQueueCheck = new() { Content = "待播列表", IsChecked = true };
     private readonly CheckBox shortcutAccompanimentCheck = new() { Content = "原/伴唱", IsChecked = true };
     private readonly CheckBox shortcutKeyShiftCheck = new() { Content = "升降调", IsChecked = false };
     private readonly CheckBox shortcutLyricsCheck = new() { Content = "歌词与效果", IsChecked = true };
@@ -170,6 +174,7 @@ internal sealed partial class SingingView
 
     private readonly TextBlock aiStatusText = new() { FontSize = 11.5, Foreground = new SolidColorBrush(MixerSecondaryTextColor), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 2, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button generateAiButton = new() { Content = "一键生成伴奏", FontSize = 11.5, Padding = new Thickness(9, 4, 9, 4), MinHeight = 0, CornerRadius = new CornerRadius(5) };
+    private readonly Button manageModelsButton = new() { Content = "管理模型", FontSize = 11.5, Padding = new Thickness(8, 4, 8, 4), MinHeight = 0, CornerRadius = new CornerRadius(5) };
     private readonly Button switchToAiButton = new() { Content = "切至 AI 伴奏", FontSize = 11.5, Padding = new Thickness(8, 4, 8, 4), MinHeight = 0, CornerRadius = new CornerRadius(5), Visibility = Visibility.Collapsed };
     private readonly Button regenerateAiButton = new() { Content = "用当前模型重新生成", FontSize = 11.5, Padding = new Thickness(8, 4, 8, 4), MinHeight = 0, CornerRadius = new CornerRadius(5), Visibility = Visibility.Collapsed };
     private readonly Border inlineDownloadConfirmPanel = new()
@@ -383,6 +388,7 @@ internal sealed partial class SingingView
     public event Action<bool>? GenerateAiAccompanimentRequested;
     public event Action? CancelAiAccompanimentRequested;
     public event Action? SwitchToAiAccompanimentRequested;
+    public event Action? OpenModelManagerRequested;
 
     private void InitializeDrawerOverlay()
     {
@@ -407,12 +413,15 @@ internal sealed partial class SingingView
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        queueTab.Button.Click += (_, _) => SwitchDrawerTab(SingingDrawerTab.Queue);
         tuningTab.Button.Click += (_, _) => SwitchDrawerTab(SingingDrawerTab.Tuning);
         lyricsTab.Button.Click += (_, _) => SwitchDrawerTab(SingingDrawerTab.Lyrics);
         settingsTab.Button.Click += (_, _) => SwitchDrawerTab(SingingDrawerTab.Settings);
+        AutomationProperties.SetName(queueTab.Button, "待播分页");
         AutomationProperties.SetName(tuningTab.Button, "调音分页");
         AutomationProperties.SetName(lyricsTab.Button, "歌词与效果分页");
         AutomationProperties.SetName(settingsTab.Button, "设置分页");
+        tabStrip.Children.Add(queueTab.Button);
         tabStrip.Children.Add(tuningTab.Button);
         tabStrip.Children.Add(lyricsTab.Button);
         tabStrip.Children.Add(settingsTab.Button);
@@ -429,14 +438,17 @@ internal sealed partial class SingingView
         BuildSettingsTabContent();
 
         // Tab content host with horizontal slide transforms & clip
+        BuildQueueTabContent();
         BuildTuningTabContent();
         BuildLyricsTabContent();
+        queueTabHost.RenderTransform = queueTabTranslate;
         tuningTabScroll.RenderTransform = tuningTabTranslate;
         lyricsTabScroll.RenderTransform = lyricsTabTranslate;
         settingsTabScroll.RenderTransform = settingsTabTranslate;
 
         var bodyHost = new Grid { Clip = drawerBodyClip };
         bodyHost.SizeChanged += (_, e) => drawerBodyClip.Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height);
+        bodyHost.Children.Add(queueTabHost);
         bodyHost.Children.Add(tuningTabScroll);
         bodyHost.Children.Add(lyricsTabScroll);
         bodyHost.Children.Add(settingsTabScroll);
@@ -455,6 +467,7 @@ internal sealed partial class SingingView
     private void BuildSettingsTabContent()
     {
         var customizeBody = new StackPanel { Spacing = 8 };
+        customizeBody.Children.Add(shortcutQueueCheck);
         customizeBody.Children.Add(shortcutAccompanimentCheck);
         customizeBody.Children.Add(shortcutKeyShiftCheck);
         customizeBody.Children.Add(shortcutLyricsCheck);
@@ -462,13 +475,15 @@ internal sealed partial class SingingView
         customizeBody.Children.Add(shortcutReverbCheck);
         customizeBody.Children.Add(new TextBlock
         {
-            Text = "勾选后直接显示在底栏右侧；点击底栏「•••」可随时展开完整面板",
+            Text = "音乐音量与人声音量调节按钮固定常驻于底栏；上方快捷按钮可按需勾选，点「•••」可随时展开完整面板",
             FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
             Foreground = mixerSecondaryTextBrush,
             Margin = new Thickness(0, 4, 0, 0)
         });
 
+        shortcutQueueCheck.Checked += OnShortcutCheckChanged;
+        shortcutQueueCheck.Unchecked += OnShortcutCheckChanged;
         shortcutAccompanimentCheck.Checked += OnShortcutCheckChanged;
         shortcutAccompanimentCheck.Unchecked += OnShortcutCheckChanged;
         shortcutKeyShiftCheck.Checked += OnShortcutCheckChanged;
@@ -584,8 +599,9 @@ internal sealed partial class SingingView
         }
     }
 
-    private ScrollViewer GetTabScroll(SingingDrawerTab tab) => tab switch
+    private FrameworkElement GetTabPanel(SingingDrawerTab tab) => tab switch
     {
+        SingingDrawerTab.Queue => queueTabHost,
         SingingDrawerTab.Tuning => tuningTabScroll,
         SingingDrawerTab.Lyrics => lyricsTabScroll,
         SingingDrawerTab.Settings => settingsTabScroll,
@@ -594,6 +610,7 @@ internal sealed partial class SingingView
 
     private TranslateTransform GetTabTranslate(SingingDrawerTab tab) => tab switch
     {
+        SingingDrawerTab.Queue => queueTabTranslate,
         SingingDrawerTab.Tuning => tuningTabTranslate,
         SingingDrawerTab.Lyrics => lyricsTabTranslate,
         SingingDrawerTab.Settings => settingsTabTranslate,
@@ -603,13 +620,13 @@ internal sealed partial class SingingView
     private void SyncDrawerBodyVisibility()
     {
         StopDrawerTabTransition();
-        foreach (SingingDrawerTab tab in new[] { SingingDrawerTab.Tuning, SingingDrawerTab.Lyrics, SingingDrawerTab.Settings })
+        foreach (SingingDrawerTab tab in new[] { SingingDrawerTab.Queue, SingingDrawerTab.Tuning, SingingDrawerTab.Lyrics, SingingDrawerTab.Settings })
         {
-            ScrollViewer scroll = GetTabScroll(tab);
+            FrameworkElement panel = GetTabPanel(tab);
             TranslateTransform tx = GetTabTranslate(tab);
-            scroll.Visibility = activeDrawerTab == tab ? Visibility.Visible : Visibility.Collapsed;
-            scroll.Opacity = 1;
-            scroll.IsHitTestVisible = true;
+            panel.Visibility = activeDrawerTab == tab ? Visibility.Visible : Visibility.Collapsed;
+            panel.Opacity = 1;
+            panel.IsHitTestVisible = true;
             tx.X = 0;
         }
     }
@@ -760,6 +777,7 @@ internal sealed partial class SingingView
             associateInstrumentalButton.Style = subtleStyle;
             clearInstrumentalButton.Style = subtleStyle;
             generateAiButton.Style = subtleStyle;
+            manageModelsButton.Style = subtleStyle;
             switchToAiButton.Style = subtleStyle;
             regenerateAiButton.Style = subtleStyle;
             cancelDownloadConfirmButton.Style = subtleStyle;
@@ -782,6 +800,7 @@ internal sealed partial class SingingView
         }
 
         generateAiButton.Click += (_, _) => TriggerAiGeneration(forceRegen: false);
+        manageModelsButton.Click += (_, _) => { Interact(); OpenModelManagerRequested?.Invoke(); };
         regenerateAiButton.Click += (_, _) => TriggerAiGeneration(forceRegen: true);
         switchToAiButton.Click += (_, _) => { Interact(); SwitchToAiAccompanimentRequested?.Invoke(); };
         confirmDownloadAiButton.Click += (_, _) =>
@@ -808,6 +827,7 @@ internal sealed partial class SingingView
         aiButtonsStack.Children.Add(switchToAiButton);
         aiButtonsStack.Children.Add(regenerateAiButton);
         aiButtonsStack.Children.Add(generateAiButton);
+        aiButtonsStack.Children.Add(manageModelsButton);
         Grid.SetColumn(aiButtonsStack, 1);
         aiActionRow.Children.Add(aiButtonsStack);
         accompBody.Children.Add(aiActionRow);
@@ -1187,6 +1207,7 @@ internal sealed partial class SingingView
     internal void ApplyToolbarShortcuts(SingingToolbarShortcuts shortcuts)
     {
         currentShortcuts = shortcuts;
+        QueueShortcutButton.Visibility = shortcuts.ShowQueue ? Visibility.Visible : Visibility.Collapsed;
         AccompanimentShortcutButton.Visibility = shortcuts.ShowAccompaniment ? Visibility.Visible : Visibility.Collapsed;
         KeyShiftShortcutButton.Visibility = shortcuts.ShowKeyShift ? Visibility.Visible : Visibility.Collapsed;
         LyricsButton.Visibility = shortcuts.ShowLyrics ? Visibility.Visible : Visibility.Collapsed;
@@ -1197,6 +1218,7 @@ internal sealed partial class SingingView
         syncingShortcuts = true;
         try
         {
+            shortcutQueueCheck.IsChecked = shortcuts.ShowQueue;
             shortcutAccompanimentCheck.IsChecked = shortcuts.ShowAccompaniment;
             shortcutKeyShiftCheck.IsChecked = shortcuts.ShowKeyShift;
             shortcutLyricsCheck.IsChecked = shortcuts.ShowLyrics;
@@ -1215,6 +1237,7 @@ internal sealed partial class SingingView
         if (syncingShortcuts) return;
         Interact();
         var next = new SingingToolbarShortcuts(
+            ShowQueue: shortcutQueueCheck.IsChecked == true,
             ShowAccompaniment: shortcutAccompanimentCheck.IsChecked == true,
             ShowKeyShift: shortcutKeyShiftCheck.IsChecked == true,
             ShowLyrics: shortcutLyricsCheck.IsChecked == true,
@@ -1579,11 +1602,11 @@ internal sealed partial class SingingView
             return;
         }
 
-        foreach (SingingDrawerTab candidate in new[] { SingingDrawerTab.Tuning, SingingDrawerTab.Lyrics, SingingDrawerTab.Settings })
+        foreach (SingingDrawerTab candidate in new[] { SingingDrawerTab.Queue, SingingDrawerTab.Tuning, SingingDrawerTab.Lyrics, SingingDrawerTab.Settings })
         {
             if (candidate != previous && candidate != next)
             {
-                ScrollViewer other = GetTabScroll(candidate);
+                FrameworkElement other = GetTabPanel(candidate);
                 TranslateTransform otherTx = GetTabTranslate(candidate);
                 other.Visibility = Visibility.Collapsed;
                 other.Opacity = 1;
@@ -1592,9 +1615,9 @@ internal sealed partial class SingingView
             }
         }
 
-        ScrollViewer outgoing = GetTabScroll(previous);
+        FrameworkElement outgoing = GetTabPanel(previous);
         TranslateTransform outTx = GetTabTranslate(previous);
-        ScrollViewer incoming = GetTabScroll(next);
+        FrameworkElement incoming = GetTabPanel(next);
         TranslateTransform inTx = GetTabTranslate(next);
 
         int dir = (int)next > (int)previous ? 1 : -1;
@@ -1734,13 +1757,13 @@ internal sealed partial class SingingView
 
     private void EnsurePivotIndicatorTransitions()
     {
-        foreach (PivotTab tab in new[] { tuningTab, lyricsTab, settingsTab })
+        foreach (PivotTab tab in new[] { queueTab, tuningTab, lyricsTab, settingsTab })
             tab.Indicator.OpacityTransition ??= new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) };
     }
 
     private void ClearPivotIndicatorTransitions()
     {
-        foreach (PivotTab tab in new[] { tuningTab, lyricsTab, settingsTab })
+        foreach (PivotTab tab in new[] { queueTab, tuningTab, lyricsTab, settingsTab })
             tab.Indicator.OpacityTransition = null;
     }
 
@@ -1751,6 +1774,7 @@ internal sealed partial class SingingView
 
         (PivotTab Tab, SingingDrawerTab Kind)[] tabs =
         [
+            (queueTab, SingingDrawerTab.Queue),
             (tuningTab, SingingDrawerTab.Tuning),
             (lyricsTab, SingingDrawerTab.Lyrics),
             (settingsTab, SingingDrawerTab.Settings)
@@ -1766,9 +1790,13 @@ internal sealed partial class SingingView
 
     private void SyncToolbarButtonStates()
     {
+        SetButtonActiveSurface(BgmVolumeButton, bgmFlyoutOpen);
+        SetButtonActiveSurface(VocalVolumeButton, vocalFlyoutOpen);
+        SetButtonActiveSurface(QueueShortcutButton, drawerOpen && activeDrawerTab == SingingDrawerTab.Queue);
         SetButtonActiveSurface(MixerButton, drawerOpen && activeDrawerTab == SingingDrawerTab.Tuning);
         SetButtonActiveSurface(LyricsButton, drawerOpen && activeDrawerTab == SingingDrawerTab.Lyrics);
         bool overflowActive = drawerOpen && (activeDrawerTab == SingingDrawerTab.Settings
+            || (activeDrawerTab == SingingDrawerTab.Queue && !currentShortcuts.ShowQueue)
             || (activeDrawerTab == SingingDrawerTab.Tuning && !currentShortcuts.ShowMixer)
             || (activeDrawerTab == SingingDrawerTab.Lyrics && !currentShortcuts.ShowLyrics));
         SetButtonActiveSurface(DrawerOverflowButton, overflowActive);
@@ -2135,6 +2163,7 @@ internal sealed partial class SingingView
 
             SyncDrawerReverb(boundMonitoring.ReverbPreset, boundMonitoring.ReverbIntensity);
             SyncMixerMuteIcons();
+            SyncToolbarVolumeControls();
             UpdateMixerMeterStateLabel();
             SyncReverbShortcutAppearance();
         }

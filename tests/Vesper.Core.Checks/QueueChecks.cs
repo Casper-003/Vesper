@@ -42,6 +42,26 @@ internal static class QueueChecks
         queue.MarkPaused();
         check(queue.MovePending(last.Id, 0) && queue.State == PlaybackState.Paused && queue.Current?.Id == playing.Id,
             "暂停期间整理待播顺序不会恢复播放或切换当前歌曲");
+
+        Song[] allSongs =
+        [
+            new("current", "正在演唱", [availablePath]),
+            new("first", "第一首", [availablePath]),
+            new("second", "第二首", [availablePath]),
+            new("last", "新加入", [availablePath]),
+            new("missing", "已失效", [])
+        ];
+        var missingEntry = queue.Add(allSongs[^1]);
+        check(queue.StartPendingEntry(missingEntry.Id, allSongs) is null
+            && queue.Current?.Id == playing.Id && queue.Pending.Any(e => e.Id == missingEntry.Id),
+            "待播列表点击不可用歌曲不会切歌或破坏当前队列");
+        Song? jumped = queue.StartPendingEntry(second.Id, allSongs);
+        check(jumped?.Id == "second" && queue.Current?.Id == second.Id && queue.State == PlaybackState.Loading
+            && !queue.Pending.Any(e => e.Id == second.Id) && queue.HasPrevious,
+            "待播列表支持直接切播任意可用曲目并将原当前歌压入上一首历史");
+        Song? back = queue.StartPrevious(allSongs, out _);
+        check(back?.Id == "current" && queue.Current?.Id == playing.Id && queue.Pending[0].Id == second.Id,
+            "从待播切歌后按上一首可切回原演唱曲目并把切入歌退回待播队首");
     }
 
     public static async Task RunPersistenceAsync(string root, Action<bool, string> check)

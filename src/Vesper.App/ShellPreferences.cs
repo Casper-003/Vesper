@@ -22,4 +22,5 @@ public sealed record ShellPreferences(bool PaneOpen = true, bool SystemAccent = 
     int SeparatedCacheLimitGb = 2,
     string SeparatedCacheDirectory = "",
     int ArtworkCacheLimitMb = 512,
-    string SeparationPlaybackPolicy = "AlwaysGpu");
+    string SeparationPlaybackPolicy = "AlwaysGpu",
+    bool ShowSingingQueueShortcut = true);

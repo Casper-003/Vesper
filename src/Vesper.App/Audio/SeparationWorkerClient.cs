@@ -67,6 +67,14 @@ internal sealed class SeparationWorkerClient : IDisposable
             PlaybackPolicy: SeparationPlaybackPolicies.ToStorageName(policy)));
     }
 
+    public void ShutdownWorkerIfRunning()
+    {
+        lock (processLock)
+        {
+            TeardownWorkerLocked(forceKill: true);
+        }
+    }
+
     public async Task<string> RunSeparationJobAsync(
         string jobId,
         SeparationModelSpec spec,

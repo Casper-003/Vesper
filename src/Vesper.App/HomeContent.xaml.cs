@@ -52,6 +52,10 @@ public sealed partial class HomeContent : UserControl
 
     private bool initialized;
     private bool syncingFromController;
+    private bool syncingAiControls;
+    private string currentAiModelId = SeparationModelCatalog.Default.Id;
+    private bool currentAiModelDownloaded;
+    private bool currentAiModelDownloading;
     private bool homeActive;
     private bool narrowLayout;
     private bool standardDensity;
@@ -75,6 +79,11 @@ public sealed partial class HomeContent : UserControl
     internal event Action? ToggleSingingPauseRequested;
     internal event Action? AudioDiagnosticsRequested;
     internal event Action? AddFolderRequested;
+    internal event Action<string>? AiModelSelected;
+    internal event Action<string>? AiModelDownloadRequested;
+    internal event Action<string>? AiModelDownloadCancelRequested;
+    internal event Action? ManageModelsRequested;
+    internal event Action<bool>? AutoPreSeparateToggled;
 
     internal ListView QueueList => HomeQueueSongs;
     internal ContentControl CurrentQueueHost => HomeQueueCurrentContent;
@@ -96,6 +105,8 @@ public sealed partial class HomeContent : UserControl
             BgmVolumeBorder,
             EarMonitoringBorder,
             ReverbBorder,
+            AiModelBorder,
+            AiAutoPreSepBorder,
             InputDeviceBorder,
             OutputDeviceBorder,
             WasapiModeBorder,
@@ -109,6 +120,8 @@ public sealed partial class HomeContent : UserControl
             BgmHoverLayer,
             EarMonitoringHoverLayer,
             ReverbHoverLayer,
+            AiModelHoverLayer,
+            AiAutoPreSepHoverLayer,
             InputDeviceHoverLayer,
             OutputDeviceHoverLayer,
             WasapiModeHoverLayer,
@@ -121,6 +134,7 @@ public sealed partial class HomeContent : UserControl
         }
 
         InitializeCardInteractions();
+        PopulateHomeAiModels();
         ConfigureStageButtonVisuals();
         ConfigureHomeScrollRail();
 
@@ -545,6 +559,7 @@ public sealed partial class HomeContent : UserControl
     {
         if (!initialized) return;
         ApplyCardChromeTheme();
+        ApplyHomeAiActionButtonTheme();
     }
 
     private void OnHomeRootSizeChanged(object sender, SizeChangedEventArgs e)
@@ -1231,5 +1246,181 @@ public sealed partial class HomeContent : UserControl
     {
         if (!initialized || syncingFromController || controller is null) return;
         controller.HowlingProtectionEnabled = HowlingToggleSwitch.IsOn;
+    }
+
+    private void PopulateHomeAiModels()
+    {
+        syncingAiControls = true;
+        try
+        {
+            HomeAiModelBox.Items.Clear();
+            foreach (var spec in SeparationModelCatalog.All)
+            {
+                HomeAiModelBox.Items.Add(new ComboBoxItem
+                {
+                    Content = spec.ShortLabel,
+                    Tag = spec.Id
+                });
+            }
+            if (HomeAiModelBox.Items.Count > 0)
+                HomeAiModelBox.SelectedIndex = 0;
+        }
+        finally
+        {
+            syncingAiControls = false;
+        }
+    }
+
+    internal void UpdateAiAccompanimentState(
+        string selectedModelId,
+        bool isDownloaded,
+        long partialBytes,
+        ModelDownloadState? downloadState,
+        bool autoPreSeparate,
+        bool canManage)
+    {
+        var spec = SeparationModelCatalog.GetById(selectedModelId);
+        currentAiModelId = spec.Id;
+        currentAiModelDownloaded = isDownloaded;
+        bool isDownloading = downloadState is { IsActive: true };
+        currentAiModelDownloading = isDownloading;
+
+        syncingAiControls = true;
+        try
+        {
+            foreach (ComboBoxItem item in HomeAiModelBox.Items.OfType<ComboBoxItem>())
+            {
+                if (string.Equals(item.Tag as string, spec.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    HomeAiModelBox.SelectedItem = item;
+                    break;
+                }
+            }
+            ToolTipService.SetToolTip(HomeAiModelBox, $"{spec.DisplayName}\n{spec.Description}");
+
+            if (HomeAutoPreSeparateSwitch.IsOn != autoPreSeparate)
+                HomeAutoPreSeparateSwitch.IsOn = autoPreSeparate;
+            HomeAutoPreSeparateSwitch.IsEnabled = canManage;
+            AiAutoPreSepHint.Text = autoPreSeparate
+                ? (isDownloaded ? "待播队列按序后台分离伴奏" : "已开启，下载模型后自动生效")
+                : "仅手动按需分离";
+
+            Style? accentStyle = Application.Current?.Resources.TryGetValue("AccentButtonStyle", out object? aObj) == true ? aObj as Style : null;
+            Style? statusStyle = Resources.TryGetValue("AudioStatusButtonStyle", out object? sObj) == true ? sObj as Style : null;
+
+            if (isDownloading)
+            {
+                HomeAiModelActionButton.Style = statusStyle;
+                HomeAiModelActionButton.IsEnabled = true;
+                HomeAiModelActionIcon.Glyph = "\uE711";
+                HomeAiModelActionIcon.ClearValue(ForegroundProperty);
+                HomeAiModelActionText.Text = "取消";
+                HomeAiModelActionText.ClearValue(ForegroundProperty);
+                ToolTipService.SetToolTip(HomeAiModelActionButton, "取消下载（保留断点，下次可续传）");
+                AutomationProperties.SetName(HomeAiModelActionButton, $"取消下载 {spec.ShortLabel}");
+            }
+            else if (isDownloaded)
+            {
+                HomeAiModelActionButton.Style = statusStyle;
+                HomeAiModelActionButton.IsEnabled = true;
+                HomeAiModelActionIcon.Glyph = "\uE73E";
+                HomeAiModelActionText.Text = "已就绪";
+                ApplyHomeAiActionButtonTheme();
+                ToolTipService.SetToolTip(HomeAiModelActionButton, $"{spec.ShortLabel} 已就绪（约 {spec.SizeMb:F1} MB）\n点击前往模型管理");
+                AutomationProperties.SetName(HomeAiModelActionButton, $"{spec.ShortLabel} 已就绪，点击管理模型");
+            }
+            else
+            {
+                HomeAiModelActionButton.Style = accentStyle ?? statusStyle;
+                HomeAiModelActionButton.IsEnabled = canManage;
+                HomeAiModelActionIcon.Glyph = "\uE896";
+                HomeAiModelActionIcon.ClearValue(ForegroundProperty);
+                HomeAiModelActionText.Text = partialBytes > 0 ? "继续" : "下载";
+                HomeAiModelActionText.ClearValue(ForegroundProperty);
+                ToolTipService.SetToolTip(HomeAiModelActionButton, partialBytes > 0
+                    ? $"继续下载 {spec.ShortLabel}（已缓存 {partialBytes / (1024.0 * 1024.0):F1} / {spec.SizeMb:F1} MB）"
+                    : $"下载 {spec.ShortLabel}（约 {spec.SizeMb:F1} MB，自动 SHA-256 校验）");
+                AutomationProperties.SetName(HomeAiModelActionButton, $"下载伴奏模型 {spec.ShortLabel}");
+            }
+
+            bool showProgressPanel = isDownloading
+                || (!isDownloaded && downloadState is { Stage: ModelDownloadStage.Failed or ModelDownloadStage.Canceled });
+            AiModelProgressDivider.Visibility = showProgressPanel ? Visibility.Visible : Visibility.Collapsed;
+            AiModelDownloadPanel.Visibility = showProgressPanel ? Visibility.Visible : Visibility.Collapsed;
+
+            if (showProgressPanel && downloadState is not null)
+            {
+                HomeAiDownloadStatusText.Text = downloadState.StatusText;
+                if (downloadState.Stage == ModelDownloadStage.Verifying)
+                {
+                    HomeAiDownloadBar.IsIndeterminate = true;
+                    HomeAiDownloadBar.Visibility = Visibility.Visible;
+                    HomeAiDownloadPercentText.Text = "校验中";
+                }
+                else if (downloadState.Stage == ModelDownloadStage.Downloading)
+                {
+                    HomeAiDownloadBar.IsIndeterminate = downloadState.TotalBytes <= 0;
+                    HomeAiDownloadBar.Visibility = Visibility.Visible;
+                    double pct = Math.Clamp(downloadState.Progress01 * 100.0, 0, 100);
+                    HomeAiDownloadBar.Value = pct;
+                    HomeAiDownloadPercentText.Text = $"{pct:F0}%";
+                }
+                else
+                {
+                    HomeAiDownloadBar.IsIndeterminate = false;
+                    HomeAiDownloadBar.Visibility = Visibility.Collapsed;
+                    HomeAiDownloadPercentText.Text = downloadState.Stage == ModelDownloadStage.Failed ? "失败" : "已取消";
+                }
+            }
+        }
+        finally
+        {
+            syncingAiControls = false;
+        }
+    }
+
+    private void OnHomeAiModelChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!initialized || syncingAiControls) return;
+        if (HomeAiModelBox.SelectedItem is ComboBoxItem { Tag: string modelId })
+            AiModelSelected?.Invoke(modelId);
+    }
+
+    private void OnHomeAiModelActionClicked(object sender, RoutedEventArgs e)
+    {
+        if (!initialized) return;
+        if (currentAiModelDownloading)
+            AiModelDownloadCancelRequested?.Invoke(currentAiModelId);
+        else if (currentAiModelDownloaded)
+            ManageModelsRequested?.Invoke();
+        else
+            AiModelDownloadRequested?.Invoke(currentAiModelId);
+    }
+
+    private void OnHomeManageModelsClicked(object sender, RoutedEventArgs e)
+    {
+        if (!initialized) return;
+        ManageModelsRequested?.Invoke();
+    }
+
+    private void OnHomeAutoPreSeparateToggled(object sender, RoutedEventArgs e)
+    {
+        if (!initialized || syncingAiControls) return;
+        AutoPreSeparateToggled?.Invoke(HomeAutoPreSeparateSwitch.IsOn);
+    }
+
+    private void ApplyHomeAiActionButtonTheme()
+    {
+        if (currentAiModelDownloading || !currentAiModelDownloaded)
+        {
+            HomeAiModelActionIcon.ClearValue(ForegroundProperty);
+            HomeAiModelActionText.ClearValue(ForegroundProperty);
+            return;
+        }
+
+        if (Application.Current?.Resources.TryGetValue("SystemFillColorSuccessBrush", out object? okBrush) == true && okBrush is Brush b)
+            HomeAiModelActionIcon.Foreground = b;
+        if (Application.Current?.Resources.TryGetValue("TextFillColorSecondaryBrush", out object? secBrush) == true && secBrush is Brush sb)
+            HomeAiModelActionText.Foreground = sb;
     }
 }

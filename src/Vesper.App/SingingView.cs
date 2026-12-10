@@ -54,6 +54,9 @@ internal sealed partial class SingingView : UserControl, IDisposable
     internal readonly Button Previous = FluentVectorIconButton("previous", 16, "上一首");
     internal readonly Button Pause = PrimaryPlayButton("pause", "暂停演唱");
     internal readonly Button Next = FluentVectorIconButton("next", 16, "下一首");
+    internal readonly Button BgmVolumeButton = FluentVectorIconButton("volume", 16, "音乐音量");
+    internal readonly Button VocalVolumeButton = FluentVectorIconButton("mic", 16, "人声音量");
+    internal readonly Button QueueShortcutButton = FluentVectorIconButton("queue", 16, "待播列表");
     internal readonly Button AccompanimentShortcutButton = FluentVectorIconButton("accompaniment", 16, "原/伴唱");
     internal readonly Button KeyShiftShortcutButton = FluentVectorIconButton("key-shift", 16, "伴奏升降调：原调");
     internal readonly Button ReverbShortcutButton = FluentVectorIconButton("reverb", 16, "混响：关闭");
@@ -61,6 +64,20 @@ internal sealed partial class SingingView : UserControl, IDisposable
     internal readonly Button MixerButton = FluentVectorIconButton("mixer", 16, "调音");
     internal readonly Button DrawerOverflowButton = FluentVectorIconButton("more", 16, "更多面板");
     internal readonly Button ExitButton = FluentVectorIconButton("stop", 15, "退出本场");
+
+    // Forced-fixed bottom-bar volume flyouts (music/accompaniment & vocal)
+    private readonly Flyout bgmVolumeFlyout = new() { Placement = FlyoutPlacementMode.Top, ShouldConstrainToRootBounds = true };
+    private readonly Flyout vocalVolumeFlyout = new() { Placement = FlyoutPlacementMode.Top, ShouldConstrainToRootBounds = true };
+    private readonly Button toolbarBgmMuteButton = CreateMixerMuteButton("静音音乐");
+    private readonly FontIcon toolbarBgmMuteIcon = new() { Glyph = "\uE994", FontSize = 15 };
+    private readonly TextBlock toolbarBgmValueText = CreateTabularText("60%", 12.5, FontWeights.SemiBold, 38);
+    private readonly Slider toolbarBgmSlider = CreateMixerSlider("音乐音量", 60);
+    private readonly Button toolbarVocalMuteButton = CreateMixerMuteButton("静音人声");
+    private readonly FontIcon toolbarVocalMuteIcon = new() { Glyph = "\uE720", FontSize = 15 };
+    private readonly TextBlock toolbarVocalValueText = CreateTabularText("20%", 12.5, FontWeights.SemiBold, 38);
+    private readonly Slider toolbarVocalSlider = CreateMixerSlider("人声音量", 20);
+    private bool bgmFlyoutOpen, vocalFlyoutOpen, syncingToolbarVolumes;
+    private bool lastToolbarBgmMuted, lastToolbarVocalMuted;
 
     internal readonly Button Start = new() { Content = "开始演唱", HorizontalAlignment = HorizontalAlignment.Center, MinWidth = 120 };
     private readonly TextBlock waitingTitle = new() { FontSize = 28, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center };
@@ -145,9 +162,20 @@ internal sealed partial class SingingView : UserControl, IDisposable
         var central = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         central.Children.Add(Previous); central.Children.Add(Pause); central.Children.Add(Next); Grid.SetColumn(central, 1); buttons.Children.Add(central);
 
-        var rightTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        var fixedVolumeTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        fixedVolumeTools.Children.Add(BgmVolumeButton);
+        fixedVolumeTools.Children.Add(VocalVolumeButton);
+        var volumeSeparator = new Border
+        {
+            Width = 1, Height = 20, CornerRadius = new CornerRadius(0.5),
+            Background = toolbarDividerBrush, Margin = new Thickness(8, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var rightTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         KeyShiftShortcutButton.Visibility = Visibility.Collapsed;
         ReverbShortcutButton.Visibility = Visibility.Collapsed;
+        rightTools.Children.Add(QueueShortcutButton);
         rightTools.Children.Add(AccompanimentShortcutButton);
         rightTools.Children.Add(KeyShiftShortcutButton);
         rightTools.Children.Add(ReverbShortcutButton);
@@ -157,10 +185,12 @@ internal sealed partial class SingingView : UserControl, IDisposable
         var exitSeparator = new Border
         {
             Width = 1, Height = 20, CornerRadius = new CornerRadius(0.5),
-            Background = toolbarDividerBrush, Margin = new Thickness(10, 0, 10, 0),
+            Background = toolbarDividerBrush, Margin = new Thickness(8, 0, 8, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
         var rightGroup = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        rightGroup.Children.Add(fixedVolumeTools);
+        rightGroup.Children.Add(volumeSeparator);
         rightGroup.Children.Add(rightTools);
         rightGroup.Children.Add(exitSeparator);
         rightGroup.Children.Add(ExitButton);
@@ -169,6 +199,8 @@ internal sealed partial class SingingView : UserControl, IDisposable
         toolbar.RenderTransform = toolbarTranslate;
         layout.Children.Add(toolbar);
 
+        InitializeToolbarVolumeFlyouts();
+
         AttachDrawerToLayout();
         RenderTransform = expansion; RenderTransformOrigin = new Point(.5, .5);
         TabFocusNavigation = KeyboardNavigationMode.Cycle;
@@ -176,6 +208,7 @@ internal sealed partial class SingingView : UserControl, IDisposable
         Previous.Click += (_, _) => PreviousRequested?.Invoke();
         Pause.Click += (_, _) => PauseRequested?.Invoke();
         Next.Click += (_, _) => NextRequested?.Invoke();
+        QueueShortcutButton.Click += (_, _) => ToggleDrawer(SingingDrawerTab.Queue);
         AccompanimentShortcutButton.Click += (_, _) => { Interact(); AccompanimentShortcutClicked?.Invoke(); };
         KeyShiftShortcutButton.Click += (_, _) =>
         {
@@ -217,6 +250,7 @@ internal sealed partial class SingingView : UserControl, IDisposable
             timer.Start();
             EnsureMonitoringSubscribed();
             SyncMixerFromMonitoring();
+            SyncToolbarVolumeControls();
             SyncToolbarButtonStates();
             EnsurePivotIndicatorTransitions();
         };
@@ -275,6 +309,7 @@ internal sealed partial class SingingView : UserControl, IDisposable
     private void OnMonitoringStateChanged()
     {
         SyncReverbShortcutAppearance();
+        SyncToolbarVolumeControls();
         if (!drawerOpen) return;
         SyncMixerFromMonitoring();
         SyncMixerMeterTimer();
@@ -288,7 +323,7 @@ internal sealed partial class SingingView : UserControl, IDisposable
         var subtleDisabled = new SolidColorBrush(Colors.Transparent);
         var transparentBrush = new SolidColorBrush(Colors.Transparent);
 
-        foreach (var button in new[] { Back, Previous, Next, AccompanimentShortcutButton, KeyShiftShortcutButton, ReverbShortcutButton, LyricsButton, MixerButton, DrawerOverflowButton })
+        foreach (var button in new[] { Back, Previous, Next, BgmVolumeButton, VocalVolumeButton, QueueShortcutButton, AccompanimentShortcutButton, KeyShiftShortcutButton, ReverbShortcutButton, LyricsButton, MixerButton, DrawerOverflowButton })
             ApplyFluentIconButtonResources(button, subtleNormalBrush, subtleHoverBrush, subtlePressedBrush, subtleDisabled, transparentBrush);
 
         ApplyFluentIconButtonResources(
@@ -361,11 +396,186 @@ internal sealed partial class SingingView : UserControl, IDisposable
     {
         var button = new Button
         {
-            Width = 38, Height = 38, Padding = new Thickness(0), CornerRadius = new CornerRadius(6),
+            Width = 36, Height = 36, Padding = new Thickness(0), CornerRadius = new CornerRadius(6),
             Content = FluentMediaIcons.Create(kind, size)
         };
         AutomationProperties.SetName(button, name); ToolTipService.SetToolTip(button, name);
         return button;
+    }
+
+    private void InitializeToolbarVolumeFlyouts()
+    {
+        toolbarBgmMuteButton.Content = toolbarBgmMuteIcon;
+        toolbarVocalMuteButton.Content = toolbarVocalMuteIcon;
+        toolbarBgmSlider.Width = 176;
+        toolbarVocalSlider.Width = 176;
+
+        bgmVolumeFlyout.Content = BuildToolbarVolumeFlyoutContent("音乐音量", toolbarBgmValueText, toolbarBgmMuteButton, toolbarBgmSlider);
+        vocalVolumeFlyout.Content = BuildToolbarVolumeFlyoutContent("人声音量", toolbarVocalValueText, toolbarVocalMuteButton, toolbarVocalSlider);
+
+        Style presenterStyle = new(typeof(FlyoutPresenter));
+        presenterStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(14, 12, 14, 12)));
+        presenterStyle.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(8)));
+        presenterStyle.Setters.Add(new Setter(Control.BackgroundProperty, CreateDrawerMaterial()));
+        presenterStyle.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF))));
+        presenterStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+        presenterStyle.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, ElementTheme.Dark));
+        bgmVolumeFlyout.FlyoutPresenterStyle = presenterStyle;
+        vocalVolumeFlyout.FlyoutPresenterStyle = presenterStyle;
+
+        BgmVolumeButton.Flyout = bgmVolumeFlyout;
+        VocalVolumeButton.Flyout = vocalVolumeFlyout;
+
+        bgmVolumeFlyout.Opened += (_, _) =>
+        {
+            bgmFlyoutOpen = true;
+            Interact();
+            SyncToolbarVolumeControls();
+            SyncToolbarButtonStates();
+        };
+        bgmVolumeFlyout.Closed += (_, _) =>
+        {
+            bgmFlyoutOpen = false;
+            Interact();
+            SyncToolbarButtonStates();
+            RefreshVisibility();
+        };
+        vocalVolumeFlyout.Opened += (_, _) =>
+        {
+            vocalFlyoutOpen = true;
+            Interact();
+            SyncToolbarVolumeControls();
+            SyncToolbarButtonStates();
+        };
+        vocalVolumeFlyout.Closed += (_, _) =>
+        {
+            vocalFlyoutOpen = false;
+            Interact();
+            SyncToolbarButtonStates();
+            RefreshVisibility();
+        };
+
+        toolbarBgmSlider.ValueChanged += (_, e) =>
+        {
+            toolbarBgmValueText.Text = $"{Math.Round(e.NewValue):0}%";
+            if (syncingToolbarVolumes) return;
+            Interact();
+            if (e.NewValue > 0.5) lastNonZeroBgmVolume = e.NewValue;
+            if (boundMonitoring is not null) boundMonitoring.BgmVolume = e.NewValue;
+            SyncToolbarVolumeControls();
+        };
+        toolbarVocalSlider.ValueChanged += (_, e) =>
+        {
+            toolbarVocalValueText.Text = $"{Math.Round(e.NewValue):0}%";
+            if (syncingToolbarVolumes) return;
+            Interact();
+            if (e.NewValue > 0.5) lastNonZeroVocalVolume = e.NewValue;
+            if (boundMonitoring is not null) boundMonitoring.VocalVolume = e.NewValue;
+            SyncToolbarVolumeControls();
+        };
+        toolbarBgmMuteButton.Click += OnMixerBgmMuteClicked;
+        toolbarVocalMuteButton.Click += OnMixerVocalMuteClicked;
+
+        BgmVolumeButton.PointerWheelChanged += (_, e) =>
+        {
+            int delta = e.GetCurrentPoint(BgmVolumeButton).Properties.MouseWheelDelta;
+            if (delta == 0) return;
+            e.Handled = true;
+            Interact();
+            double current = boundMonitoring?.BgmVolume ?? toolbarBgmSlider.Value;
+            double next = Math.Clamp(Math.Round(current + (delta > 0 ? 5 : -5)), 0, 100);
+            if (next > 0.5) lastNonZeroBgmVolume = next;
+            if (boundMonitoring is not null) boundMonitoring.BgmVolume = next;
+            else toolbarBgmSlider.Value = next;
+            SyncToolbarVolumeControls();
+        };
+        VocalVolumeButton.PointerWheelChanged += (_, e) =>
+        {
+            int delta = e.GetCurrentPoint(VocalVolumeButton).Properties.MouseWheelDelta;
+            if (delta == 0) return;
+            e.Handled = true;
+            Interact();
+            double current = boundMonitoring?.VocalVolume ?? toolbarVocalSlider.Value;
+            double next = Math.Clamp(Math.Round(current + (delta > 0 ? 5 : -5)), 0, 100);
+            if (next > 0.5) lastNonZeroVocalVolume = next;
+            if (boundMonitoring is not null) boundMonitoring.VocalVolume = next;
+            else toolbarVocalSlider.Value = next;
+            SyncToolbarVolumeControls();
+        };
+    }
+
+    private StackPanel BuildToolbarVolumeFlyoutContent(string title, TextBlock valueText, Button muteButton, Slider slider)
+    {
+        var panel = new StackPanel { Spacing = 8, RequestedTheme = ElementTheme.Dark };
+        var header = new Grid { ColumnSpacing = 10 };
+        header.ColumnDefinitions.Add(new ColumnDefinition());
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Colors.White),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        Grid.SetColumn(valueText, 1);
+        header.Children.Add(valueText);
+        panel.Children.Add(header);
+
+        var row = new Grid { ColumnSpacing = 10 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(muteButton);
+        Grid.SetColumn(slider, 1);
+        row.Children.Add(slider);
+        panel.Children.Add(row);
+        return panel;
+    }
+
+    internal void SyncToolbarVolumeControls()
+    {
+        syncingToolbarVolumes = true;
+        try
+        {
+            double bgm = boundMonitoring?.BgmVolume ?? toolbarBgmSlider.Value;
+            double vocal = boundMonitoring?.VocalVolume ?? toolbarVocalSlider.Value;
+
+            if (Math.Abs(toolbarBgmSlider.Value - bgm) > 0.05) toolbarBgmSlider.Value = bgm;
+            toolbarBgmValueText.Text = $"{Math.Round(bgm):0}%";
+            if (bgm > 0.5) lastNonZeroBgmVolume = bgm;
+
+            if (Math.Abs(toolbarVocalSlider.Value - vocal) > 0.05) toolbarVocalSlider.Value = vocal;
+            toolbarVocalValueText.Text = $"{Math.Round(vocal):0}%";
+            if (vocal > 0.5) lastNonZeroVocalVolume = vocal;
+
+            bool bgmMuted = bgm <= 0.5;
+            if (bgmMuted != lastToolbarBgmMuted)
+            {
+                lastToolbarBgmMuted = bgmMuted;
+                BgmVolumeButton.Content = FluentMediaIcons.Create(bgmMuted ? "mute" : "volume", 16);
+            }
+            toolbarBgmMuteIcon.Glyph = bgmMuted ? "\uE74F" : bgm <= 33 ? "\uE993" : bgm <= 66 ? "\uE994" : "\uE995";
+            ToolTipService.SetToolTip(toolbarBgmMuteButton, bgmMuted ? "取消静音音乐" : "静音音乐");
+            string bgmTip = bgmMuted ? "音乐音量：已静音（点击调节，滚轮微调）" : $"音乐音量 {Math.Round(bgm):0}%（点击调节，滚轮微调）";
+            ToolTipService.SetToolTip(BgmVolumeButton, bgmTip);
+            AutomationProperties.SetName(BgmVolumeButton, bgmTip);
+
+            bool vocalMuted = vocal <= 0.5;
+            if (vocalMuted != lastToolbarVocalMuted)
+            {
+                lastToolbarVocalMuted = vocalMuted;
+                VocalVolumeButton.Content = FluentMediaIcons.Create(vocalMuted ? "mic-mute" : "mic", 16);
+            }
+            toolbarVocalMuteIcon.Glyph = vocalMuted ? "\uEC54" : "\uE720";
+            ToolTipService.SetToolTip(toolbarVocalMuteButton, vocalMuted ? "取消静音人声" : "静音人声");
+            string vocalTip = vocalMuted ? "人声音量：已静音（点击调节，滚轮微调）" : $"人声音量 {Math.Round(vocal):0}%（点击调节，滚轮微调）";
+            ToolTipService.SetToolTip(VocalVolumeButton, vocalTip);
+            AutomationProperties.SetName(VocalVolumeButton, vocalTip);
+        }
+        finally
+        {
+            syncingToolbarVolumes = false;
+        }
     }
 
     private static Button PrimaryPlayButton(string kind, string name)
@@ -383,7 +593,7 @@ internal sealed partial class SingingView : UserControl, IDisposable
 
     private void RefreshVisibility()
     {
-        bool visible = !active || pinned || dragging || keyboardInControls || drawerOpen || Environment.TickCount64 - lastInteraction < 3000;
+        bool visible = !active || pinned || dragging || keyboardInControls || drawerOpen || bgmFlyoutOpen || vocalFlyoutOpen || Environment.TickCount64 - lastInteraction < 3000;
         SetChromeVisible(visible);
     }
 
@@ -546,8 +756,17 @@ internal sealed partial class SingingView : UserControl, IDisposable
     public void SetActive(bool value)
     {
         active = value; dragging = keyboardInControls = false;
-        if (!value) CloseDrawer(immediate: true);
-        else SyncMixerFromMonitoring();
+        if (!value)
+        {
+            bgmVolumeFlyout.Hide();
+            vocalVolumeFlyout.Hide();
+            CloseDrawer(immediate: true);
+        }
+        else
+        {
+            SyncMixerFromMonitoring();
+            SyncToolbarVolumeControls();
+        }
         lyricsStage.SetActive(value && lyricsStage.Visibility == Visibility.Visible);
         if (value) { Interact(); Focus(FocusState.Programmatic); }
     }

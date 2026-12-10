@@ -59,10 +59,12 @@ public sealed partial class HomeContent
         // Win11 Settings-style native list metrics
         ControlsDeckGrid.Spacing = spacious ? Math.Round(Lerp(18, 24, t)) : 16;
         MixingGroupPanel.Spacing = 4;
+        AiAccompanimentGroupPanel.Spacing = 4;
         AudioGroupPanel.Spacing = 4;
 
         double groupTitleFont = spacious ? Math.Round(Lerp(13.5, 15, t), 1) : 13;
         MixingGroupTitle.FontSize = groupTitleFont;
+        AiAccompanimentGroupTitle.FontSize = groupTitleFont;
         AudioGroupTitle.FontSize = groupTitleFont;
 
         double headerFont = spacious ? Math.Round(Lerp(14.5, 16, t), 1) : 14;
@@ -152,6 +154,37 @@ public sealed partial class HomeContent
         ReverbIntensityLabelText.FontSize = meterFont;
         ReverbIntensityText.FontSize = meterFont;
         ReverbIntensityValueCol.Width = new GridLength(spacious ? Math.Round(Lerp(44, 52, t)) : 40);
+
+        // Group 2: AI Accompaniment rows
+        HomeManageModelsButton.Height = buttonSize;
+        HomeManageModelsText.FontSize = spacious ? Math.Round(Lerp(12.5, 13.5, t), 1) : 12;
+        HomeManageModelsChevron.FontSize = spacious ? Math.Round(Lerp(11, 12, t), 1) : 10.5;
+
+        AiModelMainRow.Padding = new Thickness(padX, padY, padX, padY);
+        AiModelMainRow.MinHeight = rowMinHeight;
+        AiModelMainRow.ColumnSpacing = rowColGap;
+        AiModelHeaderIcon.FontSize = headerFont;
+        AiModelHeaderTitle.FontSize = headerFont;
+        AiModelBodyGrid.Width = comboWidth;
+        AiModelBodyGrid.ColumnSpacing = spacious ? 10 : 8;
+        HomeAiModelBox.Height = controlHeight;
+        HomeAiModelBox.FontSize = controlFont;
+        HomeAiModelActionButton.Width = statusWidth;
+        HomeAiModelActionButton.Height = controlHeight;
+        double aiStatusFont = spacious ? Math.Round(Lerp(12.5, 14, t), 1) : 12;
+        HomeAiModelActionIcon.FontSize = aiStatusFont;
+        HomeAiModelActionText.FontSize = aiStatusFont;
+        AiModelDownloadPanel.Padding = new Thickness(padX, meterPadY, padX, meterPadY);
+        HomeAiDownloadStatusText.FontSize = meterFont;
+        HomeAiDownloadPercentText.FontSize = meterFont;
+
+        AiAutoPreSepCard.Padding = new Thickness(padX, padY, padX, padY);
+        AiAutoPreSepCard.MinHeight = rowMinHeight;
+        AiAutoPreSepCard.ColumnSpacing = rowColGap;
+        AiAutoPreSepIcon.FontSize = headerFont;
+        AiAutoPreSepTitle.FontSize = headerFont;
+        AiAutoPreSepHint.FontSize = spacious ? Math.Round(Lerp(11.5, 12.5, t), 1) : 11;
+        AiAutoPreSepHint.Visibility = !narrowLayout && currentDeckWidth >= 360 ? Visibility.Visible : Visibility.Collapsed;
 
         InputDeviceCard.Padding = new Thickness(padX, padY, padX, padY);
         InputDeviceCard.MinHeight = rowMinHeight;
