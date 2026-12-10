@@ -116,6 +116,13 @@ public sealed partial class MainWindow
         AddOrUpdateTrayIcon(add: true);
         UpdateTrayIconState();
         AppWindow.Changed += OnAppWindowStateChanged;
+        Program.RegisterSingleInstanceActivationHandler(OnSingleInstanceActivationRequested);
+    }
+
+    private void OnSingleInstanceActivationRequested()
+    {
+        if (closed) return;
+        DispatcherQueue.TryEnqueue(RestoreFromTray);
     }
 
     private void OnAppWindowStateChanged(AppWindow sender, AppWindowChangedEventArgs args)
@@ -131,6 +138,7 @@ public sealed partial class MainWindow
 
     private void DisposeTrayIcon()
     {
+        Program.RegisterSingleInstanceActivationHandler(null);
         if (trayInitialized)
         {
             AppWindow.Changed -= OnAppWindowStateChanged;
