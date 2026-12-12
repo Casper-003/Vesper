@@ -1,0 +1,61 @@
+name: CI Gate
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+  pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-check:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Cache FFmpeg LGPL binaries
+        uses: actions/cache@v4
+        with:
+          path: local-data/ffmpeg
+          key: ffmpeg-win-${{ hashFiles('scripts/fetch-ffmpeg.ps1') }}
+
+      - name: Ensure FFmpeg LGPL binaries (x64 + arm64)
+        shell: pwsh
+        run: pwsh -File scripts/fetch-ffmpeg.ps1 -Architectures x64,arm64
+
+      - name: Build and run Vesper.Core.Checks (Core + Monitoring DSP)
+        shell: pwsh
+        run: |
+          dotnet build tests/Vesper.Core.Checks/Vesper.Core.Checks.csproj -c Release -warnaserror /nr:false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet tests/Vesper.Core.Checks/bin/Release/net10.0/Vesper.Core.Checks.dll
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet tests/Vesper.Core.Checks/bin/Release/net10.0/Vesper.Core.Checks.dll --monitoring-checks
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Vesper.App Release (win-x64 + win-arm64, zero warnings)
+        shell: pwsh
+        run: |
+          dotnet build src/Vesper.App/Vesper.App.csproj -c Release -r win-x64 -p:Platform=x64 -warnaserror /nr:false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build src/Vesper.App/Vesper.App.csproj -c Release -r win-arm64 -p:Platform=ARM64 -warnaserror /nr:false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
