@@ -88,8 +88,19 @@ public sealed class SeparatedCacheStore
         LoadIndexLocked();
     }
 
-    public static string NormalizeDirectoryPath(string path) =>
-        Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+    public static string NormalizeDirectoryPath(string path)
+    {
+        string full = Path.GetFullPath(path);
+        string? root = Path.GetPathRoot(full);
+        if (!string.IsNullOrEmpty(root) && string.Equals(full, root, StringComparison.OrdinalIgnoreCase))
+            return full;
+        return full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+    }
+
+    private static string EnsureTrailingSeparator(string normalizedDir) =>
+        normalizedDir.EndsWith(Path.DirectorySeparatorChar) || normalizedDir.EndsWith(Path.AltDirectorySeparatorChar)
+            ? normalizedDir
+            : normalizedDir + Path.DirectorySeparatorChar;
 
     public static string BuildFingerprintKey(string mediaPath)
     {
@@ -178,7 +189,7 @@ public sealed class SeparatedCacheStore
             return false;
 
         string normalizedBase = NormalizeDirectoryPath(baseDirectory);
-        string basePrefix = normalizedBase + Path.DirectorySeparatorChar;
+        string basePrefix = EnsureTrailingSeparator(normalizedBase);
         string combined = Path.GetFullPath(Path.Combine(basePrefix, fileName!));
         if (!combined.StartsWith(basePrefix, StringComparison.OrdinalIgnoreCase))
             return false;
@@ -699,8 +710,8 @@ public sealed class SeparatedCacheStore
 
     public static bool PathsOverlap(string dirA, string dirB)
     {
-        string a = NormalizeDirectoryPath(dirA) + Path.DirectorySeparatorChar;
-        string b = NormalizeDirectoryPath(dirB) + Path.DirectorySeparatorChar;
+        string a = EnsureTrailingSeparator(NormalizeDirectoryPath(dirA));
+        string b = EnsureTrailingSeparator(NormalizeDirectoryPath(dirB));
         return a.StartsWith(b, StringComparison.OrdinalIgnoreCase)
             || b.StartsWith(a, StringComparison.OrdinalIgnoreCase);
     }
@@ -766,13 +777,20 @@ public sealed class SeparatedCacheStore
             File.Delete(probe);
 
             string? root = Path.GetPathRoot(targetDir);
-            if (!string.IsNullOrWhiteSpace(root))
+            if (!string.IsNullOrWhiteSpace(root) && !root.StartsWith(@"\\", StringComparison.Ordinal))
             {
-                var drive = new DriveInfo(root);
-                if (drive.IsReady && drive.AvailableFreeSpace < totalBytes + 32L * 1024 * 1024)
+                try
                 {
-                    return new CacheMigrationResult(false, 0, 0, [],
-                        $"目标磁盘剩余空间不足（需要约 {Math.Max(1, totalBytes / (1024.0 * 1024.0)):F0} MB）。");
+                    var drive = new DriveInfo(root);
+                    if (drive.IsReady && drive.AvailableFreeSpace < totalBytes + 32L * 1024 * 1024)
+                    {
+                        return new CacheMigrationResult(false, 0, 0, [],
+                            $"目标磁盘剩余空间不足（需要约 {Math.Max(1, totalBytes / (1024.0 * 1024.0)):F0} MB）。");
+                    }
+                }
+                catch (Exception ex) when (ex is ArgumentException or DriveNotFoundException or IOException or UnauthorizedAccessException)
+                {
+                    // Non-standard drive root (e.g. mapped/virtual path); write probe already succeeded.
                 }
             }
         }

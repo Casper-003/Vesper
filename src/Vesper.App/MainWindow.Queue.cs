@@ -19,6 +19,7 @@ namespace Vesper.App;
 public sealed partial class MainWindow
 {
     private readonly ObservableCollection<QueueSongItem> queueRows = [];
+    private readonly Dictionary<string, bool> queueSongLiveAvailability = new(StringComparer.Ordinal);
     private QueueSongItem? currentQueueRow;
     private readonly Stack<QueueRemoval> queueUndo = [];
     private readonly DispatcherTimer queueUndoTimer = new() { Interval = TimeSpan.FromSeconds(5) };
@@ -138,7 +139,17 @@ public sealed partial class MainWindow
     { CancelQueueDrag(false); RefreshQueuePresentation(); }
     private void OnQueueLibraryChanged(object? sender, PropertyChangedEventArgs args)
     {
-        if (args.PropertyName == nameof(MainViewModel.LibraryHero)) RefreshQueuePresentation();
+        if (args.PropertyName == nameof(MainViewModel.LibraryHero))
+        {
+            queueSongLiveAvailability.Clear();
+            RefreshQueuePresentation();
+            RefreshSinging();
+        }
+        else if (args.PropertyName == nameof(MainViewModel.HideUnavailable))
+        {
+            RefreshQueuePresentation(triggerAvailabilityCheck: false);
+            RefreshSinging();
+        }
         if (args.PropertyName == nameof(MainViewModel.Problem))
         {
             QueueSaveWarning.IsOpen = viewModel.Problem.StartsWith("待播队列保存失败", StringComparison.Ordinal);
@@ -146,37 +157,103 @@ public sealed partial class MainWindow
         }
     }
 
-    private void RefreshQueuePresentation()
+    private bool IsQueueEntryAvailable(QueueEntry entry, LibrarySongItem? song)
+    {
+        if (song is null) return false;
+        if (queueSongLiveAvailability.TryGetValue(entry.SongId, out bool live)) return live;
+        return song.IsAvailable;
+    }
+
+    private List<QueueEntry> GetVisiblePendingEntries()
+    {
+        var pending = viewModel.Queue.Pending;
+        if (!viewModel.HideUnavailable) return [.. pending];
+        var visible = new List<QueueEntry>(pending.Count);
+        foreach (var entry in pending)
+        {
+            if (IsQueueEntryAvailable(entry, viewModel.FindSong(entry.SongId)))
+                visible.Add(entry);
+        }
+        return visible;
+    }
+
+    private int VisiblePendingCount => queueRows.Count;
+    private int HiddenUnavailablePendingCount => Math.Max(0, viewModel.Queue.Pending.Count - queueRows.Count);
+
+    private bool IsHomePageActive =>
+        !closed
+        && !singingVisible
+        && HomePage.IsLoaded
+        && (ContentFrame.Content as ShellPage)?.PageKey == "首页";
+
+    internal void SyncQueueAvailabilityTimer()
+    {
+        bool shouldRun = !closed
+            && !IsIsolatedUiCheck()
+            && windowActive
+            && !IsWindowMinimizedOrHidden
+            && viewModel.Queue.Pending.Count + (viewModel.Queue.Current is not null ? 1 : 0) > 0
+            && (queuePanelOpen || IsHomePageActive || singingVisible);
+        if (shouldRun && !queueAvailabilityTimer.IsEnabled)
+        {
+            queueAvailabilityTimer.Start();
+            _ = CheckQueueAvailabilityAsync();
+        }
+        else if (!shouldRun && queueAvailabilityTimer.IsEnabled)
+        {
+            queueAvailabilityTimer.Stop();
+        }
+    }
+
+    private void RefreshQueuePresentation(bool triggerAvailabilityCheck = true)
     {
         if (closed) return;
         if (queueDragActive) CancelQueueDrag(false);
         queueAvailabilityRevision++;
-        var pending = viewModel.Queue.Pending;
-        var ids = pending.Select(entry => entry.Id).ToHashSet();
+        var allPending = viewModel.Queue.Pending;
+        var visiblePending = GetVisiblePendingEntries();
+        int hiddenCount = Math.Max(0, allPending.Count - visiblePending.Count);
+        var ids = visiblePending.Select(entry => entry.Id).ToHashSet();
         for (int i = queueRows.Count - 1; i >= 0; i--)
             if (!ids.Contains(queueRows[i].Entry.Id)) { queueRows[i].Dispose(); queueRows.RemoveAt(i); }
-        for (int i = 0; i < pending.Count; i++)
+        for (int i = 0; i < visiblePending.Count; i++)
         {
-            var item = queueRows.FirstOrDefault(row => row.Entry.Id == pending[i].Id);
-            if (item is null) { item = new(pending[i]); queueRows.Insert(i, item); }
+            var entry = visiblePending[i];
+            var songItem = viewModel.FindSong(entry.SongId);
+            var item = queueRows.FirstOrDefault(row => row.Entry.Id == entry.Id);
+            if (item is null) { item = new(entry); queueRows.Insert(i, item); }
             else if (queueRows.IndexOf(item) != i) queueRows.Move(queueRows.IndexOf(item), i);
-            item.Update(pending[i], viewModel.FindSong(pending[i].SongId), i + 1);
+            item.Update(entry, songItem, i + 1);
+            item.SetAvailable(IsQueueEntryAvailable(entry, songItem));
         }
         if (viewModel.Queue.Current is { } current)
         {
+            var currentSongItem = viewModel.FindSong(current.SongId);
             if (currentQueueRow?.Entry.Id != current.Id) { currentQueueRow?.Dispose(); currentQueueRow = new(current); QueueCurrentContent.Content = currentQueueRow; }
-            currentQueueRow.Update(current, viewModel.FindSong(current.SongId), 0);
+            currentQueueRow.Update(current, currentSongItem, 0);
+            currentQueueRow.SetAvailable(IsQueueEntryAvailable(current, currentSongItem));
             if (currentQueueRow.Song is { } currentSong) LoadQueueRowThumbnail(currentSong);
         }
         else { currentQueueRow?.Dispose(); currentQueueRow = null; QueueCurrentContent.Content = null; }
         QueueCurrentArea.Visibility = currentQueueRow is null ? Visibility.Collapsed : Visibility.Visible;
         QueueCurrentState.Text = viewModel.Queue.State switch { PlaybackState.Playing => "播放中", PlaybackState.Paused => "已暂停", PlaybackState.Loading => "正在准备", _ => "" };
-        QueueHeadingCount.Text = pending.Count.ToString();
+        QueueHeadingCount.Text = visiblePending.Count.ToString();
         UpdateQueueToggle();
-        QueueEmpty.Visibility = pending.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        QueueEmptyTitle.Text = currentQueueRow is null ? "暂无待播" : "暂无后续歌曲";
-        HomeSections.UpdateQueueChrome(currentQueueRow, QueueCurrentState.Text, pending.Count);
-        if (queuePanelOpen || (ContentFrame.Content as ShellPage)?.PageKey == "首页") _ = CheckQueueAvailabilityAsync();
+        QueueEmpty.Visibility = visiblePending.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (visiblePending.Count == 0 && hiddenCount > 0)
+        {
+            QueueEmptyTitle.Text = currentQueueRow is null ? "暂无可用待播" : "暂无后续可用歌曲";
+            QueueEmptyHint.Text = $"已隐藏 {hiddenCount} 首不可用歌曲，重连磁盘后自动恢复";
+        }
+        else
+        {
+            QueueEmptyTitle.Text = currentQueueRow is null ? "暂无待播" : "暂无后续歌曲";
+            QueueEmptyHint.Text = "点击歌曲旁的 ＋ 点歌";
+        }
+        HomeSections.UpdateQueueChrome(currentQueueRow, QueueCurrentState.Text, visiblePending.Count, hiddenCount);
+        SyncQueueAvailabilityTimer();
+        if (triggerAvailabilityCheck && (queuePanelOpen || IsHomePageActive || singingVisible))
+            _ = CheckQueueAvailabilityAsync();
         ScheduleQueueRowSurfaceRefresh();
     }
 
@@ -185,13 +262,62 @@ public sealed partial class MainWindow
         if (closed || queueAvailabilityBusy) return;
         queueAvailabilityBusy = true;
         int revision = queueAvailabilityRevision;
-        var snapshot = queueRows.Concat(currentQueueRow is null ? [] : new[] { currentQueueRow })
-            .Select(row => (Row: row, Sources: row.Song?.Song.Sources.ToArray() ?? [])).ToArray();
+
+        var uniqueSongSources = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        foreach (var entry in viewModel.Queue.Pending)
+        {
+            if (uniqueSongSources.ContainsKey(entry.SongId)) continue;
+            uniqueSongSources[entry.SongId] = viewModel.FindSong(entry.SongId)?.Song.Sources.ToArray() ?? [];
+        }
+        if (viewModel.Queue.Current is { } currentEntry && !uniqueSongSources.ContainsKey(currentEntry.SongId))
+            uniqueSongSources[currentEntry.SongId] = viewModel.FindSong(currentEntry.SongId)?.Song.Sources.ToArray() ?? [];
+
+        if (uniqueSongSources.Count == 0)
+        {
+            queueAvailabilityBusy = false;
+            return;
+        }
+
+        var snapshot = uniqueSongSources.Select(kvp => (SongId: kvp.Key, Sources: kvp.Value)).ToArray();
         try
         {
             bool[] available = await Task.Run(() => snapshot.Select(item => item.Sources.Any(File.Exists)).ToArray());
             if (closed || revision != queueAvailabilityRevision) return;
-            for (int i = 0; i < snapshot.Length; i++) snapshot[i].Row.SetAvailable(available[i]);
+
+            bool anyChanged = false;
+            for (int i = 0; i < snapshot.Length; i++)
+            {
+                string songId = snapshot[i].SongId;
+                bool isAvail = available[i];
+                bool prev = queueSongLiveAvailability.TryGetValue(songId, out bool cached)
+                    ? cached
+                    : (viewModel.FindSong(songId)?.IsAvailable ?? false);
+                queueSongLiveAvailability[songId] = isAvail;
+                if (prev != isAvail) anyChanged = true;
+            }
+
+            if (anyChanged)
+            {
+                if (viewModel.HideUnavailable)
+                {
+                    RefreshQueuePresentation(triggerAvailabilityCheck: false);
+                }
+                else
+                {
+                    foreach (var row in queueRows)
+                        row.SetAvailable(IsQueueEntryAvailable(row.Entry, row.Song));
+                    if (currentQueueRow is not null)
+                        currentQueueRow.SetAvailable(IsQueueEntryAvailable(currentQueueRow.Entry, currentQueueRow.Song));
+                }
+                RefreshSinging();
+            }
+            else
+            {
+                foreach (var row in queueRows)
+                    row.SetAvailable(IsQueueEntryAvailable(row.Entry, row.Song));
+                if (currentQueueRow is not null)
+                    currentQueueRow.SetAvailable(IsQueueEntryAvailable(currentQueueRow.Entry, currentQueueRow.Song));
+            }
         }
         finally { queueAvailabilityBusy = false; }
     }
@@ -250,7 +376,9 @@ public sealed partial class MainWindow
         UpdateQueueRailIdleHints();
         RefreshRightPanelCollapseButtons();
         UpdateSingingPreviewFluidActive();
-        ToolTipService.SetToolTip(QueueOpenButton, $"待播 · {viewModel.Queue.Pending.Count}");
+        ToolTipService.SetToolTip(QueueOpenButton, HiddenUnavailablePendingCount > 0
+            ? $"待播 · {VisiblePendingCount}（已隐藏 {HiddenUnavailablePendingCount} 首不可用）"
+            : $"待播 · {VisiblePendingCount}");
     }
 
     private void OnQueueRowLoaded(object sender, RoutedEventArgs args)
@@ -373,7 +501,8 @@ public sealed partial class MainWindow
 
     private void ShowQueueAdded(LibrarySongItem song, FrameworkElement? origin)
     {
-        QueueAdditionMessage.Text = $"已加入待播 · 第 {viewModel.Queue.Pending.Count} 位 · {song.Title}";
+        int displayPos = Math.Max(1, VisiblePendingCount);
+        QueueAdditionMessage.Text = $"已加入待播 · 第 {displayPos} 位 · {song.Title}";
         QueueAdditionToast.Visibility = Visibility.Visible; queueAdditionTimer.Stop(); queueAdditionTimer.Start();
         if (!queueSidebarVisible || queueSidebarAnimating || Root.XamlRoot is null || QueueShell.ActualWidth <= 0) return;
         FrameworkElement targetElement = queuePanelOpen && QueueHeadingCount.ActualWidth > 0 ? QueueHeadingCount : QueueShell;

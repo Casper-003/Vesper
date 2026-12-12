@@ -106,11 +106,11 @@ public sealed partial class MainWindow
 
     private double GetIdleRailHintOpacity(bool singing) => singing
         ? SingingIdleHintOpacity
-        : viewModel.Queue.Pending.Count > 0 ? QueueIdleHintActiveOpacity : QueueIdleHintEmptyOpacity;
+        : VisiblePendingCount > 0 ? QueueIdleHintActiveOpacity : QueueIdleHintEmptyOpacity;
 
     private void UpdateQueueRailIdleHints()
     {
-        int pendingCount = viewModel.Queue.Pending.Count;
+        int pendingCount = VisiblePendingCount;
         QueueIdleBadge.Visibility = pendingCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         QueueIdleCount.Text = pendingCount > 99 ? "99+" : pendingCount.ToString();
         RefreshRightRailChevrons();

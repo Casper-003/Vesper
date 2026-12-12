@@ -991,11 +991,13 @@
                         HorizontalAlignment="Center"
                         TextTrimming="CharacterEllipsis"/>
                     <TextBlock
+                        x:Name="HomeQueueEmptyHint"
                         Text="点击歌曲旁的 ＋ 点歌"
                         FontSize="12"
                         Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                         HorizontalAlignment="Center"
-                        TextTrimming="CharacterEllipsis"/>
+                        TextAlignment="Center"
+                        TextWrapping="Wrap"/>
                   </StackPanel>
                 </Grid>
               </Grid>

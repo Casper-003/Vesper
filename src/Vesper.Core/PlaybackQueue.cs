@@ -54,6 +54,32 @@ public sealed class PlaybackQueue : INotifyPropertyChanged
         return true;
     }
 
+    public bool MovePendingVisible(Guid entryId, IReadOnlyList<Guid> visibleIdsWithoutEntry, int targetVisibleIndex)
+    {
+        int fromIndex = FindPending(entryId);
+        if (fromIndex < 0 || visibleIdsWithoutEntry.Count == 0) return false;
+
+        int clampedVisible = Math.Clamp(targetVisibleIndex, 0, visibleIdsWithoutEntry.Count);
+        int targetIndex;
+        if (clampedVisible < visibleIdsWithoutEntry.Count)
+        {
+            int anchorIndex = FindPending(visibleIdsWithoutEntry[clampedVisible]);
+            if (anchorIndex < 0) return false;
+            targetIndex = fromIndex < anchorIndex ? anchorIndex - 1 : anchorIndex;
+        }
+        else
+        {
+            int lastVisibleIndex = FindPending(visibleIdsWithoutEntry[^1]);
+            if (lastVisibleIndex < 0) return false;
+            targetIndex = fromIndex < lastVisibleIndex ? lastVisibleIndex : lastVisibleIndex + 1;
+        }
+
+        targetIndex = Math.Clamp(targetIndex, 0, Pending.Count - 1);
+        if (targetIndex == fromIndex) return false;
+        Pending.Move(fromIndex, targetIndex);
+        return true;
+    }
+
     public bool InsertNext(Guid entryId) => MovePending(entryId, 0);
 
     public QueueRemoval? RemovePending(Guid entryId)
@@ -79,7 +105,7 @@ public sealed class PlaybackQueue : INotifyPropertyChanged
         return -1;
     }
 
-    public Song? StartNext(IEnumerable<Song> library, out int skipped)
+    public Song? StartNext(IEnumerable<Song> library, out int skipped, bool preserveUnavailable = false)
     {
         if (Current is { } previous)
         {
@@ -90,6 +116,24 @@ public sealed class PlaybackQueue : INotifyPropertyChanged
         State = PlaybackState.Idle;
         skipped = 0;
         var lookup = library.ToDictionary(s => s.Id);
+        if (preserveUnavailable)
+        {
+            for (int i = 0; i < Pending.Count; i++)
+            {
+                QueueEntry entry = Pending[i];
+                if (!lookup.TryGetValue(entry.SongId, out Song? song) || !song.IsAvailable)
+                {
+                    skipped++;
+                    continue;
+                }
+                Pending.RemoveAt(i);
+                Current = entry;
+                State = PlaybackState.Loading;
+                return song;
+            }
+            return null;
+        }
+
         while (Pending.Count > 0)
         {
             QueueEntry entry = Pending[0];

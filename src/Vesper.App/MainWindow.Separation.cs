@@ -592,44 +592,76 @@ public sealed partial class MainWindow
         SavePreferences();
     }
 
+    private void ShowSettingsCacheNotice(InfoBarSeverity severity, string message)
+    {
+        if (closed) return;
+        SettingsCacheNoticeBar.Severity = severity;
+        SettingsCacheNoticeBar.Message = message;
+        SettingsCacheNoticeBar.IsOpen = !string.IsNullOrWhiteSpace(message);
+    }
+
     private async void OnSettingsChangeCacheLocationClicked(object sender, RoutedEventArgs e)
     {
         if (closed || cacheMigrationBusy || separationCoordinator is null) return;
-        var picker = new FolderPicker(AppWindow.Id) { CommitButtonText = "迁移至此处" };
-        var picked = await picker.PickSingleFolderAsync();
-        if (closed || picked is null || string.IsNullOrWhiteSpace(picked.Path)) return;
+        try
+        {
+            var picker = new FolderPicker(AppWindow.Id) { CommitButtonText = "迁移至此处" };
+            var picked = await picker.PickSingleFolderAsync();
+            if (closed || picked is null || string.IsNullOrWhiteSpace(picked.Path)) return;
 
-        await MigrateSeparatedCacheLocationAsync(picked.Path, isResetToDefault: false);
+            await MigrateSeparatedCacheLocationAsync(picked.Path, isResetToDefault: false);
+        }
+        catch (Exception ex)
+        {
+            if (closed) return;
+            string msg = $"无法打开文件夹选择器或切换缓存目录：{ex.Message}";
+            ShowSettingsCacheNotice(InfoBarSeverity.Warning, msg);
+            viewModel.ReportProblem(msg);
+        }
     }
 
     private async void OnSettingsResetCacheLocationClicked(object sender, RoutedEventArgs e)
     {
         if (closed || cacheMigrationBusy || separationCoordinator is null) return;
-        string defaultDir = AppStoragePaths.GetDefaultSeparatedCacheDirectory();
-        await MigrateSeparatedCacheLocationAsync(defaultDir, isResetToDefault: true);
+        try
+        {
+            string defaultDir = AppStoragePaths.GetDefaultSeparatedCacheDirectory();
+            await MigrateSeparatedCacheLocationAsync(defaultDir, isResetToDefault: true);
+        }
+        catch (Exception ex)
+        {
+            if (closed) return;
+            string msg = $"无法恢复默认缓存目录：{ex.Message}";
+            ShowSettingsCacheNotice(InfoBarSeverity.Warning, msg);
+            viewModel.ReportProblem(msg);
+        }
     }
 
     private async Task MigrateSeparatedCacheLocationAsync(string destinationDir, bool isResetToDefault)
     {
         if (closed || cacheMigrationBusy || separationCoordinator is null) return;
 
+        SettingsCacheNoticeBar.IsOpen = false;
         string targetNormalized = SeparatedCacheStore.NormalizeDirectoryPath(destinationDir);
         string currentNormalized = SeparatedCacheStore.NormalizeDirectoryPath(separationCoordinator.CacheDirectory);
         if (string.Equals(targetNormalized, currentNormalized, StringComparison.OrdinalIgnoreCase))
         {
-            viewModel.ReportProblem("目标目录与当前伴奏缓存目录相同。");
+            const string msg = "目标目录与当前伴奏缓存目录相同，无需更改。";
+            ShowSettingsCacheNotice(InfoBarSeverity.Informational, msg);
             return;
         }
         if (SeparatedCacheStore.PathsOverlap(currentNormalized, targetNormalized))
         {
-            viewModel.ReportProblem("新缓存目录不能与原目录互相包含，请选择独立文件夹。");
+            const string msg = "新缓存目录不能与原目录互相包含，请选择独立文件夹。";
+            ShowSettingsCacheNotice(InfoBarSeverity.Warning, msg);
             return;
         }
 
         string? overlappingLib = SeparatedCacheStore.FindOverlappingLibraryDirectory(targetNormalized, viewModel.Library.Directories);
         if (overlappingLib is not null)
         {
-            viewModel.ReportProblem($"伴奏缓存目录不能与曲库文件夹（{overlappingLib}）重合或互相包含，请选择独立文件夹。");
+            string msg = $"伴奏缓存目录不能与曲库文件夹（{overlappingLib}）重合或互相包含，请选择独立文件夹。";
+            ShowSettingsCacheNotice(InfoBarSeverity.Warning, msg);
             return;
         }
 
@@ -681,8 +713,9 @@ public sealed partial class MainWindow
 
             if (!result.Succeeded)
             {
-                SettingsCacheMigrationText.Text = result.ErrorMessage ?? "缓存迁移失败。";
-                viewModel.ReportProblem(SettingsCacheMigrationText.Text);
+                string err = result.ErrorMessage ?? "缓存迁移失败。";
+                ShowSettingsCacheNotice(InfoBarSeverity.Warning, err);
+                viewModel.ReportProblem(err);
                 return;
             }
 
@@ -709,16 +742,23 @@ public sealed partial class MainWindow
 
             customSeparatedCacheDirectory = isResetToDefault ? "" : targetNormalized;
             SavePreferences();
-            SettingsCacheMigrationPanel.Visibility = Visibility.Collapsed;
             RefreshSettingsCacheAndModelUi();
             UpdateSingingAudioDrawer();
             SeparationStateChanged?.Invoke(null);
+            string successMsg = result.MigratedFiles > 0
+                ? $"已将 {result.MigratedFiles} 个伴奏缓存迁移至：{targetNormalized}"
+                : $"已将伴奏缓存目录切换至：{targetNormalized}";
+            ShowSettingsCacheNotice(InfoBarSeverity.Success, successMsg);
         }
         finally
         {
             cacheMigrationBusy = false;
             if (!closed)
+            {
+                SettingsCacheMigrationBar.IsIndeterminate = false;
+                SettingsCacheMigrationPanel.Visibility = Visibility.Collapsed;
                 RefreshSettingsCacheAndModelUi();
+            }
         }
     }
 

@@ -25,7 +25,7 @@ public sealed partial class MainWindow
             queueSidebarVisible = visible;
             singingPanelOpen = visible && singingPanelPinned;
             queuePanelOpen = false;
-            queueAvailabilityTimer.Stop();
+            SyncQueueAvailabilityTimer();
             ClearQueueDrag();
             UpdateQueueToggle();
             Grid.SetColumnSpan(BrowserCardHost, 1);
@@ -46,7 +46,7 @@ public sealed partial class MainWindow
         queueSidebarVisible = visible;
         singingPanelOpen = false;
         queuePanelOpen = false;
-        queueAvailabilityTimer.Stop();
+        SyncQueueAvailabilityTimer();
         ClearQueueDrag();
         UpdateQueueToggle();
         Grid.SetColumnSpan(BrowserCardHost, 1);

@@ -44,7 +44,7 @@ internal sealed class SingingSession : IDisposable
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         preparation = cancellation;
         Playback.Stop(); Ready = false; FirstFrame = null; Message = "";
-        Song? song = queue.StartNext(library(), out int skipped);
+        Song? song = queue.StartNext(library(), out int skipped, preserveUnavailable: true);
         CurrentSong = song;
         Loading = song is not null;
         if (skipped > 0) Message = song is null ? "没有可播放的待播歌曲" : $"已跳过 {skipped} 首不可用歌曲";

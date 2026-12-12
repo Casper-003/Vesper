@@ -108,8 +108,8 @@ public sealed partial class MainWindow
         };
         queueLayoutAnimation = storyboard;
         storyboard.Begin();
-        if (openQueue) { queueAvailabilityTimer.Start(); _ = CheckQueueAvailabilityAsync(); }
-        else { queueAvailabilityTimer.Stop(); ClearQueueDrag(); }
+        SyncQueueAvailabilityTimer();
+        if (!openQueue) ClearQueueDrag();
     }
 
     private static DoubleAnimation CreateQueueWidthAnimation(double from, double target) => new()

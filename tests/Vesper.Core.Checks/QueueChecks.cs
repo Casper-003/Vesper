@@ -62,6 +62,56 @@ internal static class QueueChecks
         Song? back = queue.StartPrevious(allSongs, out _);
         check(back?.Id == "current" && queue.Current?.Id == playing.Id && queue.Pending[0].Id == second.Id,
             "从待播切歌后按上一首可切回原演唱曲目并把切入歌退回待播队首");
+
+        // Hidden unavailable entries preservation during StartNext & visible drag reorder mapping
+        var hiddenQueue = new PlaybackQueue();
+        var h1 = hiddenQueue.Add(new("h1", "断盘甲", []));
+        var vA = hiddenQueue.Add(new("va", "可用甲", [availablePath]));
+        var h2 = hiddenQueue.Add(new("h2", "断盘乙", []));
+        var vB = hiddenQueue.Add(new("vb", "可用乙", [availablePath]));
+        var vC = hiddenQueue.Add(new("vc", "可用丙", [availablePath]));
+
+        // Drag C to visible index 0 -> [H1, C, A, H2, B]
+        check(hiddenQueue.MovePendingVisible(vC.Id, [vA.Id, vB.Id], 0)
+            && hiddenQueue.Pending.Select(e => e.Id).SequenceEqual([h1.Id, vC.Id, vA.Id, h2.Id, vB.Id]),
+            "存在隐藏不可用项时将可见曲目拖至首位能精准落位且保留隐藏项原位");
+        // Drag C to visible end -> [H1, A, H2, B, C]
+        check(hiddenQueue.MovePendingVisible(vC.Id, [vA.Id, vB.Id], 2)
+            && hiddenQueue.Pending.Select(e => e.Id).SequenceEqual([h1.Id, vA.Id, h2.Id, vB.Id, vC.Id]),
+            "存在隐藏不可用项时将可见曲目拖至队尾能精准落位且不打乱隐藏项");
+        // Drag C to visible middle (index 1, before B) -> [H1, A, H2, C, B]
+        check(hiddenQueue.MovePendingVisible(vC.Id, [vA.Id, vB.Id], 1)
+            && hiddenQueue.Pending.Select(e => e.Id).SequenceEqual([h1.Id, vA.Id, h2.Id, vC.Id, vB.Id]),
+            "存在隐藏不可用项时将可见曲目拖至中间能精准插入对应可见邻居前");
+
+        Song[] offlineLib =
+        [
+            new("h1", "断盘甲", []),
+            new("va", "可用甲", [availablePath]),
+            new("h2", "断盘乙", []),
+            new("vb", "可用乙", [availablePath]),
+            new("vc", "可用丙", [availablePath])
+        ];
+        var p1 = hiddenQueue.StartNext(offlineLib, out int sk1, preserveUnavailable: true);
+        var p2 = hiddenQueue.StartNext(offlineLib, out int sk2, preserveUnavailable: true);
+        var p3 = hiddenQueue.StartNext(offlineLib, out int sk3, preserveUnavailable: true);
+        var p4 = hiddenQueue.StartNext(offlineLib, out int sk4, preserveUnavailable: true);
+        check(p1?.Id == "va" && sk1 == 1
+            && p2?.Id == "vc" && sk2 == 2
+            && p3?.Id == "vb" && sk3 == 2
+            && p4 is null && sk4 == 2
+            && hiddenQueue.Pending.Select(e => e.Id).SequenceEqual([h1.Id, h2.Id]),
+            "StartNext(preserveUnavailable: true) 跳过不可用曲目但完整保留其待播条目供磁盘重连恢复");
+
+        // Reconnect disk: h1/h2 become available and play in original order
+        Song[] reconnectedLib =
+        [
+            new("h1", "断盘甲", [availablePath]),
+            new("h2", "断盘乙", [availablePath])
+        ];
+        var rec1 = hiddenQueue.StartNext(reconnectedLib, out int recSkip, preserveUnavailable: true);
+        check(rec1?.Id == "h1" && recSkip == 0 && hiddenQueue.Pending.Select(e => e.Id).SequenceEqual([h2.Id]),
+            "磁盘重连后被保留的不可用待播条目按原序自动恢复可播");
     }
 
     public static async Task RunPersistenceAsync(string root, Action<bool, string> check)

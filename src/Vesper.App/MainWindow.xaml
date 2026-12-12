@@ -499,6 +499,7 @@
                   <Button x:Name="SettingsClearSeparatedCacheButton" Content="清空伴奏缓存" Click="OnSettingsClearSeparatedCacheClicked"/>
                 </StackPanel>
                 <TextBlock x:Name="SettingsCustomCacheNotice" Text="提示：已迁移至外部自定义目录，日后卸载应用不会自动删除该外部文件夹。" Visibility="Collapsed" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <InfoBar x:Name="SettingsCacheNoticeBar" IsOpen="False" IsClosable="True" Severity="Informational"/>
                 <StackPanel x:Name="SettingsCacheMigrationPanel" Visibility="Collapsed" Spacing="6">
                   <TextBlock x:Name="SettingsCacheMigrationText" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                   <ProgressBar x:Name="SettingsCacheMigrationBar" Minimum="0" Maximum="100" Value="0"/>
@@ -649,7 +650,7 @@
               <ScrollViewer x:Name="QueueEmpty" Margin="12,12,24,12" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
                 <StackPanel MaxWidth="280" Spacing="6" Margin="0,12" HorizontalAlignment="Left">
                   <TextBlock x:Name="QueueEmptyTitle" Text="暂无待播" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Left"/>
-                  <TextBlock Text="点击歌曲旁的 ＋ 点歌" FontSize="13.5" TextWrapping="Wrap" TextAlignment="Left" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                  <TextBlock x:Name="QueueEmptyHint" Text="点击歌曲旁的 ＋ 点歌" FontSize="13.5" TextWrapping="Wrap" TextAlignment="Left" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                 </StackPanel>
               </ScrollViewer>
             </Grid>

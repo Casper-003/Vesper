@@ -632,6 +632,17 @@ internal static class SeparationCoreChecks
         {
             try { Directory.Delete(modelCacheTemp, recursive: true); } catch { }
         }
+
+        // 12. Drive root path normalization & overlap detection
+        string rootNorm = SeparatedCacheStore.NormalizeDirectoryPath(@"D:\");
+        string subNorm = SeparatedCacheStore.NormalizeDirectoryPath(@"D:\VesperCache\");
+        bool rootOwnedOk = SeparatedCacheStore.TryResolveOwnedCachePath(@"D:\", $"{new string('c', 32)}_kara_2.flac", out string rootOwnedPath);
+        check(rootNorm == @"D:\"
+            && subNorm == @"D:\VesperCache"
+            && SeparatedCacheStore.PathsOverlap(@"D:\", @"D:\Music")
+            && !SeparatedCacheStore.PathsOverlap(@"D:\VesperCache", @"D:\Music")
+            && rootOwnedOk && rootOwnedPath.Equals($@"D:\{new string('c', 32)}_kara_2.flac", StringComparison.OrdinalIgnoreCase),
+            "SeparatedCacheStore.NormalizeDirectoryPath 正确保留盘符根目录斜杠且盘符重合与路径解析无相对路径偏差");
     }
 
     private sealed class MutableFakeTimeProvider(DateTimeOffset utcNow) : TimeProvider

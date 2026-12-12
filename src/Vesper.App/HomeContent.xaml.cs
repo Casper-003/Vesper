@@ -218,14 +218,23 @@ public sealed partial class HomeContent : UserControl
         HomeQueueCurrentContent.ContentTemplate = itemTemplate;
     }
 
-    internal void UpdateQueueChrome(QueueSongItem? currentRow, string currentStateText, int pendingCount)
+    internal void UpdateQueueChrome(QueueSongItem? currentRow, string currentStateText, int pendingCount, int hiddenUnavailableCount = 0)
     {
         HomeQueueCurrentContent.Content = currentRow;
         HomeQueueCurrentArea.Visibility = currentRow is null ? Visibility.Collapsed : Visibility.Visible;
         HomeQueueCurrentState.Text = currentStateText;
         HomeQueueCount.Text = pendingCount.ToString();
         HomeQueueEmpty.Visibility = pendingCount == 0 ? Visibility.Visible : Visibility.Collapsed;
-        HomeQueueEmptyTitle.Text = currentRow is null ? "暂无待播" : "暂无后续";
+        if (pendingCount == 0 && hiddenUnavailableCount > 0)
+        {
+            HomeQueueEmptyTitle.Text = currentRow is null ? "暂无可用待播" : "暂无后续可用";
+            HomeQueueEmptyHint.Text = $"已隐藏 {hiddenUnavailableCount} 首不可用歌曲，重连磁盘后自动恢复";
+        }
+        else
+        {
+            HomeQueueEmptyTitle.Text = currentRow is null ? "暂无待播" : "暂无后续";
+            HomeQueueEmptyHint.Text = "点击歌曲旁的 ＋ 点歌";
+        }
     }
 
     internal void SetStagePresentation(

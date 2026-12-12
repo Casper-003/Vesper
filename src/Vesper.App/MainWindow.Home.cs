@@ -123,7 +123,7 @@ public sealed partial class MainWindow
     private void OnHomeStartSingingRequested()
     {
         if (closed || singingExitPrompt || singingEntryRequested) return;
-        if (!singing.Ready && !singing.Loading && viewModel.Queue.Pending.Count == 0)
+        if (!singing.Ready && !singing.Loading && VisiblePendingCount == 0)
         {
             NavigateShell(new ShellNavigationRequest("曲库", this));
             return;
@@ -143,5 +143,6 @@ public sealed partial class MainWindow
             && HomePage.IsLoaded
             && (ContentFrame.Content as ShellPage)?.PageKey == "首页";
         HomeSections.SetActive(active);
+        SyncQueueAvailabilityTimer();
     }
 }

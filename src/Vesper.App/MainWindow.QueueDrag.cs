@@ -295,8 +295,11 @@ public sealed partial class MainWindow
             { container.Opacity = 1; ResetQueueDragContainerTranslation(container); }
         queueDragContainers.Clear(); queueDragMotions.Clear();
         if (!closed && pointer is not null) owner.ReleasePointerCapture(pointer);
+        Guid[] visibleWithoutEntry = id is { } movedId
+            ? queueRows.Where(row => row.Entry.Id != movedId).Select(row => row.Entry.Id).ToArray()
+            : [];
         bool moved = wasActive && commit && id is { } entryId && target >= 0
-            && viewModel.Queue.MovePending(entryId, target);
+            && viewModel.Queue.MovePendingVisible(entryId, visibleWithoutEntry, target);
         if (wasActive && !moved && refresh && !closed) RefreshQueuePresentation();
         return existed;
     }
@@ -308,7 +311,12 @@ public sealed partial class MainWindow
     {
         if (sender is not FrameworkElement { DataContext: QueueSongItem row } || args.Key is not (VirtualKey.Up or VirtualKey.Down)) return;
         CancelQueueDrag();
-        viewModel.Queue.MovePending(row.Entry.Id, row.Position - 1 + (args.Key == VirtualKey.Up ? -1 : 1));
+        int targetVisible = row.Position - 1 + (args.Key == VirtualKey.Up ? -1 : 1);
+        if (targetVisible >= 0 && targetVisible < queueRows.Count)
+        {
+            Guid[] visibleWithoutEntry = queueRows.Where(item => item.Entry.Id != row.Entry.Id).Select(item => item.Entry.Id).ToArray();
+            viewModel.Queue.MovePendingVisible(row.Entry.Id, visibleWithoutEntry, targetVisible);
+        }
         args.Handled = true;
     }
 }

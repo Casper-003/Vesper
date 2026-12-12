@@ -219,7 +219,7 @@ public sealed partial class MainWindow
         }
         else if (!singing.Loading)
         {
-            if (viewModel.Queue.Pending.Count == 0)
+            if (VisiblePendingCount == 0)
             {
                 ShowSinging(); singingEntryRequested = false;
                 await ExpandActiveSingingViewAsync();
@@ -530,7 +530,8 @@ public sealed partial class MainWindow
         if (singing is null || closed) return;
         if (!DispatcherQueue.HasThreadAccess) { DispatcherQueue.TryEnqueue(RefreshSinging); return; }
         var entry = viewModel.Queue.Current;
-        var nextEntry = entry ?? viewModel.Queue.Pending.FirstOrDefault();
+        var visiblePending = GetVisiblePendingEntries();
+        var nextEntry = entry ?? visiblePending.FirstOrDefault();
         var previewSong = nextEntry is null ? null : viewModel.FindSong(nextEntry.SongId);
         bool hasSong = nextEntry is not null;
         string caption = singing.Message.Length > 0 ? singing.Message : previewSong?.Title ?? nextEntry?.Title ?? "";
@@ -590,7 +591,7 @@ public sealed partial class MainWindow
 
         singingView.UpdateSongInfo(caption, previewSong?.ArtistDetail ?? "");
         singingView.UpdateState(entry is not null, singing.Loading, singing.Ready,
-            viewModel.Queue.State == PlaybackState.Paused, viewModel.Queue.Pending.Count, singing.Message,
+            viewModel.Queue.State == PlaybackState.Paused, visiblePending.Count, singing.Message,
             SeekDuringSingingSwitch.IsOn, canGoPrevious: viewModel.Queue.HasPrevious);
         singingView.UpdateTime(singing.Playback.Position, singing.Playback.Duration);
         if (!singing.Loading && !singing.Ready && singing.Message.Length > 0) singingEntryRequested = false;
@@ -971,7 +972,11 @@ public sealed partial class MainWindow
     private void OnDrawerQueueReorderRequested(Guid entryId, int targetIndex)
     {
         if (closed) return;
-        viewModel.Queue.MovePending(entryId, targetIndex);
+        var visibleWithoutEntry = GetVisiblePendingEntries()
+            .Where(entry => entry.Id != entryId)
+            .Select(entry => entry.Id)
+            .ToArray();
+        viewModel.Queue.MovePendingVisible(entryId, visibleWithoutEntry, targetIndex);
         MaybeScheduleQueuePreSeparation();
     }
 
@@ -1013,10 +1018,11 @@ public sealed partial class MainWindow
             _ => "等待中"
         };
 
-        var pendingSnaps = new List<SingingQueueRowSnapshot>(viewModel.Queue.Pending.Count);
-        for (int i = 0; i < viewModel.Queue.Pending.Count; i++)
+        var visiblePending = GetVisiblePendingEntries();
+        var pendingSnaps = new List<SingingQueueRowSnapshot>(visiblePending.Count);
+        for (int i = 0; i < visiblePending.Count; i++)
         {
-            var entry = viewModel.Queue.Pending[i];
+            var entry = visiblePending[i];
             var songItem = viewModel.FindSong(entry.SongId);
             pendingSnaps.Add(new SingingQueueRowSnapshot(
                 entry.Id,
@@ -1025,7 +1031,7 @@ public sealed partial class MainWindow
                 songItem?.Title ?? entry.Title,
                 songItem?.Artist ?? "未知艺人",
                 songItem?.ListCover as ImageSource ?? songItem?.Cover as ImageSource,
-                songItem?.IsAvailable ?? false));
+                IsQueueEntryAvailable(entry, songItem)));
         }
 
         singingView.UpdateQueueDrawer(new SingingQueueSnapshot(
