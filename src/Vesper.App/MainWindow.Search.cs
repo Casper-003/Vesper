@@ -202,12 +202,7 @@ public sealed partial class MainWindow
 
     private void RequestLibraryActivityStatus()
     {
-        bool indexing = viewModel.IsSearchIndexBuilding;
-        bool foregroundActivity = viewModel.HasBackgroundActivity;
-        activityDisplay.Request(new(foregroundActivity || indexing,
-            foregroundActivity || !indexing ? viewModel.ActivityLabel : "正在建立搜索索引",
-            foregroundActivity || !indexing ? viewModel.ActivityTooltip : "正在更新本地搜索资料，可继续浏览和点歌。",
-            viewModel.ActivityGlyph), activityClock.Elapsed);
+        RefreshBackgroundActivity();
     }
 
     internal (object? Image, bool IsLogo) GetSearchArtistImage(string artistId)

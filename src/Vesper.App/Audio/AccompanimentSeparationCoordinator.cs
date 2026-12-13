@@ -467,6 +467,33 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
         return jobStates.TryGetValue(songId, out var state) ? state : null;
     }
 
+    public IReadOnlyList<SeparationJobProgress> GetActiveJobsSnapshot()
+    {
+        lock (stateLock)
+        {
+            var list = new List<SeparationJobProgress>(pendingQueue.Count + (currentJob is null ? 0 : 1));
+            if (currentJob is not null)
+            {
+                if (jobStates.TryGetValue(currentJob.SongId, out var currentState) && currentState.IsActive)
+                    list.Add(currentState);
+                else
+                    list.Add(new SeparationJobProgress(currentJob.SongId, currentJob.SongTitle, currentJob.ModelId,
+                        SeparationJobStage.PreparingAudio, 0.0, "正在准备分离…", currentJob.IsPreSeparation));
+            }
+
+            foreach (var req in pendingQueue)
+            {
+                if (jobStates.TryGetValue(req.SongId, out var queuedState) && queuedState.IsActive)
+                    list.Add(queuedState);
+                else
+                    list.Add(new SeparationJobProgress(req.SongId, req.SongTitle, req.ModelId,
+                        SeparationJobStage.Queued, 0.0, req.IsPreSeparation ? "排队预分离中…" : "等待分离…", req.IsPreSeparation));
+            }
+
+            return list;
+        }
+    }
+
     public (long TotalBytes, int FileCount) GetCacheUsageStats() => cacheStore.GetUsageStats();
 
     public void RequestSeparation(

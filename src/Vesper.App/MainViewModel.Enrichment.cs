@@ -11,6 +11,9 @@ public sealed partial class MainViewModel
     public event EventHandler? LibrarySourcesChanged;
     private bool enrichmentBusy;
     private string enrichmentLabel = "", enrichmentTooltip = "";
+    public bool IsEnrichmentBusy => enrichmentBusy;
+    public string EnrichmentActivityLabel => enrichmentLabel;
+    public string EnrichmentActivityTooltip => enrichmentTooltip;
     private bool separationBusy;
     private string separationLabel = "", separationTooltip = "";
     private readonly CancellationTokenSource backgroundMetadataLifetime = new();

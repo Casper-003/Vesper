@@ -309,19 +309,23 @@ public sealed partial class MainWindow
         {
             var spec = SeparationModelCatalog.GetById(activeModelDownload.ModelId);
             viewModel.SetSeparationActivity(true, "下载伴奏模型", $"{spec.ShortLabel} · {activeModelDownload.StatusText}");
+            RefreshBackgroundActivity();
             return;
         }
 
-        if (latestActiveSeparationJob is { IsActive: true } job)
+        var activeJob = separationCoordinator.GetActiveJobsSnapshot().FirstOrDefault() ?? (latestActiveSeparationJob is { IsActive: true } j ? j : null);
+        if (activeJob is not null)
         {
-            string label = job.Stage == SeparationJobStage.DownloadingModel ? "下载伴奏模型"
-                : job.IsPreSeparation ? "后台预分离伴奏"
+            string label = activeJob.Stage == SeparationJobStage.DownloadingModel ? "下载伴奏模型"
+                : activeJob.IsPreSeparation ? "后台预分离伴奏"
                 : "AI 伴奏分离";
-            viewModel.SetSeparationActivity(true, label, $"{job.SongTitle} · {job.StatusText}");
+            viewModel.SetSeparationActivity(true, label, $"{activeJob.SongTitle} · {activeJob.StatusText}");
+            RefreshBackgroundActivity();
             return;
         }
 
         viewModel.SetSeparationActivity(false, "", "");
+        RefreshBackgroundActivity();
     }
 
     private void OnModelDownloadStateChanged(ModelDownloadState state)
@@ -330,6 +334,7 @@ public sealed partial class MainWindow
         DispatcherQueue.TryEnqueue(() =>
         {
             if (closed) return;
+            RecordModelDownloadActivity(state);
             SyncSeparationActivityStatus();
             RefreshHomeAiAccompanimentUi();
             RefreshModelManagerUi();
@@ -368,6 +373,7 @@ public sealed partial class MainWindow
             {
                 latestActiveSeparationJob = null;
             }
+            RecordSeparationJobActivity(progress);
             SyncSeparationActivityStatus();
 
             if (singing.CurrentSong?.Id == progress.SongId)
@@ -685,10 +691,13 @@ public sealed partial class MainWindow
         }
 
         cacheMigrationBusy = true;
+        cacheMigrationProgress = new CacheMigrationProgress(0, 0, 0, 0, "正在校验磁盘空间并准备迁移…");
+        activityHistory.RemoveById(CacheMigrationTaskId);
         SettingsCacheMigrationPanel.Visibility = Visibility.Visible;
         SettingsCacheMigrationBar.IsIndeterminate = true;
         SettingsCacheMigrationText.Text = "正在校验磁盘空间并准备迁移…";
         RefreshSettingsCacheAndModelUi();
+        RefreshBackgroundActivity();
 
         try
         {
@@ -696,6 +705,7 @@ public sealed partial class MainWindow
             var progress = new Progress<CacheMigrationProgress>(p =>
             {
                 if (closed) return;
+                cacheMigrationProgress = p;
                 if (p.TotalFiles > 0)
                 {
                     SettingsCacheMigrationBar.IsIndeterminate = false;
@@ -706,6 +716,7 @@ public sealed partial class MainWindow
                     SettingsCacheMigrationBar.IsIndeterminate = true;
                 }
                 SettingsCacheMigrationText.Text = p.StatusText;
+                RefreshBackgroundActivity();
             });
 
             var result = await separationCoordinator.MigrateCacheDirectoryAsync(targetNormalized, progress);
@@ -714,6 +725,7 @@ public sealed partial class MainWindow
             if (!result.Succeeded)
             {
                 string err = result.ErrorMessage ?? "缓存迁移失败。";
+                RecordCacheMigrationActivity(false, err);
                 ShowSettingsCacheNotice(InfoBarSeverity.Warning, err);
                 viewModel.ReportProblem(err);
                 return;
@@ -748,16 +760,19 @@ public sealed partial class MainWindow
             string successMsg = result.MigratedFiles > 0
                 ? $"已将 {result.MigratedFiles} 个伴奏缓存迁移至：{targetNormalized}"
                 : $"已将伴奏缓存目录切换至：{targetNormalized}";
+            RecordCacheMigrationActivity(true, result.MigratedFiles > 0 ? $"已迁移 {result.MigratedFiles} 个伴奏缓存" : "已切换伴奏缓存目录");
             ShowSettingsCacheNotice(InfoBarSeverity.Success, successMsg);
         }
         finally
         {
             cacheMigrationBusy = false;
+            cacheMigrationProgress = null;
             if (!closed)
             {
                 SettingsCacheMigrationBar.IsIndeterminate = false;
                 SettingsCacheMigrationPanel.Visibility = Visibility.Collapsed;
                 RefreshSettingsCacheAndModelUi();
+                RefreshBackgroundActivity();
             }
         }
     }

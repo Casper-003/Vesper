@@ -1,0 +1,452 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Windows.System;
+using Vesper.Core;
+
+namespace Vesper.App;
+
+public sealed partial class MainWindow
+{
+    private readonly BackgroundActivityHistory activityHistory = new();
+    private readonly ActivityFlyoutViewModel activityFlyoutModel = new();
+    private CacheMigrationProgress? cacheMigrationProgress;
+    private bool activityFlyoutOpen;
+    private long activityFlyoutClosedTick;
+
+    private void InitializeActivityFlyout()
+    {
+        ActivityFlyoutPanel.DataContext = activityFlyoutModel;
+        RefreshBackgroundActivity();
+    }
+
+    private void OnActivityItemTapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (closed) return;
+        e.Handled = true;
+        ToggleActivityFlyout();
+    }
+
+    private void OnActivityItemKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (closed) return;
+        if (e.Key is VirtualKey.Enter or VirtualKey.Space)
+        {
+            e.Handled = true;
+            ToggleActivityFlyout();
+        }
+    }
+
+    private void ToggleActivityFlyout()
+    {
+        if (closed || Root.XamlRoot is null) return;
+        if (activityFlyoutOpen)
+        {
+            ActivityFlyout.Hide();
+            return;
+        }
+
+        // Prevent immediate reopen when light-dismiss just closed the flyout on this same click.
+        if (Environment.TickCount64 - activityFlyoutClosedTick < 220)
+            return;
+
+        RefreshBackgroundActivity();
+        const double shellSeam = 4.0;
+        var itemOrigin = ActivityNavigationItem.TransformToVisual(Root).TransformPoint(default);
+        ActivityFlyout.ShowAt(ActivityNavigationItem, new FlyoutShowOptions
+        {
+            Placement = FlyoutPlacementMode.TopEdgeAlignedLeft,
+            Position = new Windows.Foundation.Point(shellSeam - itemOrigin.X, -6)
+        });
+    }
+
+    private void OnActivityFlyoutOpening(object sender, object e)
+    {
+        activityFlyoutOpen = true;
+        RefreshBackgroundActivity();
+    }
+
+    private void OnActivityFlyoutClosed(object sender, object e)
+    {
+        activityFlyoutOpen = false;
+        activityFlyoutClosedTick = Environment.TickCount64;
+    }
+
+    internal void RefreshBackgroundActivity()
+    {
+        if (closed) return;
+
+        var active = CollectActiveBackgroundTasks();
+        var recent = activityHistory.Snapshot();
+
+        var mainSlot = BackgroundActivityPlanner.BuildMainSlot(
+            active,
+            recent,
+            viewModel.HasProblem,
+            viewModel.Problem);
+
+        activityDisplay.Request(
+            new ActivitySnapshot(
+                mainSlot.IsBusy,
+                mainSlot.Label,
+                mainSlot.Tooltip,
+                mainSlot.Glyph,
+                mainSlot.IsIndeterminate,
+                mainSlot.ProgressPercent,
+                mainSlot.TaskKey),
+            activityClock.Elapsed);
+
+        activityFlyoutModel.ApplySnapshot(
+            active,
+            recent,
+            viewModel.HasProblem ? viewModel.Problem : null);
+    }
+
+    private IReadOnlyList<BackgroundTaskEntry> CollectActiveBackgroundTasks()
+    {
+        var tasks = new List<BackgroundTaskEntry>();
+
+        if (separationCoordinator is { } coord)
+        {
+            var downloads = coord.GetActiveModelDownloads();
+            for (int i = 0; i < downloads.Count; i++)
+            {
+                var dl = downloads[i];
+                var spec = SeparationModelCatalog.GetById(dl.ModelId);
+                bool verifying = dl.Stage == ModelDownloadStage.Verifying;
+                double? progress01 = !verifying && dl.TotalBytes > 0
+                    ? Math.Clamp((double)dl.DownloadedBytes / dl.TotalBytes, 0.0, 1.0)
+                    : null;
+
+                tasks.Add(new BackgroundTaskEntry(
+                    Id: ModelDownloadTaskId(dl.ModelId),
+                    Kind: BackgroundTaskKind.ModelDownload,
+                    Status: BackgroundTaskStatus.Running,
+                    ShortLabel: verifying ? "校验模型" : "下载模型",
+                    Title: spec.ShortLabel,
+                    Detail: FormatCompactModelDetail(dl),
+                    Progress01: progress01,
+                    CanCancel: true,
+                    CanOpenModelManager: true,
+                    CanRetry: false,
+                    ModelId: dl.ModelId,
+                    OrderHint: i));
+            }
+
+            var jobs = coord.GetActiveJobsSnapshot();
+            for (int i = 0; i < jobs.Count; i++)
+            {
+                var job = jobs[i];
+                var kind = job.IsPreSeparation ? BackgroundTaskKind.PreSeparation : BackgroundTaskKind.ManualSeparation;
+                var status = job.Stage == SeparationJobStage.Queued ? BackgroundTaskStatus.Queued : BackgroundTaskStatus.Running;
+                double? progress01 = job.Stage is SeparationJobStage.PreparingAudio
+                    or SeparationJobStage.Separating
+                    or SeparationJobStage.Encoding
+                    ? Math.Clamp(job.Progress01, 0.0, 1.0)
+                    : null;
+
+                string shortLabel = job.Stage switch
+                {
+                    SeparationJobStage.DownloadingModel => "等待模型",
+                    SeparationJobStage.Queued => job.IsPreSeparation ? "排队预分离" : "等待分离",
+                    _ => job.IsPreSeparation ? "预分离" : "伴奏分离"
+                };
+
+                string detail = job.Stage == SeparationJobStage.DownloadingModel
+                    ? "等待伴奏模型下载完成…"
+                    : string.IsNullOrWhiteSpace(job.StatusText)
+                        ? (status == BackgroundTaskStatus.Queued ? "排队等待处理…" : "正在分离伴奏…")
+                        : job.StatusText;
+
+                tasks.Add(new BackgroundTaskEntry(
+                    Id: SeparationTaskId(job.SongId),
+                    Kind: kind,
+                    Status: status,
+                    ShortLabel: shortLabel,
+                    Title: string.IsNullOrWhiteSpace(job.SongTitle) ? "AI 伴奏分离" : job.SongTitle,
+                    Detail: detail,
+                    Progress01: progress01,
+                    CanCancel: true,
+                    CanOpenModelManager: true,
+                    CanRetry: false,
+                    ModelId: job.ModelId,
+                    SongId: job.SongId,
+                    OrderHint: i));
+            }
+        }
+
+        if (cacheMigrationBusy)
+        {
+            var mig = cacheMigrationProgress;
+            double? progress01 = mig is { TotalFiles: > 0 }
+                ? (mig.TotalBytes > 0
+                    ? Math.Clamp((double)mig.CopiedBytes / mig.TotalBytes, 0.0, 1.0)
+                    : Math.Clamp((double)mig.CompletedFiles / mig.TotalFiles, 0.0, 1.0))
+                : null;
+
+            tasks.Add(new BackgroundTaskEntry(
+                Id: CacheMigrationTaskId,
+                Kind: BackgroundTaskKind.CacheMigration,
+                Status: BackgroundTaskStatus.Running,
+                ShortLabel: "缓存迁移",
+                Title: "迁移 AI 伴奏缓存",
+                Detail: string.IsNullOrWhiteSpace(mig?.StatusText) ? "正在校验磁盘空间并准备迁移…" : mig.StatusText,
+                Progress01: progress01,
+                CanCancel: false,
+                CanOpenModelManager: false,
+                CanRetry: false));
+        }
+
+        if (viewModel.IsEnrichmentBusy)
+        {
+            string label = string.IsNullOrWhiteSpace(viewModel.EnrichmentActivityLabel)
+                ? "补全歌曲资料"
+                : viewModel.EnrichmentActivityLabel;
+            string shortLabel = label.Contains("本地", StringComparison.Ordinal) ? "读取资料"
+                : label.Contains("MV", StringComparison.OrdinalIgnoreCase) ? "匹配 MV"
+                : "补全资料";
+
+            tasks.Add(new BackgroundTaskEntry(
+                Id: "enrichment",
+                Kind: BackgroundTaskKind.MetadataEnrichment,
+                Status: BackgroundTaskStatus.Running,
+                ShortLabel: shortLabel,
+                Title: label,
+                Detail: string.IsNullOrWhiteSpace(viewModel.EnrichmentActivityTooltip)
+                    ? "正在后台整理歌曲信息…"
+                    : viewModel.EnrichmentActivityTooltip,
+                Progress01: null,
+                CanCancel: false,
+                OrderHint: 0));
+        }
+        else if (viewModel.ActiveMetadataReadCount > 0)
+        {
+            tasks.Add(new BackgroundTaskEntry(
+                Id: "metadata-read",
+                Kind: BackgroundTaskKind.MetadataEnrichment,
+                Status: BackgroundTaskStatus.Running,
+                ShortLabel: "读取资料",
+                Title: "读取歌曲资料",
+                Detail: $"正在读取 {viewModel.ActiveMetadataReadCount} 首歌曲的本地标签与封面…",
+                Progress01: null,
+                CanCancel: false,
+                OrderHint: 1));
+        }
+
+        if (viewModel.IsSearchIndexBuilding)
+        {
+            tasks.Add(new BackgroundTaskEntry(
+                Id: "search-index",
+                Kind: BackgroundTaskKind.MetadataEnrichment,
+                Status: BackgroundTaskStatus.Running,
+                ShortLabel: "搜索索引",
+                Title: "更新本地搜索索引",
+                Detail: "正在整理搜索目录，可继续浏览和点歌。",
+                Progress01: null,
+                CanCancel: false,
+                OrderHint: 10));
+        }
+
+        if (viewModel.Busy)
+        {
+            string detail = string.IsNullOrWhiteSpace(viewModel.ScanActivityDetail)
+                ? "正在检查曲库"
+                : viewModel.ScanActivityDetail;
+
+            tasks.Add(new BackgroundTaskEntry(
+                Id: "library-scan",
+                Kind: BackgroundTaskKind.LibraryScan,
+                Status: BackgroundTaskStatus.Running,
+                ShortLabel: "检查曲库",
+                Title: "曲库扫描与核对",
+                Detail: detail,
+                Progress01: null,
+                CanCancel: false));
+        }
+
+        return BackgroundActivityPlanner.SortActiveTasks(tasks);
+    }
+
+    private void RecordModelDownloadActivity(ModelDownloadState state)
+    {
+        string id = ModelDownloadTaskId(state.ModelId);
+        if (state.IsActive)
+        {
+            activityHistory.RemoveById(id);
+            return;
+        }
+
+        if (state.Stage is not (ModelDownloadStage.Completed or ModelDownloadStage.Canceled or ModelDownloadStage.Failed))
+            return;
+
+        var spec = SeparationModelCatalog.GetById(state.ModelId);
+        var status = state.Stage switch
+        {
+            ModelDownloadStage.Completed => BackgroundTaskStatus.Completed,
+            ModelDownloadStage.Canceled => BackgroundTaskStatus.Canceled,
+            _ => BackgroundTaskStatus.Failed
+        };
+
+        string detail = !string.IsNullOrWhiteSpace(state.StatusText)
+            ? state.StatusText
+            : status switch
+            {
+                BackgroundTaskStatus.Completed => "模型已就绪",
+                BackgroundTaskStatus.Canceled => "已取消下载",
+                _ => string.IsNullOrWhiteSpace(state.ErrorMessage) ? "下载失败" : state.ErrorMessage
+            };
+
+        activityHistory.Record(new BackgroundTaskEntry(
+            Id: id,
+            Kind: BackgroundTaskKind.ModelDownload,
+            Status: status,
+            ShortLabel: "下载模型",
+            Title: spec.ShortLabel,
+            Detail: detail,
+            Progress01: null,
+            CanCancel: false,
+            CanOpenModelManager: true,
+            CanRetry: status is BackgroundTaskStatus.Canceled or BackgroundTaskStatus.Failed,
+            ModelId: state.ModelId,
+            UpdatedAt: DateTimeOffset.UtcNow));
+    }
+
+    private void RecordSeparationJobActivity(SeparationJobProgress progress)
+    {
+        string id = SeparationTaskId(progress.SongId);
+        if (progress.IsActive)
+        {
+            activityHistory.RemoveById(id);
+            return;
+        }
+
+        if (progress.Stage is not (SeparationJobStage.Completed or SeparationJobStage.Canceled or SeparationJobStage.Failed))
+            return;
+
+        // If a pre-separation job was preempted and immediately re-queued behind a manual request,
+        // avoid adding a transient "Canceled" record while it is still active in the queue.
+        if (progress.Stage == SeparationJobStage.Canceled
+            && separationCoordinator?.GetActiveJobsSnapshot().Any(j => string.Equals(j.SongId, progress.SongId, StringComparison.Ordinal)) == true)
+        {
+            return;
+        }
+
+        var status = progress.Stage switch
+        {
+            SeparationJobStage.Completed => BackgroundTaskStatus.Completed,
+            SeparationJobStage.Canceled => BackgroundTaskStatus.Canceled,
+            _ => BackgroundTaskStatus.Failed
+        };
+
+        string detail = !string.IsNullOrWhiteSpace(progress.StatusText)
+            ? progress.StatusText
+            : status switch
+            {
+                BackgroundTaskStatus.Completed => "AI 伴奏已就绪",
+                BackgroundTaskStatus.Canceled => "已取消分离",
+                _ => string.IsNullOrWhiteSpace(progress.ErrorMessage) ? "分离失败" : progress.ErrorMessage
+            };
+
+        activityHistory.Record(new BackgroundTaskEntry(
+            Id: id,
+            Kind: progress.IsPreSeparation ? BackgroundTaskKind.PreSeparation : BackgroundTaskKind.ManualSeparation,
+            Status: status,
+            ShortLabel: progress.IsPreSeparation ? "预分离" : "伴奏分离",
+            Title: string.IsNullOrWhiteSpace(progress.SongTitle) ? "AI 伴奏分离" : progress.SongTitle,
+            Detail: detail,
+            Progress01: null,
+            CanCancel: false,
+            CanOpenModelManager: true,
+            CanRetry: status is BackgroundTaskStatus.Canceled or BackgroundTaskStatus.Failed,
+            ModelId: progress.ModelId,
+            SongId: progress.SongId,
+            UpdatedAt: DateTimeOffset.UtcNow));
+    }
+
+    private void RecordCacheMigrationActivity(bool succeeded, string detail)
+    {
+        activityHistory.Record(new BackgroundTaskEntry(
+            Id: CacheMigrationTaskId,
+            Kind: BackgroundTaskKind.CacheMigration,
+            Status: succeeded ? BackgroundTaskStatus.Completed : BackgroundTaskStatus.Failed,
+            ShortLabel: "缓存迁移",
+            Title: "迁移 AI 伴奏缓存",
+            Detail: detail,
+            Progress01: null,
+            CanCancel: false,
+            CanOpenModelManager: false,
+            CanRetry: false,
+            UpdatedAt: DateTimeOffset.UtcNow));
+    }
+
+    private void OnActivityTaskCancelClicked(object sender, RoutedEventArgs e)
+    {
+        if (closed || sender is not FrameworkElement { DataContext: ActivityTaskRowModel row }) return;
+        if (!row.CanCancel) return;
+
+        if (row.Kind == BackgroundTaskKind.ModelDownload && !string.IsNullOrWhiteSpace(row.ModelId))
+            CancelStandaloneModelDownload(row.ModelId);
+        else if (row.Kind is BackgroundTaskKind.ManualSeparation or BackgroundTaskKind.PreSeparation && !string.IsNullOrWhiteSpace(row.SongId))
+            CancelSongAiSeparation(row.SongId);
+
+        RefreshBackgroundActivity();
+    }
+
+    private void OnActivityTaskRetryClicked(object sender, RoutedEventArgs e)
+    {
+        if (closed || sender is not FrameworkElement { DataContext: ActivityTaskRowModel row }) return;
+        if (!row.CanRetry) return;
+
+        if (row.Kind == BackgroundTaskKind.ModelDownload && !string.IsNullOrWhiteSpace(row.ModelId))
+        {
+            activityHistory.RemoveById(row.Id);
+            StartStandaloneModelDownload(row.ModelId);
+            RefreshBackgroundActivity();
+            return;
+        }
+
+        if (row.Kind is BackgroundTaskKind.ManualSeparation or BackgroundTaskKind.PreSeparation && !string.IsNullOrWhiteSpace(row.SongId))
+        {
+            var songItem = viewModel.FindSong(row.SongId);
+            if (songItem?.Song is { } song && song.IsAvailable)
+            {
+                activityHistory.RemoveById(row.Id);
+                RequestSongAiSeparation(song);
+                RefreshBackgroundActivity();
+            }
+            else
+            {
+                viewModel.ReportProblem("歌曲文件当前不可用，无法重新开始伴奏分离。");
+                RefreshBackgroundActivity();
+            }
+        }
+    }
+
+    private void OnActivityOpenModelManagerClicked(object sender, RoutedEventArgs e)
+    {
+        if (closed) return;
+        ActivityFlyout.Hide();
+        NavigateToModelManager();
+    }
+
+    private void OnActivityClearRecentClicked(object sender, RoutedEventArgs e)
+    {
+        if (closed) return;
+        if (activityHistory.Clear())
+            RefreshBackgroundActivity();
+    }
+
+    private static string FormatCompactModelDetail(ModelDownloadState dl)
+    {
+        if (dl.Stage == ModelDownloadStage.Verifying)
+            return "校验 SHA-256…";
+        if (dl.TotalBytes > 0)
+            return $"{dl.DownloadedBytes / 1048576.0:F1} / {dl.TotalBytes / 1048576.0:F1} MB";
+        return string.IsNullOrWhiteSpace(dl.StatusText) ? "连接镜像…" : dl.StatusText;
+    }
+
+    private static string ModelDownloadTaskId(string modelId) => $"model-dl:{modelId.Trim().ToLowerInvariant()}";
+    private static string SeparationTaskId(string songId) => $"sep:{songId}";
+    private const string CacheMigrationTaskId = "cache-migration";
+}

@@ -36,6 +36,7 @@ public sealed partial class MainWindow
     {
         DirectoryPanel.DataContext = viewModel;
         ActivityNavigationItem.DataContext = activityDisplay;
+        InitializeActivityFlyout();
         activityRefreshTimer.Tick += (_, _) => activityDisplay.Flush(activityClock.Elapsed);
         activityRefreshTimer.Start();
         overviewScrollSettleTimer.Tick += OnOverviewScrollSettled;
@@ -68,6 +69,7 @@ public sealed partial class MainWindow
             problemDismissTimer.Stop();
             if (viewModel.HasProblem && viewModel.ProblemIsTransient && !viewModel.ReadOnly)
                 problemDismissTimer.Start();
+            RequestLibraryActivityStatus();
             return;
         }
         if (e.PropertyName != nameof(MainViewModel.Status)) return;

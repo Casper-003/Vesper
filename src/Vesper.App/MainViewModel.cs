@@ -40,6 +40,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public ObservableCollection<LibraryDirectoryItem> Directories { get; } = [];
     public LibraryStore Store { get; }
     public ScanStatistics? LastScanStatistics { get; private set; }
+    public string ScanActivityDetail => activityDetail;
+    public int ActiveMetadataReadCount => metadataReads;
     public bool Busy
     {
         get => busy;

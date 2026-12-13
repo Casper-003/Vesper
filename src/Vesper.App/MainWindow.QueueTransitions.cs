@@ -66,7 +66,7 @@ public sealed partial class MainWindow
         if (linkedMotion)
         {
             Grid.SetColumnSpan(BrowserCardHost, 1);
-            BrowserCardHost.Margin = new Thickness(0);
+            BrowserCardHost.Margin = DefaultBrowserHostMargin;
         }
         else
         {
@@ -160,7 +160,7 @@ public sealed partial class MainWindow
         if (singingPanelOpen == queuePanelOpen)
         {
             Grid.SetColumnSpan(BrowserCardHost, 1);
-            BrowserCardHost.Margin = new Thickness(0);
+            BrowserCardHost.Margin = DefaultBrowserHostMargin;
         }
         else
         {

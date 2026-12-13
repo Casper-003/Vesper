@@ -73,19 +73,24 @@
         </ControlTemplate></Setter.Value></Setter>
       </Style>
       <Style x:Key="ActivityItemStyle" TargetType="NavigationViewItem">
+        <Setter Property="Background" Value="Transparent"/>
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="NavigationViewItem">
-          <Grid x:Name="ActivityRoot" MinHeight="{ThemeResource NavigationViewItemOnLeftMinHeight}" Margin="{ThemeResource NavigationViewItemButtonMargin}" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
-            <VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="CommonStates">
-              <VisualState x:Name="Normal"/>
-              <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="ActivityRoot.Background" Value="{ThemeResource NavigationViewItemBackgroundPointerOver}"/></VisualState.Setters></VisualState>
-              <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="ActivityRoot.Background" Value="{ThemeResource NavigationViewItemBackgroundPressed}"/></VisualState.Setters></VisualState>
-            </VisualStateGroup></VisualStateManager.VisualStateGroups>
-            <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <Grid Width="48">
-              <ProgressRing Width="16" Height="16" Foreground="{TemplateBinding Foreground}" IsActive="{Binding IsBusy}" Visibility="{Binding IsBusy, Converter={StaticResource BoolVisibility}}"/>
-              <FontIcon Glyph="{Binding Glyph}" FontSize="16" Foreground="{TemplateBinding Foreground}" Visibility="{Binding Idle, Converter={StaticResource BoolVisibility}}"/>
+          <Grid Background="Transparent">
+            <Grid x:Name="ActivityRoot" MinHeight="{ThemeResource NavigationViewItemOnLeftMinHeight}" Margin="{ThemeResource NavigationViewItemButtonMargin}" Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}" Control.IsTemplateFocusTarget="True">
+              <VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="CommonStates">
+                <VisualState x:Name="Normal"/>
+                <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="ActivityChrome.Background" Value="{ThemeResource NavigationViewItemBackgroundPointerOver}"/></VisualState.Setters></VisualState>
+                <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="ActivityChrome.Background" Value="{ThemeResource NavigationViewItemBackgroundPressed}"/></VisualState.Setters></VisualState>
+              </VisualStateGroup></VisualStateManager.VisualStateGroups>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <Border x:Name="ActivityChrome" Grid.ColumnSpan="2" Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}" IsHitTestVisible="False"/>
+              <Grid Width="48" IsHitTestVisible="False">
+                <ProgressRing Width="16" Height="16" Foreground="{TemplateBinding Foreground}" IsIndeterminate="True" IsActive="{Binding IsIndeterminateBusy}" Visibility="{Binding IsIndeterminateBusy, Converter={StaticResource BoolVisibility}}"/>
+                <ProgressRing Width="16" Height="16" Foreground="{TemplateBinding Foreground}" Background="{ThemeResource ControlStrokeColorDefaultBrush}" IsIndeterminate="False" Minimum="0" Maximum="100" Value="{Binding ProgressPercent}" Visibility="{Binding IsDeterminateBusy, Converter={StaticResource BoolVisibility}}"/>
+                <FontIcon Glyph="{Binding Glyph}" FontSize="16" Foreground="{TemplateBinding Foreground}" Visibility="{Binding Idle, Converter={StaticResource BoolVisibility}}"/>
+              </Grid>
+              <TextBlock Grid.Column="1" Margin="4,0,12,0" VerticalAlignment="Center" Text="{Binding Label}" TextTrimming="CharacterEllipsis" MaxLines="1" FontSize="{TemplateBinding FontSize}" FontWeight="{TemplateBinding FontWeight}" Foreground="{TemplateBinding Foreground}" IsHitTestVisible="False" Visibility="{Binding IsPaneOpen, Converter={StaticResource BoolVisibility}}"/>
             </Grid>
-            <ContentPresenter Grid.Column="1" Margin="4,0,12,0" VerticalAlignment="Center" Content="{TemplateBinding Content}" FontSize="{TemplateBinding FontSize}" FontWeight="{TemplateBinding FontWeight}" Foreground="{TemplateBinding Foreground}" Visibility="{Binding IsPaneOpen, Converter={StaticResource BoolVisibility}}"/>
           </Grid>
         </ControlTemplate></Setter.Value></Setter>
       </Style>
@@ -200,7 +205,116 @@
         <NavigationViewItem Content="创作" Tag="创作" Icon="Edit" Visibility="Collapsed"/>
       </NavigationView.MenuItems>
       <NavigationView.FooterMenuItems>
-        <NavigationViewItem x:Name="ActivityNavigationItem" Content="{Binding Label}" Style="{StaticResource ActivityItemStyle}" SelectsOnInvoked="False" ToolTipService.ToolTip="{Binding Tooltip}" AutomationProperties.Name="{Binding Label}"/>
+        <NavigationViewItem x:Name="ActivityNavigationItem" Content="{Binding Label}" Style="{StaticResource ActivityItemStyle}" SelectsOnInvoked="False" Tapped="OnActivityItemTapped" KeyDown="OnActivityItemKeyDown" ToolTipService.ToolTip="{Binding Tooltip}" AutomationProperties.Name="{Binding Label}">
+          <primitives:FlyoutBase.AttachedFlyout>
+            <Flyout x:Name="ActivityFlyout" Placement="TopEdgeAlignedLeft" ShouldConstrainToRootBounds="True" Opening="OnActivityFlyoutOpening" Closed="OnActivityFlyoutClosed">
+              <Flyout.FlyoutPresenterStyle>
+                <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+                  <Setter Property="CornerRadius" Value="8"/>
+                  <Setter Property="Background" Value="{ThemeResource AcrylicInAppFillColorDefaultBrush}"/>
+                  <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+                  <Setter Property="BorderThickness" Value="1"/>
+                  <Setter Property="Padding" Value="14,12"/>
+                  <Setter Property="MinWidth" Value="0"/>
+                  <Setter Property="MinHeight" Value="0"/>
+                  <Setter Property="MaxWidth" Value="332"/>
+                  <Setter Property="MaxHeight" Value="420"/>
+                  <Setter Property="ScrollViewer.HorizontalScrollMode" Value="Disabled"/>
+                  <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+                  <Setter Property="ScrollViewer.VerticalScrollMode" Value="Disabled"/>
+                  <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled"/>
+                </Style>
+              </Flyout.FlyoutPresenterStyle>
+              <Grid x:Name="ActivityFlyoutPanel" RowSpacing="8">
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <Grid ColumnSpacing="8" Visibility="{Binding ShowHeader, Converter={StaticResource BoolVisibility}}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <TextBlock Text="后台任务" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                  <TextBlock Grid.Column="1" Text="{Binding HeaderSummary}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Visibility="{Binding HasHeaderSummary, Converter={StaticResource BoolVisibility}}"/>
+                </Grid>
+                <Border Grid.Row="1" Width="288" Padding="10,7" CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Visibility="{Binding HasProblemBanner, Converter={StaticResource BoolVisibility}}">
+                  <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <FontIcon Glyph="&#xE7BA;" FontSize="13" Foreground="{ThemeResource SystemFillColorCautionBrush}" VerticalAlignment="Top" Margin="0,2,0,0"/>
+                    <TextBlock Grid.Column="1" Text="{Binding ProblemBannerText}" FontSize="12" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"/>
+                  </Grid>
+                </Border>
+                <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" Padding="4,2" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding ShowEmptyState, Converter={StaticResource BoolVisibility}}">
+                  <FontIcon Glyph="&#xE73E;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                  <TextBlock Text="暂无任务" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                </StackPanel>
+                <ScrollViewer Grid.Row="2" Width="288" MaxHeight="340" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" Visibility="{Binding ShowHeader, Converter={StaticResource BoolVisibility}}">
+                  <StackPanel Spacing="10">
+                    <ItemsControl ItemsSource="{Binding ActiveTasks}" Visibility="{Binding HasActiveTasks, Converter={StaticResource BoolVisibility}}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <Border Margin="0,0,0,6" Padding="10,8" CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" ToolTipService.ToolTip="{Binding RowTooltip}">
+                            <StackPanel Spacing="6">
+                              <Grid ColumnSpacing="4">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <FontIcon Glyph="{Binding StatusGlyph}" FontSize="12" Margin="0,0,4,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                                <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                <TextBlock Grid.Column="2" Margin="4,0,2,0" Text="{Binding PercentText}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Visibility="{Binding HasPercentText, Converter={StaticResource BoolVisibility}}"/>
+                                <TextBlock Grid.Column="2" Margin="4,0,2,0" Text="{Binding StatusBadge}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Visibility="{Binding HasStatusBadge, Converter={StaticResource BoolVisibility}}"/>
+                                <Button Grid.Column="3" Width="24" Height="24" Padding="0" Style="{StaticResource SubtleButtonStyle}" Click="OnActivityOpenModelManagerClicked" Visibility="{Binding CanOpenModelManager, Converter={StaticResource BoolVisibility}}" ToolTipService.ToolTip="管理模型" AutomationProperties.Name="管理模型">
+                                  <FontIcon Glyph="&#xE713;" FontSize="12"/>
+                                </Button>
+                                <Button Grid.Column="4" Width="24" Height="24" Padding="0" Style="{StaticResource SubtleButtonStyle}" Click="OnActivityTaskCancelClicked" Visibility="{Binding CanCancel, Converter={StaticResource BoolVisibility}}" ToolTipService.ToolTip="取消任务" AutomationProperties.Name="取消任务">
+                                  <FontIcon Glyph="&#xE711;" FontSize="11"/>
+                                </Button>
+                              </Grid>
+                              <Grid>
+                                <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressPercent}" IsIndeterminate="False" Visibility="{Binding IsDeterminate, Converter={StaticResource BoolVisibility}}"/>
+                                <ProgressBar IsIndeterminate="True" Visibility="{Binding IsIndeterminate, Converter={StaticResource BoolVisibility}}"/>
+                              </Grid>
+                              <TextBlock Text="{Binding Detail}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" MaxLines="1" Visibility="{Binding HasDetail, Converter={StaticResource BoolVisibility}}"/>
+                            </StackPanel>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <StackPanel Spacing="6" Visibility="{Binding HasRecentTasks, Converter={StaticResource BoolVisibility}}">
+                      <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="最近" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                        <Button Grid.Column="1" Width="24" Height="24" Padding="0" Style="{StaticResource SubtleButtonStyle}" Click="OnActivityClearRecentClicked" ToolTipService.ToolTip="清空记录" AutomationProperties.Name="清空记录">
+                          <FontIcon Glyph="&#xE74D;" FontSize="12"/>
+                        </Button>
+                      </Grid>
+                      <ItemsControl ItemsSource="{Binding RecentTasks}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <Border Margin="0,0,0,5" Padding="9,6" CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" ToolTipService.ToolTip="{Binding RowTooltip}">
+                              <StackPanel Spacing="3">
+                                <Grid ColumnSpacing="4">
+                                  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                  <FontIcon Glyph="{Binding StatusGlyph}" FontSize="12" Margin="0,0,4,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                                  <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                  <TextBlock Grid.Column="2" Margin="4,0,2,0" Text="{Binding StatusBadge}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                                  <Button Grid.Column="3" Width="24" Height="24" Padding="0" Style="{StaticResource SubtleButtonStyle}" Click="OnActivityTaskRetryClicked" Visibility="{Binding CanRetry, Converter={StaticResource BoolVisibility}}" ToolTipService.ToolTip="重试" AutomationProperties.Name="重试任务">
+                                    <FontIcon Glyph="&#xE72C;" FontSize="12"/>
+                                  </Button>
+                                  <Button Grid.Column="4" Width="24" Height="24" Padding="0" Style="{StaticResource SubtleButtonStyle}" Click="OnActivityOpenModelManagerClicked" Visibility="{Binding CanOpenModelManager, Converter={StaticResource BoolVisibility}}" ToolTipService.ToolTip="管理模型" AutomationProperties.Name="管理模型">
+                                    <FontIcon Glyph="&#xE713;" FontSize="12"/>
+                                  </Button>
+                                </Grid>
+                                <TextBlock Text="{Binding Detail}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" MaxLines="1" Visibility="{Binding ShowFailedDetail, Converter={StaticResource BoolVisibility}}"/>
+                              </StackPanel>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                  </StackPanel>
+                </ScrollViewer>
+              </Grid>
+            </Flyout>
+          </primitives:FlyoutBase.AttachedFlyout>
+        </NavigationViewItem>
       </NavigationView.FooterMenuItems>
       <Grid x:Name="BrowserCards" SizeChanged="OnQueueLayoutChanged">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

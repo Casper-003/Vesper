@@ -12,6 +12,8 @@ public sealed partial class MainWindow
     private Storyboard? queueSidebarAnimation;
     private readonly RectangleGeometry queueSidebarClip = new();
 
+    private Thickness DefaultBrowserHostMargin => queueSidebarVisible ? new Thickness(0) : new Thickness(0, 0, QueueCardGutter, 0);
+
     private void SetQueueSidebarVisible(bool visible)
     {
         if (queueSidebarVisible == visible) return;
@@ -29,13 +31,13 @@ public sealed partial class MainWindow
             ClearQueueDrag();
             UpdateQueueToggle();
             Grid.SetColumnSpan(BrowserCardHost, 1);
-            BrowserCardHost.Margin = new Thickness(0);
+            BrowserCardHost.Margin = DefaultBrowserHostMargin;
             QueueSidebarSlot.Opacity = visible ? 1 : 0;
             SettleQueueSidebar();
             return;
         }
 
-        double from = QueueSidebarSlot.Visibility == Visibility.Visible ? QueueSidebarSlot.ActualWidth : 0;
+        double from = QueueSidebarSlot.Visibility == Visibility.Visible ? QueueSidebarSlot.ActualWidth : QueueCardGutter;
         double fromOpacity = QueueSidebarSlot.Visibility == Visibility.Visible ? QueueSidebarSlot.Opacity : 0;
         if (queuePanelOpen && FindChild<ScrollViewer>(QueueSongs) is { } viewer) queueScrollOffset = viewer.VerticalOffset;
         QueueSidebarSlot.Width = from;
@@ -57,7 +59,7 @@ public sealed partial class MainWindow
         queueSidebarAnimating = true;
         ApplyQueueSidebarWidth(from, QueueSidebarSlot.ActualHeight);
 
-        double target = visible ? QueueSidebarWidth + QueueCardGutter : 0;
+        double target = visible ? QueueSidebarWidth + QueueCardGutter : QueueCardGutter;
         double targetOpacity = visible ? 1 : 0;
         var storyboard = new Storyboard();
         var width = CreateQueueWidthAnimation(from, target);
