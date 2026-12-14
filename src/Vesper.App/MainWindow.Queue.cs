@@ -48,6 +48,7 @@ public sealed partial class MainWindow
         viewModel.Queue.Pending.CollectionChanged += OnQueueCollectionChanged;
         viewModel.Queue.PropertyChanged += OnQueueStateChanged;
         viewModel.PropertyChanged += OnQueueLibraryChanged;
+        SeparationStateChanged += OnQueueSeparationStateChanged;
         queueUndoTimer.Tick += (_, _) =>
         {
             queueUndoTimer.Stop();
@@ -72,7 +73,11 @@ public sealed partial class MainWindow
             if (args.InRecycleQueue && row.DataContext is QueueSongItem recycled)
             {
                 recycled.ShowActions(false); recycled.SetFocused(false);
-                if (row is SongRowSurface surface) surface.SetHovered(false);
+                if (row is SongRowSurface surface)
+                {
+                    surface.SetHovered(false);
+                    surface.ClearAccompanimentVisual();
+                }
             }
             else
             {
@@ -122,6 +127,7 @@ public sealed partial class MainWindow
         viewModel.Queue.Pending.CollectionChanged -= OnQueueCollectionChanged;
         viewModel.Queue.PropertyChanged -= OnQueueStateChanged;
         viewModel.PropertyChanged -= OnQueueLibraryChanged;
+        SeparationStateChanged -= OnQueueSeparationStateChanged;
         HomeSections.QueueList.ContainerContentChanging -= OnQueueContainerChanging;
         HomeSections.QueueList.PointerMoved -= OnQueueDragPointerMoved;
         HomeSections.QueueList.PointerReleased -= OnQueueDragPointerReleased;
@@ -131,6 +137,16 @@ public sealed partial class MainWindow
         foreach (var row in queueRows) row.Dispose();
         currentQueueRow?.Dispose();
         queueScrollingTitles.Clear();
+    }
+
+    private void OnQueueSeparationStateChanged(string? songId)
+    {
+        if (!closed) RefreshQueueAccompanimentStates(songId);
+    }
+
+    private void OnQueuePreSeparateAllClicked(object sender, RoutedEventArgs args)
+    {
+        if (!closed) _ = PreSeparateAllPendingAsync();
     }
 
     private void OnQueueCollectionChanged(object? sender, NotifyCollectionChangedEventArgs args)
@@ -224,14 +240,18 @@ public sealed partial class MainWindow
             if (item is null) { item = new(entry); queueRows.Insert(i, item); }
             else if (queueRows.IndexOf(item) != i) queueRows.Move(queueRows.IndexOf(item), i);
             item.Update(entry, songItem, i + 1);
-            item.SetAvailable(IsQueueEntryAvailable(entry, songItem));
+            bool available = IsQueueEntryAvailable(entry, songItem);
+            item.SetAvailable(available);
+            item.SetAccompanimentState(ResolveQueueSongAccompanimentState(songItem?.Song, available));
         }
         if (viewModel.Queue.Current is { } current)
         {
             var currentSongItem = viewModel.FindSong(current.SongId);
             if (currentQueueRow?.Entry.Id != current.Id) { currentQueueRow?.Dispose(); currentQueueRow = new(current); QueueCurrentContent.Content = currentQueueRow; }
             currentQueueRow.Update(current, currentSongItem, 0);
-            currentQueueRow.SetAvailable(IsQueueEntryAvailable(current, currentSongItem));
+            bool currentAvailable = IsQueueEntryAvailable(current, currentSongItem);
+            currentQueueRow.SetAvailable(currentAvailable);
+            currentQueueRow.SetAccompanimentState(ResolveQueueSongAccompanimentState(currentSongItem?.Song, currentAvailable));
             if (currentQueueRow.Song is { } currentSong) LoadQueueRowThumbnail(currentSong);
         }
         else { currentQueueRow?.Dispose(); currentQueueRow = null; QueueCurrentContent.Content = null; }
@@ -251,6 +271,7 @@ public sealed partial class MainWindow
             QueueEmptyHint.Text = "点击歌曲旁的 ＋ 点歌";
         }
         HomeSections.UpdateQueueChrome(currentQueueRow, QueueCurrentState.Text, visiblePending.Count, hiddenCount);
+        UpdateQueuePreSeparationHeaderUi();
         SyncQueueAvailabilityTimer();
         if (triggerAvailabilityCheck && (queuePanelOpen || IsHomePageActive || singingVisible))
             _ = CheckQueueAvailabilityAsync();
@@ -305,9 +326,18 @@ public sealed partial class MainWindow
                 else
                 {
                     foreach (var row in queueRows)
-                        row.SetAvailable(IsQueueEntryAvailable(row.Entry, row.Song));
+                    {
+                        bool avail = IsQueueEntryAvailable(row.Entry, row.Song);
+                        row.SetAvailable(avail);
+                        row.SetAccompanimentState(ResolveQueueSongAccompanimentState(row.Song?.Song, avail));
+                    }
                     if (currentQueueRow is not null)
-                        currentQueueRow.SetAvailable(IsQueueEntryAvailable(currentQueueRow.Entry, currentQueueRow.Song));
+                    {
+                        bool curAvail = IsQueueEntryAvailable(currentQueueRow.Entry, currentQueueRow.Song);
+                        currentQueueRow.SetAvailable(curAvail);
+                        currentQueueRow.SetAccompanimentState(ResolveQueueSongAccompanimentState(currentQueueRow.Song?.Song, curAvail));
+                    }
+                    RefreshQueueAccompanimentStates(null);
                 }
                 RefreshSinging();
             }
@@ -444,8 +474,52 @@ public sealed partial class MainWindow
         var menu = new MenuFlyout();
         var insert = new MenuFlyoutItem { Text = "插播", Icon = new FontIcon { Glyph = "\uE74A" }, IsEnabled = row.IsAvailable && row.Position > 1 };
         insert.Click += (_, _) => viewModel.Queue.InsertNext(row.Entry.Id);
+        menu.Items.Add(insert);
+
+        var sepState = row.AccompanimentState;
+        if (sepState.IsSeparating)
+        {
+            var cancelSep = new MenuFlyoutItem { Text = "取消分离", Icon = new FontIcon { Glyph = "\uE711" } };
+            cancelSep.Click += (_, _) => CancelSongAiSeparation(row.Entry.SongId);
+            menu.Items.Add(cancelSep);
+        }
+        else if (sepState.CanRegenerateWithCurrentModel)
+        {
+            var regen = new MenuFlyoutItem
+            {
+                Text = "用当前模型重新分离",
+                Icon = new FontIcon { Glyph = "\uE945" },
+                IsEnabled = row.IsAvailable && !viewModel.ReadOnly && row.Song is not null
+            };
+            regen.Click += (_, _) => { if (row.Song is { } s) RequestQueueSongPreSeparation(s.Song, forceRegenerate: true); };
+            menu.Items.Add(regen);
+        }
+        else if (sepState.IsReady)
+        {
+            var readyItem = new MenuFlyoutItem
+            {
+                Text = sepState.TooltipText ?? "伴奏已就绪",
+                Icon = new FontIcon { Glyph = "\uE73E" },
+                IsEnabled = false
+            };
+            menu.Items.Add(readyItem);
+        }
+        else
+        {
+            var preSep = new MenuFlyoutItem
+            {
+                Text = "预分离伴奏",
+                Icon = new FontIcon { Glyph = "\uE945" },
+                IsEnabled = row.IsAvailable && !viewModel.ReadOnly && row.Song is not null
+            };
+            preSep.Click += (_, _) => { if (row.Song is { } s) RequestQueueSongPreSeparation(s.Song, forceRegenerate: false); };
+            menu.Items.Add(preSep);
+        }
+
+        menu.Items.Add(new MenuFlyoutSeparator());
         var remove = new MenuFlyoutItem { Text = "移除", Icon = new FontIcon { Glyph = "\uE738" } };
-        remove.Click += (_, _) => RemoveQueued(row); menu.Items.Add(insert); menu.Items.Add(remove);
+        remove.Click += (_, _) => RemoveQueued(row);
+        menu.Items.Add(remove);
         if (args.TryGetPosition(element, out var point)) menu.ShowAt(element, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = point });
         else menu.ShowAt(element);
         args.Handled = true;

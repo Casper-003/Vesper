@@ -18,6 +18,7 @@ public sealed partial class MainWindow
         HomeSections.AiModelDownloadCancelRequested += OnHomeAiModelDownloadCancelRequested;
         HomeSections.ManageModelsRequested += OnHomeManageModelsRequested;
         HomeSections.AutoPreSeparateToggled += OnHomeAutoPreSeparateToggled;
+        HomeSections.PreSeparateAllRequested += OnHomePreSeparateAllRequested;
         viewModel.PropertyChanged += OnHomeLibraryPropertyChanged;
         viewModel.Directories.CollectionChanged += OnHomeDirectoriesChanged;
         HomePage.Loaded += (_, _) =>
@@ -38,6 +39,7 @@ public sealed partial class MainWindow
             HomeSections.AiModelDownloadCancelRequested -= OnHomeAiModelDownloadCancelRequested;
             HomeSections.ManageModelsRequested -= OnHomeManageModelsRequested;
             HomeSections.AutoPreSeparateToggled -= OnHomeAutoPreSeparateToggled;
+            HomeSections.PreSeparateAllRequested -= OnHomePreSeparateAllRequested;
             viewModel.PropertyChanged -= OnHomeLibraryPropertyChanged;
             viewModel.Directories.CollectionChanged -= OnHomeDirectoriesChanged;
             HomeSections.SetActive(false);
@@ -105,6 +107,12 @@ public sealed partial class MainWindow
     {
         if (closed) return;
         SetAutoPreSeparateNextSong(enabled);
+    }
+
+    private void OnHomePreSeparateAllRequested()
+    {
+        if (closed) return;
+        _ = PreSeparateAllPendingAsync();
     }
 
     private void OnHomeAudioDiagnosticsRequested()

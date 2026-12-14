@@ -142,7 +142,8 @@
       </DataTemplate>
       <DataTemplate x:Key="QueueRowTemplate" x:DataType="local:QueueSongItem">
         <local:SongRowSurface Height="72" Padding="8"
-              Opacity="{x:Bind RowOpacity, Mode=OneWay}" Loaded="OnQueueRowLoaded" Unloaded="OnQueueRowUnloaded"
+              Opacity="{x:Bind RowOpacity, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind AccompanimentTooltip, Mode=OneWay}"
+              Loaded="OnQueueRowLoaded" Unloaded="OnQueueRowUnloaded"
               PointerEntered="OnQueueRowEntered" PointerExited="OnQueueRowExited"
               GotFocus="OnQueueRowFocused" LostFocus="OnQueueRowUnfocused" ContextRequested="OnQueueContextRequested">
         <Grid Margin="-2,0" ColumnSpacing="8" Background="Transparent">
@@ -752,7 +753,10 @@
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
             <Grid x:Name="QueueHeading" Margin="0,0,12,0" MinHeight="32">
               <TextBlock Text="List" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-              <TextBlock x:Name="QueueHeadingCount" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+              <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button x:Name="QueuePreSeparateAllButton" Width="28" Height="28" Padding="0" Visibility="Collapsed" Click="OnQueuePreSeparateAllClicked" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="预分离全部" AutomationProperties.Name="预分离全部待播曲目"><FontIcon Glyph="&#xE945;" FontSize="13"/></Button>
+                <TextBlock x:Name="QueueHeadingCount" MinWidth="16" TextAlignment="Right" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Typography.NumeralAlignment="Tabular"/>
+              </StackPanel>
               <Button x:Name="QueueCollapseButton" Width="32" Height="32" Padding="0" HorizontalAlignment="Left" VerticalAlignment="Center" Opacity="0" Click="OnQueueToggle" GotFocus="OnRightPanelCollapseFocusChanged" LostFocus="OnRightPanelCollapseFocusChanged" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="收起" AutomationProperties.Name="收起待播曲目"><FontIcon Glyph="&#xE76C;" FontSize="14"/></Button>
             </Grid>
             <StackPanel x:Name="QueueCurrentArea" Grid.Row="1" Margin="0,0,12,0" Visibility="Collapsed" Spacing="4">

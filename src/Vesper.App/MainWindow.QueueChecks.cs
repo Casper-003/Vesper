@@ -24,6 +24,7 @@ public sealed partial class MainWindow
         string probe = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outputPath))!, $"queue-probe-{Guid.NewGuid():N}.tmp");
         try
         {
+            viewModel.HideUnavailable = false;
             ContentFrame.Navigate(typeof(ShellPage), new ShellNavigationRequest("曲库", this));
             await Task.Delay(320);
             for (int wait = 0; wait < 20 && queueSidebarAnimating; wait++) await Task.Delay(25);
@@ -224,6 +225,35 @@ public sealed partial class MainWindow
             OnQueueToggle(QueueOpenButton, new RoutedEventArgs()); await Task.Delay(280); Root.UpdateLayout();
             if (!singingPanelOpen || !queuePanelOpen || BrowserCardHost.ActualWidth >= browserClosedWidth - 100)
                 failures.Add("Opening via the lower queue panel must open both linked panels together.");
+
+            // Verify A2 queue header pre-separate button and row accompaniment visual layers.
+            if (QueuePreSeparateAllButton.Visibility != Visibility.Visible || QueuePreSeparateAllButton.ActualWidth <= 0)
+                failures.Add("QueuePreSeparateAllButton must be visible in List header when pending items exist.");
+            var firstSurface = RealizedQueueRowSurfaces().FirstOrDefault(s => s.DataContext is QueueSongItem { IsPending: true });
+            if (firstSurface?.DataContext is QueueSongItem firstRow)
+            {
+                var origState = firstRow.AccompanimentState;
+                firstRow.SetAccompanimentState(new QueueAccompanimentState(QueueAccompanimentKind.Separating, 0.55, "AI 分离中 55%"));
+                PrepareQueueRowSurface(firstSurface, firstRow);
+                Root.UpdateLayout();
+                if (!firstSurface.HasSeparatingProgressFill || firstSurface.HasReadyAccompanimentBar || Math.Abs(firstSurface.AccompanimentFillFraction - 0.55) > 0.01)
+                    failures.Add("Separating queue row must show left-to-right progress fill without static ready bar.");
+
+                firstRow.SetAccompanimentState(new QueueAccompanimentState(QueueAccompanimentKind.ReadyAi, 0.0, "AI 伴奏已就绪"));
+                PrepareQueueRowSurface(firstSurface, firstRow);
+                Root.UpdateLayout();
+                if (!firstSurface.HasReadyAccompanimentBar || firstSurface.HasSeparatingProgressFill)
+                    failures.Add("Ready queue row must show left-edge ready bar without progress fill.");
+
+                firstRow.SetAccompanimentState(origState);
+                PrepareQueueRowSurface(firstSurface, firstRow);
+                Root.UpdateLayout();
+            }
+            else
+            {
+                failures.Add("No realized pending SongRowSurface found to verify A2 accompaniment visuals.");
+            }
+
             CloseRightPanels(); await Task.Delay(280); Root.UpdateLayout();
             if (idleTitleResets == 0 || marqueeResets == 0) failures.Add("No realized titles exercised the crash path.");
             if (viewModel.Queue.State != PlaybackState.Paused || viewModel.Queue.Current is null) failures.Add("Queue toggling changed the current song or paused state.");

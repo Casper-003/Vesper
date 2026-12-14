@@ -228,6 +228,7 @@ public sealed partial class MainWindow : Window
         else Navigation.Resources["NavigationViewSelectionIndicatorForeground"] = new SolidColorBrush(accent);
         themeApplied = true; appliedDark = dark; appliedAccent = accent;
         RefreshSingingPinVisual();
+        RefreshQueueRowPalette();
     }
 
     private void OnAccentChanged(object sender, RoutedEventArgs e)

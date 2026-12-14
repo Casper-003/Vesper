@@ -564,6 +564,61 @@ internal sealed unsafe class FfmpegAudioDecoder : IDisposable
         return Marshal.PtrToStringUTF8((nint)buf) ?? $"0x{errnum:X8}";
     }
 
+    public static int TryCountAudioTracks(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+            return 0;
+        if (!FfmpegRuntime.EnsureInitialized())
+            return 0;
+
+        string fullPath = Path.GetFullPath(filePath);
+        AVFormatContext* opened = null;
+        AVDictionary* openOpts = null;
+        try
+        {
+            ffmpeg.av_dict_set(&openOpts, "protocol_whitelist", "file", 0);
+            ffmpeg.av_dict_set(&openOpts, "probesize", "1048576", 0);
+            ffmpeg.av_dict_set(&openOpts, "analyzeduration", "1000000", 0);
+            int ret = ffmpeg.avformat_open_input(&opened, fullPath, null, &openOpts);
+            if (ret < 0 || opened is null)
+                return 0;
+
+            int count = CountAudioStreams(opened);
+            if (count == 0)
+            {
+                if (ffmpeg.avformat_find_stream_info(opened, null) >= 0)
+                    count = CountAudioStreams(opened);
+            }
+            return count;
+        }
+        catch
+        {
+            return 0;
+        }
+        finally
+        {
+            if (openOpts is not null)
+                ffmpeg.av_dict_free(&openOpts);
+            if (opened is not null)
+                ffmpeg.avformat_close_input(&opened);
+        }
+    }
+
+    private static int CountAudioStreams(AVFormatContext* ctx)
+    {
+        int count = 0;
+        for (uint i = 0; i < ctx->nb_streams; i++)
+        {
+            AVStream* stream = ctx->streams[i];
+            if (stream is not null && stream->codecpar is not null
+                && stream->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO)
+            {
+                count++;
+            }
+        }
+        return count;
+    }
+
     public void Dispose()
     {
         if (disposed) return;

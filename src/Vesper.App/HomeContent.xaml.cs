@@ -84,6 +84,7 @@ public sealed partial class HomeContent : UserControl
     internal event Action<string>? AiModelDownloadCancelRequested;
     internal event Action? ManageModelsRequested;
     internal event Action<bool>? AutoPreSeparateToggled;
+    internal event Action? PreSeparateAllRequested;
 
     internal ListView QueueList => HomeQueueSongs;
     internal ContentControl CurrentQueueHost => HomeQueueCurrentContent;
@@ -235,6 +236,20 @@ public sealed partial class HomeContent : UserControl
             HomeQueueEmptyTitle.Text = currentRow is null ? "暂无待播" : "暂无后续";
             HomeQueueEmptyHint.Text = "点击歌曲旁的 ＋ 点歌";
         }
+    }
+
+    internal void UpdateQueuePreSeparationState(QueuePreSeparationHeaderState header, bool visible, bool canManage)
+    {
+        HomePreSeparateAllButton.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        HomePreSeparateAllButton.IsEnabled = visible && canManage && header.CanTriggerPreSeparateAll;
+        ToolTipService.SetToolTip(HomePreSeparateAllButton, header.TooltipText);
+        AutomationProperties.SetName(HomePreSeparateAllButton, header.TooltipText);
+    }
+
+    private void OnHomePreSeparateAllClicked(object sender, RoutedEventArgs e)
+    {
+        if (!initialized) return;
+        PreSeparateAllRequested?.Invoke();
     }
 
     internal void SetStagePresentation(

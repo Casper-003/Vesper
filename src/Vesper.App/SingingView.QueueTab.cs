@@ -14,6 +14,7 @@ using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
 using Windows.UI.Text;
+using Vesper.Core;
 
 namespace Vesper.App;
 
@@ -24,13 +25,17 @@ internal sealed record SingingQueueRowSnapshot(
     string Title,
     string Artist,
     ImageSource? Cover,
-    bool IsAvailable);
+    bool IsAvailable,
+    QueueAccompanimentState AccompanimentState = default);
 
 internal sealed record SingingQueueSnapshot(
     SingingQueueRowSnapshot? Current,
     string CurrentStatusLabel,
     IReadOnlyList<SingingQueueRowSnapshot> Pending,
-    bool CanUndoRemoval);
+    bool CanUndoRemoval,
+    QueuePreSeparationHeaderState PreSeparationHeader = default,
+    bool CanManageSeparation = true,
+    Color AccentColor = default);
 
 internal sealed class DelegateActionCommand(Action execute, Func<bool>? canExecute = null) : ICommand
 {
@@ -47,6 +52,10 @@ internal sealed class SingingQueueDrawerRow : INotifyPropertyChanged
     private string artist = "";
     private ImageSource? cover;
     private bool isAvailable = true;
+    private QueueAccompanimentState accompanimentState = QueueAccompanimentState.Empty;
+    private Color accentColor = Color.FromArgb(0xFF, 0x39, 0xC5, 0xBB);
+    private SolidColorBrush readyBarBrush = new(Color.FromArgb(0xD8, 0x39, 0xC5, 0xBB));
+    private SolidColorBrush progressFillBrush = new(Color.FromArgb(0x2A, 0x39, 0xC5, 0xBB));
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -67,9 +76,17 @@ internal sealed class SingingQueueDrawerRow : INotifyPropertyChanged
     public bool CanInsertNext => isAvailable && position > 1;
     public Visibility InsertNextVisibility => position > 1 ? Visibility.Visible : Visibility.Collapsed;
     public double RowOpacity => isAvailable ? 1.0 : 0.55;
+    public QueueAccompanimentState AccompanimentState => accompanimentState;
+    public Visibility ReadyBarVisibility => accompanimentState.IsReady && !accompanimentState.IsSeparating ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SeparatingOverlayVisibility => accompanimentState.IsSeparating ? Visibility.Visible : Visibility.Collapsed;
+    public double SeparationFillFraction => accompanimentState.FillFraction;
+    public Brush ReadyBarBrush => readyBarBrush;
+    public Brush ProgressFillBrush => progressFillBrush;
+    public string? AccompanimentTooltip => accompanimentState.TooltipText;
 
     public SingingQueueDrawerRow(
         SingingQueueRowSnapshot snapshot,
+        Color accent,
         Action<Guid> onPlay,
         Action<Guid> onInsertNext,
         Action<Guid> onRemove)
@@ -79,10 +96,10 @@ internal sealed class SingingQueueDrawerRow : INotifyPropertyChanged
         PlayCommand = new DelegateActionCommand(() => onPlay(EntryId), () => isAvailable);
         InsertNextCommand = new DelegateActionCommand(() => onInsertNext(EntryId), () => isAvailable && position > 1);
         RemoveCommand = new DelegateActionCommand(() => onRemove(EntryId));
-        Apply(snapshot);
+        Apply(snapshot, accent);
     }
 
-    public void Apply(SingingQueueRowSnapshot snapshot)
+    public void Apply(SingingQueueRowSnapshot snapshot, Color accent)
     {
         SongId = snapshot.SongId;
         bool posChanged = position != snapshot.Position;
@@ -90,12 +107,25 @@ internal sealed class SingingQueueDrawerRow : INotifyPropertyChanged
         bool artistChanged = !string.Equals(artist, snapshot.Artist, StringComparison.Ordinal);
         bool coverChanged = !ReferenceEquals(cover, snapshot.Cover);
         bool availChanged = isAvailable != snapshot.IsAvailable;
+        bool accompChanged = accompanimentState != snapshot.AccompanimentState;
+        Color normalizedAccent = accent.A > 0 ? accent : Color.FromArgb(0xFF, 0x39, 0xC5, 0xBB);
+        bool accentChanged = accentColor != normalizedAccent;
 
         position = snapshot.Position;
         title = snapshot.Title;
         artist = snapshot.Artist;
         cover = snapshot.Cover;
         isAvailable = snapshot.IsAvailable;
+        accompanimentState = snapshot.AccompanimentState;
+
+        if (accentChanged)
+        {
+            accentColor = normalizedAccent;
+            readyBarBrush = new SolidColorBrush(Color.FromArgb(0xD8, normalizedAccent.R, normalizedAccent.G, normalizedAccent.B));
+            progressFillBrush = new SolidColorBrush(Color.FromArgb(0x2A, normalizedAccent.R, normalizedAccent.G, normalizedAccent.B));
+            Notify(nameof(ReadyBarBrush));
+            Notify(nameof(ProgressFillBrush));
+        }
 
         if (posChanged)
         {
@@ -120,6 +150,14 @@ internal sealed class SingingQueueDrawerRow : INotifyPropertyChanged
             Notify(nameof(RowOpacity));
             PlayCommand.RaiseCanExecuteChanged();
             InsertNextCommand.RaiseCanExecuteChanged();
+        }
+        if (accompChanged)
+        {
+            Notify(nameof(AccompanimentState));
+            Notify(nameof(ReadyBarVisibility));
+            Notify(nameof(SeparatingOverlayVisibility));
+            Notify(nameof(SeparationFillFraction));
+            Notify(nameof(AccompanimentTooltip));
         }
     }
 
@@ -148,6 +186,15 @@ internal sealed partial class SingingView
     private readonly TextBlock drawerCurrentStatusText = new() { FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Colors.White), VerticalAlignment = VerticalAlignment.Center };
 
     private readonly TextBlock drawerQueueCountText = new() { Text = "待播 · 0 首", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(MixerSecondaryTextColor), VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button drawerPreSeparateAllButton = new()
+    {
+        Width = 28,
+        Height = 28,
+        Padding = new Thickness(0),
+        CornerRadius = new CornerRadius(5),
+        Visibility = Visibility.Collapsed,
+        Content = new FontIcon { Glyph = "\uE945", FontSize = 13 }
+    };
     private readonly Button drawerReturnBrowseButton = new() { Content = "去选歌", FontSize = 11.5, Padding = new Thickness(9, 4, 9, 4), MinHeight = 0, CornerRadius = new CornerRadius(5) };
 
     private readonly ObservableCollection<SingingQueueDrawerRow> drawerQueueItems = [];
@@ -186,12 +233,16 @@ internal sealed partial class SingingView
     private bool syncingQueueTab;
     private Guid? pendingDraggedQueueEntryId;
     private int currentPendingQueueCount;
+    private bool drawerCanManageSeparation = true;
 
     public event Action<Guid>? QueuePlayEntryRequested;
     public event Action<Guid>? QueueInsertNextRequested;
     public event Action<Guid, int>? QueueReorderRequested;
     public event Action<Guid>? QueueRemoveRequested;
     public event Action? QueueUndoRequested;
+    public event Action? QueuePreSeparateAllRequested;
+    public event Action<string, bool>? QueuePreSeparateSongRequested;
+    public event Action<string>? QueueCancelSeparationRequested;
 
     internal IReadOnlyList<SingingQueueDrawerRow> DrawerQueueRows => drawerQueueItems;
 
@@ -244,19 +295,26 @@ internal sealed partial class SingingView
         Style? subtleStyle = Application.Current?.Resources.TryGetValue("SubtleButtonStyle", out object? sObj) == true ? sObj as Style : null;
         if (subtleStyle is not null)
         {
+            drawerPreSeparateAllButton.Style = subtleStyle;
             drawerReturnBrowseButton.Style = subtleStyle;
             drawerQueueEmptyBrowseButton.Style = subtleStyle;
             drawerQueueUndoButton.Style = subtleStyle;
         }
+        ToolTipService.SetToolTip(drawerPreSeparateAllButton, "预分离全部");
+        AutomationProperties.SetName(drawerPreSeparateAllButton, "预分离全部待播曲目");
+        drawerPreSeparateAllButton.Click += (_, _) => { Interact(); QueuePreSeparateAllRequested?.Invoke(); };
         drawerReturnBrowseButton.Click += (_, _) => { Interact(); ReturnRequested?.Invoke(); };
         drawerQueueEmptyBrowseButton.Click += (_, _) => { Interact(); ReturnRequested?.Invoke(); };
         drawerQueueUndoButton.Click += (_, _) => { Interact(); QueueUndoRequested?.Invoke(); };
 
-        var headerRow = new Grid { ColumnSpacing = 8 };
+        var headerRow = new Grid { ColumnSpacing = 6 };
         headerRow.ColumnDefinitions.Add(new ColumnDefinition());
         headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headerRow.Children.Add(drawerQueueCountText);
-        Grid.SetColumn(drawerReturnBrowseButton, 1);
+        Grid.SetColumn(drawerPreSeparateAllButton, 1);
+        headerRow.Children.Add(drawerPreSeparateAllButton);
+        Grid.SetColumn(drawerReturnBrowseButton, 2);
         headerRow.Children.Add(drawerReturnBrowseButton);
         Grid.SetRow(headerRow, 1);
         queueTabHost.Children.Add(headerRow);
@@ -273,36 +331,44 @@ internal sealed partial class SingingView
 
         drawerQueueList.ItemTemplate = (DataTemplate)XamlReader.Load("""
             <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-              <Border CornerRadius="6" Padding="8,7" Background="#12FFFFFF" BorderBrush="#1AFFFFFF" BorderThickness="1" Opacity="{Binding RowOpacity}">
-                <Grid ColumnSpacing="8">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="18"/>
-                    <ColumnDefinition Width="36"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                  </Grid.ColumnDefinitions>
-                  <TextBlock Text="{Binding PositionText}" FontSize="11.5" Foreground="#B8FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
-                  <Border Grid.Column="1" Width="36" Height="36" CornerRadius="4" Background="#20FFFFFF">
-                    <Grid>
-                      <FontIcon Glyph="&#xE93C;" FontSize="16" Foreground="#78FFFFFF" Visibility="{Binding PlaceholderVisibility}"/>
-                      <Image Source="{Binding Cover}" Stretch="UniformToFill" Visibility="{Binding CoverVisibility}"/>
-                    </Grid>
+              <Border CornerRadius="6" Padding="0" Background="#12FFFFFF" BorderBrush="#1AFFFFFF" BorderThickness="1" Opacity="{Binding RowOpacity}" ToolTipService.ToolTip="{Binding AccompanimentTooltip}">
+                <Grid>
+                  <Border CornerRadius="5" Background="{Binding ProgressFillBrush}" Visibility="{Binding SeparatingOverlayVisibility}" IsHitTestVisible="False" RenderTransformOrigin="0,0.5">
+                    <Border.RenderTransform>
+                      <ScaleTransform ScaleX="{Binding SeparationFillFraction}"/>
+                    </Border.RenderTransform>
                   </Border>
-                  <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" MaxLines="1" ToolTipService.ToolTip="{Binding Title}"/>
-                    <TextBlock Text="{Binding ArtistLine}" FontSize="11.5" Foreground="#B8FFFFFF" TextTrimming="CharacterEllipsis" MaxLines="1"/>
-                  </StackPanel>
-                  <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                    <Button Width="28" Height="28" Padding="0" CornerRadius="5" Background="Transparent" BorderThickness="0" Command="{Binding PlayCommand}" IsEnabled="{Binding IsAvailable}" ToolTipService.ToolTip="立即切播" AutomationProperties.Name="立即切播">
-                      <FontIcon Glyph="&#xE768;" FontSize="12" Foreground="White"/>
-                    </Button>
-                    <Button Width="28" Height="28" Padding="0" CornerRadius="5" Background="Transparent" BorderThickness="0" Command="{Binding InsertNextCommand}" Visibility="{Binding InsertNextVisibility}" IsEnabled="{Binding CanInsertNext}" ToolTipService.ToolTip="插播到下一首" AutomationProperties.Name="插播到下一首">
-                      <FontIcon Glyph="&#xE74A;" FontSize="12" Foreground="White"/>
-                    </Button>
-                    <Button Width="28" Height="28" Padding="0" CornerRadius="5" Background="Transparent" BorderThickness="0" Command="{Binding RemoveCommand}" ToolTipService.ToolTip="移除" AutomationProperties.Name="从待播移除">
-                      <FontIcon Glyph="&#xE738;" FontSize="12" Foreground="#D0FFFFFF"/>
-                    </Button>
-                  </StackPanel>
+                  <Border Width="3" HorizontalAlignment="Left" Margin="0,7,0,7" CornerRadius="1.5" Background="{Binding ReadyBarBrush}" Visibility="{Binding ReadyBarVisibility}" IsHitTestVisible="False"/>
+                  <Grid Padding="8,7" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="18"/>
+                      <ColumnDefinition Width="36"/>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding PositionText}" FontSize="11.5" Foreground="#B8FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+                    <Border Grid.Column="1" Width="36" Height="36" CornerRadius="4" Background="#20FFFFFF">
+                      <Grid>
+                        <FontIcon Glyph="&#xE93C;" FontSize="16" Foreground="#78FFFFFF" Visibility="{Binding PlaceholderVisibility}"/>
+                        <Image Source="{Binding Cover}" Stretch="UniformToFill" Visibility="{Binding CoverVisibility}"/>
+                      </Grid>
+                    </Border>
+                    <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" MaxLines="1" ToolTipService.ToolTip="{Binding Title}"/>
+                      <TextBlock Text="{Binding ArtistLine}" FontSize="11.5" Foreground="#B8FFFFFF" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                      <Button Width="28" Height="28" Padding="0" CornerRadius="5" Background="Transparent" BorderThickness="0" Command="{Binding PlayCommand}" IsEnabled="{Binding IsAvailable}" ToolTipService.ToolTip="立即切播" AutomationProperties.Name="立即切播">
+                        <FontIcon Glyph="&#xE768;" FontSize="12" Foreground="White"/>
+                      </Button>
+                      <Button Width="28" Height="28" Padding="0" CornerRadius="5" Background="Transparent" BorderThickness="0" Command="{Binding InsertNextCommand}" Visibility="{Binding InsertNextVisibility}" IsEnabled="{Binding CanInsertNext}" ToolTipService.ToolTip="插播到下一首" AutomationProperties.Name="插播到下一首">
+                        <FontIcon Glyph="&#xE74A;" FontSize="12" Foreground="White"/>
+                      </Button>
+                      <Button Width="28" Height="28" Padding="0" CornerRadius="5" Background="Transparent" BorderThickness="0" Command="{Binding RemoveCommand}" ToolTipService.ToolTip="移除" AutomationProperties.Name="从待播移除">
+                        <FontIcon Glyph="&#xE738;" FontSize="12" Foreground="#D0FFFFFF"/>
+                      </Button>
+                    </StackPanel>
+                  </Grid>
                 </Grid>
               </Border>
             </DataTemplate>
@@ -383,6 +449,33 @@ internal sealed partial class SingingView
 
         menu.Items.Add(new MenuFlyoutSeparator());
 
+        var sepState = row.AccompanimentState;
+        if (sepState.IsSeparating)
+        {
+            var cancelItem = new MenuFlyoutItem { Text = "取消分离", Icon = new FontIcon { Glyph = "\uE711" } };
+            cancelItem.Click += (_, _) => { Interact(); QueueCancelSeparationRequested?.Invoke(row.SongId); };
+            menu.Items.Add(cancelItem);
+        }
+        else if (sepState.CanRegenerateWithCurrentModel)
+        {
+            var regenItem = new MenuFlyoutItem { Text = "用当前模型重新分离", Icon = new FontIcon { Glyph = "\uE945" }, IsEnabled = row.IsAvailable && drawerCanManageSeparation };
+            regenItem.Click += (_, _) => { Interact(); QueuePreSeparateSongRequested?.Invoke(row.SongId, true); };
+            menu.Items.Add(regenItem);
+        }
+        else if (sepState.IsReady)
+        {
+            var readyItem = new MenuFlyoutItem { Text = sepState.TooltipText ?? "伴奏已就绪", Icon = new FontIcon { Glyph = "\uE73E" }, IsEnabled = false };
+            menu.Items.Add(readyItem);
+        }
+        else
+        {
+            var preSepItem = new MenuFlyoutItem { Text = "预分离伴奏", Icon = new FontIcon { Glyph = "\uE945" }, IsEnabled = row.IsAvailable && drawerCanManageSeparation };
+            preSepItem.Click += (_, _) => { Interact(); QueuePreSeparateSongRequested?.Invoke(row.SongId, false); };
+            menu.Items.Add(preSepItem);
+        }
+
+        menu.Items.Add(new MenuFlyoutSeparator());
+
         var removeItem = new MenuFlyoutItem { Text = "移除", Icon = new FontIcon { Glyph = "\uE738" } };
         removeItem.Click += (_, _) => { Interact(); QueueRemoveRequested?.Invoke(row.EntryId); };
         menu.Items.Add(removeItem);
@@ -452,9 +545,16 @@ internal sealed partial class SingingView
         }
 
         drawerQueueCountText.Text = $"待播 · {snapshot.Pending.Count} 首";
+        drawerCanManageSeparation = snapshot.CanManageSeparation;
+        bool showPreSepAll = snapshot.Pending.Count > 0;
+        drawerPreSeparateAllButton.Visibility = showPreSepAll ? Visibility.Visible : Visibility.Collapsed;
+        drawerPreSeparateAllButton.IsEnabled = showPreSepAll && snapshot.CanManageSeparation && snapshot.PreSeparationHeader.CanTriggerPreSeparateAll;
+        ToolTipService.SetToolTip(drawerPreSeparateAllButton, snapshot.PreSeparationHeader.TooltipText);
+        AutomationProperties.SetName(drawerPreSeparateAllButton, snapshot.PreSeparationHeader.TooltipText);
         drawerQueueEmptyPanel.Visibility = snapshot.Pending.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         drawerQueueUndoBar.Visibility = snapshot.CanUndoRemoval ? Visibility.Visible : Visibility.Collapsed;
 
+        Color accent = snapshot.AccentColor.A > 0 ? snapshot.AccentColor : Color.FromArgb(0xFF, 0x39, 0xC5, 0xBB);
         syncingQueueTab = true;
         try
         {
@@ -475,7 +575,7 @@ internal sealed partial class SingingView
                 var snap = snapshot.Pending[i];
                 if (existingById.TryGetValue(snap.EntryId, out var existing))
                 {
-                    existing.Apply(snap);
+                    existing.Apply(snap, accent);
                     int currentIndex = drawerQueueItems.IndexOf(existing);
                     if (currentIndex >= 0 && currentIndex != i)
                         drawerQueueItems.Move(currentIndex, i);
@@ -484,6 +584,7 @@ internal sealed partial class SingingView
                 {
                     var created = new SingingQueueDrawerRow(
                         snap,
+                        accent,
                         id => { Interact(); QueuePlayEntryRequested?.Invoke(id); },
                         id => { Interact(); QueueInsertNextRequested?.Invoke(id); },
                         id => { Interact(); QueueRemoveRequested?.Invoke(id); });

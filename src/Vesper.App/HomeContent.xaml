@@ -933,17 +933,31 @@
                     <FontIcon x:Name="QueueHeaderIcon" Glyph="&#xE90B;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
                     <TextBlock x:Name="QueueHeaderTitle" Text="List" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"/>
                   </StackPanel>
-                  <TextBlock
-                      x:Name="HomeQueueCount"
-                      Grid.Column="1"
-                      Text="0"
-                      MinWidth="24"
-                      TextAlignment="Right"
-                      FontSize="13"
-                      FontWeight="SemiBold"
-                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                      VerticalAlignment="Center"
-                      Typography.NumeralAlignment="Tabular"/>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button
+                        x:Name="HomePreSeparateAllButton"
+                        Style="{StaticResource SubtleButtonStyle}"
+                        Width="28"
+                        Height="28"
+                        Padding="0"
+                        CornerRadius="4"
+                        Visibility="Collapsed"
+                        Click="OnHomePreSeparateAllClicked"
+                        ToolTipService.ToolTip="预分离全部"
+                        AutomationProperties.Name="预分离全部待播曲目">
+                      <FontIcon Glyph="&#xE945;" FontSize="13"/>
+                    </Button>
+                    <TextBlock
+                        x:Name="HomeQueueCount"
+                        Text="0"
+                        MinWidth="20"
+                        TextAlignment="Right"
+                        FontSize="13"
+                        FontWeight="SemiBold"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        VerticalAlignment="Center"
+                        Typography.NumeralAlignment="Tabular"/>
+                  </StackPanel>
                 </Grid>
 
                 <StackPanel

@@ -100,6 +100,9 @@ public sealed partial class MainWindow
         singingView.QueueReorderRequested += OnDrawerQueueReorderRequested;
         singingView.QueueRemoveRequested += OnDrawerQueueRemoveRequested;
         singingView.QueueUndoRequested += OnDrawerQueueUndoRequested;
+        singingView.QueuePreSeparateAllRequested += OnDrawerQueuePreSeparateAllRequested;
+        singingView.QueuePreSeparateSongRequested += OnDrawerQueuePreSeparateSongRequested;
+        singingView.QueueCancelSeparationRequested += OnDrawerQueueCancelSeparationRequested;
         singingClock.Tick += (_, _) =>
         {
             if (singingVisible) singingView.UpdateTime(singing.Playback.Position, singing.Playback.Duration);
@@ -880,6 +883,8 @@ public sealed partial class MainWindow
         SongDetails details = viewModel.GetSongDetails(song.Id);
         SongAudioPreferences audio = details.Audio ?? new();
         var (manualPath, autoPath, aiHit, origTrack, accompTrack, hasMultiTrack) = ResolveSongAudioResources(song, audio);
+        RecordSongMultiTrackCapability(song.AvailablePath, hasMultiTrack);
+        RefreshQueueAccompanimentStates(song.Id);
         string? externalPath = manualPath ?? autoPath;
 
         bool wantAccomp = audio.RememberedAccompanimentOn is { } remembered
@@ -992,6 +997,25 @@ public sealed partial class MainWindow
         UndoQueueRemoval();
     }
 
+    private void OnDrawerQueuePreSeparateAllRequested()
+    {
+        if (closed) return;
+        _ = PreSeparateAllPendingAsync();
+    }
+
+    private void OnDrawerQueuePreSeparateSongRequested(string songId, bool forceRegenerate)
+    {
+        if (closed) return;
+        if (viewModel.FindSong(songId)?.Song is { } song)
+            RequestQueueSongPreSeparation(song, forceRegenerate);
+    }
+
+    private void OnDrawerQueueCancelSeparationRequested(string songId)
+    {
+        if (closed) return;
+        CancelSongAiSeparation(songId);
+    }
+
     private void UpdateSingingQueueDrawer()
     {
         if (closed || singingView is null || viewModel is null) return;
@@ -1000,6 +1024,7 @@ public sealed partial class MainWindow
         if (viewModel.Queue.Current is { } currentEntry)
         {
             var songItem = viewModel.FindSong(currentEntry.SongId);
+            bool curAvail = IsQueueEntryAvailable(currentEntry, songItem);
             currentSnap = new SingingQueueRowSnapshot(
                 currentEntry.Id,
                 currentEntry.SongId,
@@ -1007,7 +1032,8 @@ public sealed partial class MainWindow
                 songItem?.Title ?? currentEntry.Title,
                 songItem?.Artist ?? "未知艺人",
                 songItem?.ListCover as ImageSource ?? songItem?.Cover as ImageSource,
-                songItem?.IsAvailable ?? false);
+                curAvail,
+                ResolveQueueSongAccompanimentState(songItem?.Song, curAvail));
         }
 
         string statusLabel = viewModel.Queue.State switch
@@ -1020,10 +1046,14 @@ public sealed partial class MainWindow
 
         var visiblePending = GetVisiblePendingEntries();
         var pendingSnaps = new List<SingingQueueRowSnapshot>(visiblePending.Count);
+        var headerCandidates = new List<QueueBatchCandidate>(visiblePending.Count);
         for (int i = 0; i < visiblePending.Count; i++)
         {
             var entry = visiblePending[i];
             var songItem = viewModel.FindSong(entry.SongId);
+            bool avail = IsQueueEntryAvailable(entry, songItem);
+            var accompState = ResolveQueueSongAccompanimentState(songItem?.Song, avail);
+            headerCandidates.Add(new QueueBatchCandidate(entry.SongId, avail, accompState));
             pendingSnaps.Add(new SingingQueueRowSnapshot(
                 entry.Id,
                 entry.SongId,
@@ -1031,14 +1061,18 @@ public sealed partial class MainWindow
                 songItem?.Title ?? entry.Title,
                 songItem?.Artist ?? "未知艺人",
                 songItem?.ListCover as ImageSource ?? songItem?.Cover as ImageSource,
-                IsQueueEntryAvailable(entry, songItem)));
+                avail,
+                accompState));
         }
 
         singingView.UpdateQueueDrawer(new SingingQueueSnapshot(
             currentSnap,
             statusLabel,
             pendingSnaps,
-            queueUndo.Count > 0));
+            queueUndo.Count > 0,
+            QueueAccompanimentPlanner.BuildHeaderState(headerCandidates),
+            !viewModel.ReadOnly,
+            EffectiveQueueAccentColor));
     }
 
     private void UpdateSingingAudioDrawer()
@@ -1377,7 +1411,9 @@ public sealed partial class MainWindow
 
     private void OnSongAudioPreferencesMutated(string songId, bool enableAccompaniment, string? externalPath)
     {
-        if (closed || singing is null || !singing.Ready || singing.CurrentSong is not { } active) return;
+        if (closed) return;
+        RefreshQueueAccompanimentStates(songId);
+        if (singing is null || !singing.Ready || singing.CurrentSong is not { } active) return;
         var targetSong = viewModel.FindSong(songId)?.Song;
         var activeSong = viewModel.FindSong(active.Id)?.Song;
         if (targetSong is null || activeSong is null || !string.Equals(targetSong.Id, activeSong.Id, StringComparison.Ordinal))

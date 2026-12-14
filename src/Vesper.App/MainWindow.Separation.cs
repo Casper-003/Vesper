@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -17,7 +18,10 @@ public sealed partial class MainWindow
     private string customSeparatedCacheDirectory = "";
     private bool syncingSeparationSettings;
     private bool cacheMigrationBusy;
+    private bool batchPreSeparateBusy;
     private string lastDetectedGpuLabel = "正在检测图形设备…";
+    private readonly ConcurrentDictionary<string, (long LastWriteUtcTicks, bool HasMultiTrack)> songMultiTrackCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> activeMultiTrackProbes = new(StringComparer.OrdinalIgnoreCase);
 
     internal event Action<string?>? SeparationStateChanged;
 
@@ -252,6 +256,221 @@ public sealed partial class MainWindow
         return separationCoordinator.GetJobState(songId);
     }
 
+    internal void RecordSongMultiTrackCapability(string? mediaPath, bool hasMultiTrack)
+    {
+        if (string.IsNullOrWhiteSpace(mediaPath) || !QueueAccompanimentPlanner.IsMultiTrackContainerPath(mediaPath))
+            return;
+        try
+        {
+            string fullPath = Path.GetFullPath(mediaPath);
+            if (!File.Exists(fullPath)) return;
+            long ticks = File.GetLastWriteTimeUtc(fullPath).Ticks;
+            songMultiTrackCache[fullPath] = (ticks, hasMultiTrack);
+        }
+        catch { /* Best effort cache update. */ }
+    }
+
+    private bool TryGetCachedMultiTrack(string? mediaPath, out bool hasMultiTrack)
+    {
+        hasMultiTrack = false;
+        if (string.IsNullOrWhiteSpace(mediaPath) || !QueueAccompanimentPlanner.IsMultiTrackContainerPath(mediaPath))
+            return true;
+
+        try
+        {
+            string fullPath = Path.GetFullPath(mediaPath);
+            if (!songMultiTrackCache.TryGetValue(fullPath, out var cached))
+                return false;
+            if (!File.Exists(fullPath))
+                return true;
+            long ticks = File.GetLastWriteTimeUtc(fullPath).Ticks;
+            if (cached.LastWriteUtcTicks != ticks)
+                return false;
+            hasMultiTrack = cached.HasMultiTrack;
+            return true;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private void ScheduleMultiTrackProbeIfNeeded(string songId, string mediaPath)
+    {
+        if (closed || IsIsolatedUiCheck() || !QueueAccompanimentPlanner.IsMultiTrackContainerPath(mediaPath))
+            return;
+        string fullPath;
+        try { fullPath = Path.GetFullPath(mediaPath); }
+        catch { return; }
+
+        if (!activeMultiTrackProbes.TryAdd(fullPath, 0))
+            return;
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                if (closed || !File.Exists(fullPath)) return;
+                long ticks = File.GetLastWriteTimeUtc(fullPath).Ticks;
+                bool hasMulti = FfmpegAudioDecoder.TryCountAudioTracks(fullPath) >= 2;
+                songMultiTrackCache[fullPath] = (ticks, hasMulti);
+                if (!closed && hasMulti)
+                {
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!closed) RefreshQueueAccompanimentStates(songId);
+                    });
+                }
+            }
+            catch { /* Best effort probe. */ }
+            finally
+            {
+                activeMultiTrackProbes.TryRemove(fullPath, out _);
+            }
+        });
+    }
+
+    internal QueueAccompanimentState ResolveQueueSongAccompanimentState(
+        Song? song,
+        bool isAvailable,
+        bool scheduleMultiTrackProbe = true)
+    {
+        if (song is null)
+            return QueueAccompanimentState.Empty;
+
+        var job = GetSongSeparationJob(song.Id);
+        if (!isAvailable)
+            return QueueAccompanimentPlanner.ResolveState(false, false, false, false, false, job);
+
+        SongAudioPreferences audio = viewModel.GetSongDetails(song.Id).Audio ?? new();
+        bool hasManual = !string.IsNullOrWhiteSpace(audio.ManualInstrumentalPath) && File.Exists(audio.ManualInstrumentalPath);
+        bool hasAuto = !audio.AutoInstrumentalDismissed && song.AvailableAutoInstrumentalPath is not null;
+        bool hasLocal = hasManual || hasAuto;
+
+        bool hasMultiTrack = false;
+        string? path = song.AvailablePath;
+        if (!hasLocal && !string.IsNullOrWhiteSpace(path))
+        {
+            if (singing?.CurrentSong?.Id == song.Id && singing.Playback.Tracks.Count >= 2)
+            {
+                hasMultiTrack = true;
+                RecordSongMultiTrackCapability(path, true);
+            }
+            else if (!TryGetCachedMultiTrack(path, out hasMultiTrack) && scheduleMultiTrackProbe)
+            {
+                ScheduleMultiTrackProbeIfNeeded(song.Id, path);
+            }
+        }
+
+        SeparatedCacheHit? aiHit = (!hasLocal && !hasMultiTrack) ? LookupSongAiCache(song) : null;
+        return QueueAccompanimentPlanner.ResolveState(
+            isAvailable: true,
+            hasLocalInstrumental: hasLocal,
+            hasMultiTrack: hasMultiTrack,
+            hasAiCache: aiHit is not null,
+            aiCacheMatchesPreferredModel: aiHit?.MatchesPreferredModel == true,
+            job: job);
+    }
+
+    internal bool RequestQueueSongPreSeparation(Song song, bool forceRegenerate = false)
+    {
+        if (closed || viewModel.ReadOnly || separationCoordinator is null) return false;
+        string? path = song.AvailablePath;
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        int? preferredTrack = singing?.CurrentSong?.Id == song.Id && singing.Playback.ActiveTrackIndex >= 0
+            ? singing.Playback.ActiveTrackIndex
+            : null;
+        SyncSeparationPlaybackPacing();
+        separationCoordinator.RequestSeparation(
+            song.Id,
+            song.Title,
+            path,
+            preferredTrack,
+            isPreSeparation: true,
+            forceRegenerate: forceRegenerate);
+        return true;
+    }
+
+    internal async Task PreSeparateAllPendingAsync()
+    {
+        if (closed || viewModel.ReadOnly || separationCoordinator is null || batchPreSeparateBusy)
+            return;
+
+        batchPreSeparateBusy = true;
+        try
+        {
+            var visibleEntries = GetVisiblePendingEntries();
+            if (visibleEntries.Count == 0)
+                return;
+
+            // Probe any uncached video/multi-track containers off the UI thread so native multi-track MVs are skipped.
+            if (!IsIsolatedUiCheck())
+            {
+                var unprobedPaths = new List<string>();
+                var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var entry in visibleEntries)
+                {
+                    var item = viewModel.FindSong(entry.SongId);
+                    if (item is null || !IsQueueEntryAvailable(entry, item)) continue;
+                    string? mediaPath = item.Song.AvailablePath;
+                    if (string.IsNullOrWhiteSpace(mediaPath)) continue;
+                    if (!TryGetCachedMultiTrack(mediaPath, out _))
+                    {
+                        string fullPath = Path.GetFullPath(mediaPath);
+                        if (seenPaths.Add(fullPath))
+                            unprobedPaths.Add(fullPath);
+                    }
+                }
+
+                if (unprobedPaths.Count > 0)
+                {
+                    await Task.Run(() =>
+                    {
+                        foreach (string fullPath in unprobedPaths)
+                        {
+                            if (closed || !File.Exists(fullPath)) continue;
+                            try
+                            {
+                                long ticks = File.GetLastWriteTimeUtc(fullPath).Ticks;
+                                bool hasMulti = FfmpegAudioDecoder.TryCountAudioTracks(fullPath) >= 2;
+                                songMultiTrackCache[fullPath] = (ticks, hasMulti);
+                            }
+                            catch { /* Best effort probe. */ }
+                        }
+                    });
+                    if (closed) return;
+                }
+            }
+
+            // Re-read visible pending order in case the user modified the queue during probe.
+            var latestEntries = GetVisiblePendingEntries();
+            var candidates = new List<QueueBatchCandidate>(latestEntries.Count);
+            var songsById = new Dictionary<string, Song>(StringComparer.Ordinal);
+            foreach (var entry in latestEntries)
+            {
+                var item = viewModel.FindSong(entry.SongId);
+                bool available = IsQueueEntryAvailable(entry, item);
+                var state = ResolveQueueSongAccompanimentState(item?.Song, available, scheduleMultiTrackProbe: false);
+                candidates.Add(new QueueBatchCandidate(entry.SongId, available, state));
+                if (item is not null && !songsById.ContainsKey(entry.SongId))
+                    songsById[entry.SongId] = item.Song;
+            }
+
+            var plannedSongIds = QueueAccompanimentPlanner.PlanBatchPreSeparation(candidates);
+            foreach (string songId in plannedSongIds)
+            {
+                if (songsById.TryGetValue(songId, out var song))
+                    RequestQueueSongPreSeparation(song, forceRegenerate: false);
+            }
+
+            RefreshQueueAccompanimentStates(null);
+        }
+        finally
+        {
+            batchPreSeparateBusy = false;
+        }
+    }
+
     internal bool RequestSongAiSeparation(Song song, bool forceRegenerate = false)
     {
         if (closed || viewModel.ReadOnly || separationCoordinator is null) return false;
@@ -288,6 +507,7 @@ public sealed partial class MainWindow
             bool hasManual = !string.IsNullOrWhiteSpace(audio.ManualInstrumentalPath) && File.Exists(audio.ManualInstrumentalPath);
             bool hasAuto = !audio.AutoInstrumentalDismissed && song.AvailableAutoInstrumentalPath is not null;
             if (hasManual || hasAuto) continue;
+            if (TryGetCachedMultiTrack(path, out bool hasMultiTrack) && hasMultiTrack) continue;
 
             var hit = separationCoordinator.LookupCache(path);
             if (hit is { MatchesPreferredModel: true }) continue;
