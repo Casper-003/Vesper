@@ -801,6 +801,25 @@
     </Canvas>
     <Canvas x:Name="QueueFlightLayer" Grid.RowSpan="2" IsHitTestVisible="False"/>
     <StackPanel Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="16,0,16,20" Spacing="8">
+      <Border x:Name="SeparationReadyBanner" Visibility="Collapsed" MaxWidth="560" Padding="14,10" CornerRadius="10" BorderThickness="1.5" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" Translation="0,0,32">
+        <Border.Shadow><ThemeShadow/></Border.Shadow>
+        <Grid ColumnSpacing="12">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <Border Width="32" Height="32" CornerRadius="16" VerticalAlignment="Center" Background="{ThemeResource AccentFillColorDefaultBrush}">
+            <FontIcon Glyph="&#xE73E;" FontSize="14" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+            <TextBlock Text="伴奏已就绪" FontSize="14" FontWeight="SemiBold"/>
+            <TextBlock x:Name="SeparationReadyMessage" FontSize="12.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" MaxLines="2"/>
+          </StackPanel>
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <Button x:Name="SeparationReadyStartButton" Content="立即开唱" Style="{StaticResource AccentButtonStyle}" Click="OnSeparationReadyStartClicked"/>
+            <Button x:Name="SeparationReadyDismissButton" Width="32" Height="32" Padding="0" Style="{StaticResource SubtleButtonStyle}" Click="OnSeparationReadyDismissClicked" ToolTipService.ToolTip="稍后开唱" AutomationProperties.Name="稍后开唱">
+              <FontIcon Glyph="&#xE711;" FontSize="12"/>
+            </Button>
+          </StackPanel>
+        </Grid>
+      </Border>
       <InfoBar x:Name="QueueSaveWarning" MaxWidth="520" Severity="Warning" IsOpen="False" IsClosable="False"/>
       <Border x:Name="QueueAdditionToast" Visibility="Collapsed" Padding="16,10" CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"><TextBlock x:Name="QueueAdditionMessage" TextWrapping="Wrap" MaxWidth="500"/></Border>
       <Border x:Name="QueueUndoToast" Visibility="Collapsed" Padding="16,6" CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"><StackPanel Orientation="Horizontal" Spacing="12"><TextBlock Text="已移除" VerticalAlignment="Center"/><Button Content="撤销" Click="OnQueueUndo" Style="{StaticResource SubtleButtonStyle}"/></StackPanel></Border>

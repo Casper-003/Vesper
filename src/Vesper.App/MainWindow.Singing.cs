@@ -33,6 +33,10 @@ public sealed partial class MainWindow
     private string? stageCoverLoadingId;
     private bool sessionPreferAccompaniment;
     private Song? appliedAudioPolicySong;
+    private string? forceAccompanimentSongId;
+    private string? autoFadeInAfterOriginalWaitSongId;
+    private string? separationReadyBannerSongId;
+    private bool separationReadyBannerDismissed;
     private readonly FoliaFluidBackground previewFluid = new();
     private string? cachedLyricsSongId;
     private SongLyrics? cachedLyricsOnline;
@@ -45,7 +49,16 @@ public sealed partial class MainWindow
     {
         singingView = new() { Visibility = Visibility.Collapsed };
         Grid.SetRowSpan(singingView, 2); Root.Children.Add(singingView);
-        singing = new(DispatcherQueue, viewModel.Queue, () => viewModel.Library.Songs.ToArray(), PresentPreparedSingingAsync, EnsurePlaybackLyricsAsync, monitoring);
+        singing = new(
+            DispatcherQueue,
+            viewModel.Queue,
+            () => viewModel.Library.Songs.ToArray(),
+            PresentPreparedSingingAsync,
+            EnsurePlaybackLyricsAsync,
+            monitoring,
+            shouldWaitForSeparation: ShouldWaitForSongSeparation,
+            promoteSeparationPriority: PromoteSongSeparationForWaiting,
+            presentWaiting: PresentWaitingSingingAsync);
         singing.Playback.Attach(singingView.Video);
         singing.Playback.StateChanged += () => DispatcherQueue.TryEnqueue(UpdateSingingAudioDrawer);
         SeekDuringSingingSwitch.IsOn = preferences.SingingSeekEnabled;
@@ -103,6 +116,8 @@ public sealed partial class MainWindow
         singingView.QueuePreSeparateAllRequested += OnDrawerQueuePreSeparateAllRequested;
         singingView.QueuePreSeparateSongRequested += OnDrawerQueuePreSeparateSongRequested;
         singingView.QueueCancelSeparationRequested += OnDrawerQueueCancelSeparationRequested;
+        singingView.SingOriginalNowRequested += OnSingOriginalNowFromWait;
+        singingView.RetrySeparationRequested += OnRetrySeparationFromWait;
         singingClock.Tick += (_, _) =>
         {
             if (singingVisible) singingView.UpdateTime(singing.Playback.Position, singing.Playback.Duration);
@@ -214,7 +229,18 @@ public sealed partial class MainWindow
         singingEntryRequested = true;
         await monitoring.ReleaseForPlaybackAsync();
         if (closed) return;
-        if (singing.Ready && !singing.Loading)
+        if (singing.WaitingForSeparation)
+        {
+            if (singing.SeparationWaitStatus == SeparationWaitStatus.ReadyWhileBrowsing)
+            {
+                singingEntryRequested = false;
+                await StartReadySeparationSongAsync();
+                return;
+            }
+            ShowSinging(); singingEntryRequested = false;
+            await ExpandActiveSingingViewAsync();
+        }
+        else if (singing.Ready && !singing.Loading)
         {
             ShowSinging(); singingEntryRequested = false;
             singingView.UpdateTime(singing.Playback.Position, singing.Playback.Duration);
@@ -245,6 +271,119 @@ public sealed partial class MainWindow
         finally
         {
             if (request == singingPresentationRevision) singingView.ResetTransition();
+        }
+    }
+
+    private bool ShouldWaitForSongSeparation(Song song)
+    {
+        if (closed || separationCoordinator is null) return false;
+        var job = GetSongSeparationJob(song.Id);
+        if (job is null || !job.IsActive) return false;
+
+        SongAudioPreferences audio = viewModel.GetSongDetails(song.Id).Audio ?? new();
+        bool hasManual = !string.IsNullOrWhiteSpace(audio.ManualInstrumentalPath) && File.Exists(audio.ManualInstrumentalPath);
+        bool hasAuto = !audio.AutoInstrumentalDismissed && song.AvailableAutoInstrumentalPath is not null;
+        bool hasMultiTrack = false;
+        if (!hasManual && !hasAuto && !string.IsNullOrWhiteSpace(song.AvailablePath))
+            TryGetCachedMultiTrack(song.AvailablePath, out hasMultiTrack);
+
+        return SingingSeparationWaitPolicy.ShouldWaitForSeparation(hasManual || hasAuto, hasMultiTrack, job);
+    }
+
+    private void PromoteSongSeparationForWaiting(Song song)
+    {
+        if (closed || separationCoordinator is null) return;
+        SyncSeparationPlaybackPacing();
+        PrioritizeSongAiSeparationForWait(song);
+    }
+
+    private async Task PresentWaitingSingingAsync()
+    {
+        if (closed) return;
+        bool expanding = singingEntryRequested && !singingVisible;
+        if (singingEntryRequested) ShowSinging();
+        singingEntryRequested = false;
+        if (!singingVisible) return;
+        if (expanding) await ExpandActiveSingingViewAsync();
+    }
+
+    private async Task StartReadySeparationSongAsync()
+    {
+        if (closed || singingExitPrompt || singing is null || !singing.WaitingForSeparation || singing.CurrentSong is not { } song)
+            return;
+
+        separationReadyBannerDismissed = true;
+        UpdateSeparationReadyBanner();
+        forceAccompanimentSongId = song.Id;
+        sessionPreferAccompaniment = true;
+
+        if (!singingVisible)
+        {
+            singingEntryHostSize = new Size(Math.Max(1, Root.ActualWidth), Math.Max(1, Root.ActualHeight));
+            singingEntryBounds = GetSingingEntryBounds(singingEntryHostSize, singingEntryHostSize);
+            await monitoring.ReleaseForPlaybackAsync();
+            if (closed || singing.CurrentSong?.Id != song.Id) return;
+            ShowSinging();
+            _ = ExpandActiveSingingViewAsync();
+        }
+
+        await singing.ResumeFromSeparationWaitAsync(keepStartingOverlay: true);
+    }
+
+    private async void OnSingOriginalNowFromWait()
+    {
+        if (closed || singingExitPrompt || singing is null || !singing.WaitingForSeparation || singing.CurrentSong is not { } song)
+            return;
+
+        forceAccompanimentSongId = null;
+        autoFadeInAfterOriginalWaitSongId = song.Id;
+        separationReadyBannerDismissed = true;
+        UpdateSeparationReadyBanner();
+        await singing.ResumeFromSeparationWaitAsync(keepStartingOverlay: false);
+        SyncSeparationPlaybackPacing();
+    }
+
+    private void OnRetrySeparationFromWait()
+    {
+        if (closed || viewModel.ReadOnly || singing is null || singing.CurrentSong is not { } song)
+            return;
+
+        if (!singing.RetrySeparationWait(song.Id))
+            return;
+
+        SyncSeparationPlaybackPacing();
+        RequestSongAiSeparation(song, forceRegenerate: false);
+        RefreshSinging();
+    }
+
+    private async void OnSeparationReadyStartClicked(object sender, RoutedEventArgs e)
+    {
+        await StartReadySeparationSongAsync();
+    }
+
+    private void OnSeparationReadyDismissClicked(object sender, RoutedEventArgs e)
+    {
+        separationReadyBannerDismissed = true;
+        UpdateSeparationReadyBanner();
+    }
+
+    private void UpdateSeparationReadyBanner()
+    {
+        if (closed || SeparationReadyBanner is null || singing is null) return;
+        bool shouldShow = !singingVisible
+            && singing.SeparationWaitStatus == SeparationWaitStatus.ReadyWhileBrowsing
+            && singing.CurrentSong is not null
+            && !separationReadyBannerDismissed;
+
+        if (shouldShow && singing.CurrentSong is { } song)
+        {
+            string title = viewModel.FindSong(song.Id)?.Title ?? song.Title;
+            SeparationReadyMessage.Text = $"《{title}》伴奏已分离完成，可以开始演唱";
+            SeparationReadyBanner.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            SeparationReadyBanner.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -284,7 +423,10 @@ public sealed partial class MainWindow
         Navigation.IsEnabled = false; BackButton.IsEnabled = ForwardButton.IsEnabled = false;
         singingView.Visibility = Visibility.Visible;
         if (monitoring is not null) singingView.BindMonitoring(monitoring);
-        Root.UpdateLayout(); singingView.SetActive(true); RefreshSinging();
+        Root.UpdateLayout(); singingView.SetActive(true);
+        singingView.SetSeparationWaitWindowActive(windowActive && !IsWindowMinimizedOrHidden);
+        UpdateSeparationReadyBanner();
+        RefreshSinging();
     }
 
     private async void ReturnToBrowsing()
@@ -313,6 +455,7 @@ public sealed partial class MainWindow
             {
                 singingView.ResetTransition();
                 singingView.Visibility = Visibility.Collapsed;
+                UpdateSeparationReadyBanner();
                 RefreshSinging();
                 if ((ContentFrame.Content as ShellPage)?.PageKey == "首页") HomeSections.Focus(FocusState.Programmatic);
                 else if (singingPanelOpen) SingingStagePlayButton.Focus(FocusState.Programmatic);
@@ -340,7 +483,7 @@ public sealed partial class MainWindow
         singingView.SetDialogOpen(true);
         try
         {
-            if (viewModel.Queue.Current is not null)
+            if (viewModel.Queue.Current is not null && singing.Ready)
             {
                 var dialog = new ContentDialog
                 {
@@ -350,6 +493,10 @@ public sealed partial class MainWindow
                 };
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
             }
+            forceAccompanimentSongId = null;
+            autoFadeInAfterOriginalWaitSongId = null;
+            separationReadyBannerSongId = null;
+            separationReadyBannerDismissed = false;
             singing.Exit(); ReturnToBrowsing();
         }
         finally
@@ -537,20 +684,51 @@ public sealed partial class MainWindow
         var nextEntry = entry ?? visiblePending.FirstOrDefault();
         var previewSong = nextEntry is null ? null : viewModel.FindSong(nextEntry.SongId);
         bool hasSong = nextEntry is not null;
-        string caption = singing.Message.Length > 0 ? singing.Message : previewSong?.Title ?? nextEntry?.Title ?? "";
+        SeparationWaitStatus waitStatus = singing.SeparationWaitStatus;
+        bool isSepWaiting = singing.WaitingForSeparation;
+        bool isSepReady = waitStatus is SeparationWaitStatus.ReadyWhileBrowsing or SeparationWaitStatus.Starting;
+        var currentWaitJob = isSepWaiting && singing.CurrentSong is { } waitSong ? GetSongSeparationJob(waitSong.Id) : null;
+
+        if (waitStatus == SeparationWaitStatus.ReadyWhileBrowsing && singing.CurrentSong is { } readyWaitSong)
+        {
+            if (!string.Equals(separationReadyBannerSongId, readyWaitSong.Id, StringComparison.Ordinal))
+            {
+                separationReadyBannerSongId = readyWaitSong.Id;
+                separationReadyBannerDismissed = false;
+            }
+        }
+        else if (!isSepWaiting)
+        {
+            separationReadyBannerSongId = null;
+            separationReadyBannerDismissed = false;
+        }
+
+        string baseTitle = previewSong?.Title ?? nextEntry?.Title ?? "";
+        string caption = singing.Message.Length > 0
+            ? singing.Message
+            : isSepWaiting
+                ? SingingSeparationWaitPolicy.BuildStageCaption(waitStatus, baseTitle, currentWaitJob)
+                : baseTitle;
 
         bool hasActiveSession = entry is not null;
         bool isPaused = viewModel.Queue.State == PlaybackState.Paused;
+        bool showStageLoading = singing.Loading && !isSepWaiting;
 
-        SingingStageLoadingRing.IsActive = singing.Loading;
-        SingingStageLoadingRing.Visibility = singing.Loading ? Visibility.Visible : Visibility.Collapsed;
-        SingingStagePlayButton.IsEnabled = !singing.Loading;
+        SingingStageLoadingRing.IsActive = showStageLoading;
+        SingingStageLoadingRing.Visibility = showStageLoading ? Visibility.Visible : Visibility.Collapsed;
+        SingingStagePlayButton.IsEnabled = !showStageLoading;
 
-        if (singing.Loading)
+        if (showStageLoading)
         {
             SingingStagePauseButton.Visibility = Visibility.Collapsed;
             SingingStagePlayVectorHost.Visibility = Visibility.Collapsed;
             SingingStageReturnVectorHost.Visibility = Visibility.Collapsed;
+        }
+        else if (isSepWaiting)
+        {
+            SingingStagePauseButton.Visibility = Visibility.Collapsed;
+            SingingStagePlayVectorHost.Visibility = isSepReady ? Visibility.Visible : Visibility.Collapsed;
+            SingingStageReturnVectorHost.Visibility = isSepReady ? Visibility.Collapsed : Visibility.Visible;
         }
         else if (hasActiveSession)
         {
@@ -571,14 +749,18 @@ public sealed partial class MainWindow
             SingingStageReturnVectorHost.Visibility = Visibility.Collapsed;
         }
 
-        string playTip = hasActiveSession ? "回到演唱" : "演唱";
-        string playLabel = hasActiveSession ? "回到演唱界面" : "开始演唱";
+        string playTip = isSepWaiting
+            ? (isSepReady ? "伴奏已就绪 · 开始演唱" : "回到分离等待")
+            : hasActiveSession ? "回到演唱" : "演唱";
+        string playLabel = isSepWaiting
+            ? (isSepReady ? "伴奏已就绪，开始演唱" : "回到分离等待界面")
+            : hasActiveSession ? "回到演唱界面" : "开始演唱";
         ToolTipService.SetToolTip(SingingStagePlayButton, playTip);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SingingStagePlayButton, playLabel);
         SingingPreviewCaption.Text = caption;
         SingingPreviewCaptionBar.Visibility = caption.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        uint? swatchColor = UpdateStageArtwork(entry, previewSong, hasSong, caption, isPaused);
+        uint? swatchColor = UpdateStageArtwork(entry, previewSong, hasSong, caption, isPaused, isSepWaiting, isSepReady);
         if (!singing.Ready || singing.CurrentSong is null)
             appliedAudioPolicySong = null;
         else if (!ReferenceEquals(appliedAudioPolicySong, singing.CurrentSong))
@@ -592,12 +774,32 @@ public sealed partial class MainWindow
         UpdateSingingQueueDrawer();
         UpdateSingingClockCadence();
 
-        singingView.UpdateSongInfo(caption, previewSong?.ArtistDetail ?? "");
+        var (_, modelShortLabel, _, _, _) = GetSeparationModelSnapshot();
+        var waitPresentation = SingingSeparationWaitPolicy.BuildPresentation(
+            status: waitStatus,
+            songId: singing.CurrentSong?.Id ?? "",
+            title: baseTitle,
+            artist: previewSong?.ArtistDetail ?? "",
+            modelShortLabel: modelShortLabel,
+            job: currentWaitJob,
+            errorMessage: singing.SeparationWaitError);
+        ImageSource? waitCover = (previewSong?.Cover ?? previewSong?.ListCover) as ImageSource;
+        singingView.UpdateSeparationWaitPresentation(
+            waitPresentation,
+            waitCover,
+            swatchColor,
+            viewModel.ReadOnly,
+            windowActive && !IsWindowMinimizedOrHidden);
+
+        singingView.UpdateSongInfo(baseTitle.Length > 0 ? baseTitle : caption, previewSong?.ArtistDetail ?? "");
         singingView.UpdateState(entry is not null, singing.Loading, singing.Ready,
             viewModel.Queue.State == PlaybackState.Paused, visiblePending.Count, singing.Message,
             SeekDuringSingingSwitch.IsOn, canGoPrevious: viewModel.Queue.HasPrevious);
         singingView.UpdateTime(singing.Playback.Position, singing.Playback.Duration);
-        if (!singing.Loading && !singing.Ready && singing.Message.Length > 0) singingEntryRequested = false;
+        if (!singing.Loading && !singing.Ready && !isSepWaiting && singing.Message.Length > 0) singingEntryRequested = false;
+        UpdateSeparationReadyBanner();
+        RefreshQueueCurrentStateText();
+        SyncSeparationPlaybackPacing();
         UpdateTrayIconState();
     }
 
@@ -703,7 +905,14 @@ public sealed partial class MainWindow
             ReadOnly: viewModel.ReadOnly));
     }
 
-    private uint? UpdateStageArtwork(QueueEntry? currentEntry, LibrarySongItem? previewSong, bool hasSong, string caption, bool isPaused)
+    private uint? UpdateStageArtwork(
+        QueueEntry? currentEntry,
+        LibrarySongItem? previewSong,
+        bool hasSong,
+        string caption,
+        bool isPaused,
+        bool isSeparationWaiting,
+        bool isSeparationReady)
     {
         if (!hasSong)
         {
@@ -711,7 +920,7 @@ public sealed partial class MainWindow
             singingPreviewCancellation = null;
             SetSingingPreviewSource(null, hasSong: false);
             ApplySingingPreviewStageColor(null, hasSong: false, hasVideoFrame: false);
-            HomeSections.SetStagePresentation(null, false, "", null, hasSong: false, singing.Loading, false, false);
+            HomeSections.SetStagePresentation(null, false, "", null, hasSong: false, singing.Loading && !isSeparationWaiting, false, false, false, false);
             return null;
         }
 
@@ -760,7 +969,7 @@ public sealed partial class MainWindow
 
         SetSingingPreviewSource(displayImage, hasSong: true);
         ApplySingingPreviewStageColor(swatchColor, hasSong: true, hasVideoFrame: isVideo && displayImage is not null);
-        HomeSections.SetStagePresentation(displayImage, isVideo, caption, swatchColor, hasSong: true, singing.Loading, currentEntry is not null, isPaused);
+        HomeSections.SetStagePresentation(displayImage, isVideo, caption, swatchColor, hasSong: true, singing.Loading && !isSeparationWaiting, currentEntry is not null, isPaused, isSeparationWaiting, isSeparationReady);
         return swatchColor;
     }
 
@@ -806,9 +1015,11 @@ public sealed partial class MainWindow
     private void UpdateSingingPreviewFluidActive()
     {
         if (singing is null || closed) return;
+        bool visibleWindow = windowActive && !IsWindowMinimizedOrHidden;
         previewFluid.SetPresentation(lastPreviewHasSong ? lastPreviewSwatchColor : null,
             lastPreviewHasSong && !lastPreviewHasVideoFrame && !singingVisible && singingPanelOpen
-            && windowActive && !IsWindowMinimizedOrHidden);
+            && visibleWindow);
+        singingView?.SetSeparationWaitWindowActive(visibleWindow);
     }
 
     private async Task EnsureStageSongCoverAsync(LibrarySongItem song)
@@ -887,9 +1098,14 @@ public sealed partial class MainWindow
         RefreshQueueAccompanimentStates(song.Id);
         string? externalPath = manualPath ?? autoPath;
 
-        bool wantAccomp = audio.RememberedAccompanimentOn is { } remembered
-            ? remembered
-            : sessionPreferAccompaniment && (externalPath is not null || aiHit is not null || hasMultiTrack);
+        bool forcedAccompFromWait = string.Equals(forceAccompanimentSongId, song.Id, StringComparison.Ordinal);
+        forceAccompanimentSongId = null;
+
+        bool wantAccomp = forcedAccompFromWait && aiHit is not null
+            ? true
+            : audio.RememberedAccompanimentOn is { } remembered
+                ? remembered
+                : sessionPreferAccompaniment && (externalPath is not null || aiHit is not null || hasMultiTrack);
 
         int targetTrack = origTrack;
         StereoChannelMode targetChannel = StereoChannelMode.Stereo;
@@ -897,8 +1113,9 @@ public sealed partial class MainWindow
         bool useAiSyncedBlend = false;
 
         bool preferAiBlend = aiHit is not null
-            && audio.PreferredSource is AccompanimentSourceKind.AiCache or AccompanimentSourceKind.Auto
-            && !(audio.PreferredSource == AccompanimentSourceKind.Auto && (manualPath is not null || autoPath is not null));
+            && (forcedAccompFromWait
+                || (audio.PreferredSource is AccompanimentSourceKind.AiCache or AccompanimentSourceKind.Auto
+                    && !(audio.PreferredSource == AccompanimentSourceKind.Auto && (manualPath is not null || autoPath is not null))));
 
         if (preferAiBlend && aiHit is not null)
         {
@@ -907,9 +1124,19 @@ public sealed partial class MainWindow
             externalPath = aiHit.FilePath;
             if (wantAccomp)
             {
+                sessionPreferAccompaniment = true;
                 targetMode = audio.PreferredAccompanimentTier is AccompanimentMode.GuideVocal25
                     ? AccompanimentMode.GuideVocal25
                     : AccompanimentMode.Accompaniment;
+                if (forcedAccompFromWait && !viewModel.ReadOnly)
+                {
+                    _ = viewModel.SaveSongAudioPreferencesAsync(song.Id, prev => prev with
+                    {
+                        PreferredSource = AccompanimentSourceKind.AiCache,
+                        RememberedAccompanimentOn = true,
+                        PreferredAccompanimentTier = targetMode
+                    });
+                }
             }
         }
         else if (wantAccomp)
@@ -1036,13 +1263,15 @@ public sealed partial class MainWindow
                 ResolveQueueSongAccompanimentState(songItem?.Song, curAvail));
         }
 
-        string statusLabel = viewModel.Queue.State switch
-        {
-            PlaybackState.Loading => "加载中",
-            PlaybackState.Paused => "已暂停",
-            PlaybackState.Playing => "演唱中",
-            _ => "等待中"
-        };
+        string statusLabel = singing.WaitingForSeparation
+            ? SingingSeparationWaitPolicy.BuildQueueCurrentStateLabel(viewModel.Queue.State, singing.SeparationWaitStatus)
+            : viewModel.Queue.State switch
+            {
+                PlaybackState.Loading => "加载中",
+                PlaybackState.Paused => "已暂停",
+                PlaybackState.Playing => "演唱中",
+                _ => "等待中"
+            };
 
         var visiblePending = GetVisiblePendingEntries();
         var pendingSnaps = new List<SingingQueueRowSnapshot>(visiblePending.Count);

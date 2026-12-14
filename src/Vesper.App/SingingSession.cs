@@ -14,12 +14,19 @@ internal sealed class SingingSession : IDisposable
     private readonly Func<IEnumerable<Song>> library;
     private readonly Func<Task> present;
     private readonly Func<Song, CancellationToken, Task>? ensureLyrics;
+    private readonly Func<Song, bool>? shouldWaitForSeparation;
+    private readonly Action<Song>? promoteSeparationPriority;
+    private readonly Func<Task>? presentWaiting;
     private CancellationTokenSource? preparation;
     private long revision;
     private bool disposed;
     public LocalMediaPlayback Playback { get; }
     public bool Loading { get; private set; }
     public bool Ready { get; private set; }
+    public SeparationWaitStatus SeparationWaitStatus { get; private set; }
+    public string SeparationWaitError { get; private set; } = "";
+    public bool WaitingForSeparation => SeparationWaitStatus != SeparationWaitStatus.None;
+    public bool IsActivelyWaitingForSeparation => SeparationWaitStatus == SeparationWaitStatus.Waiting;
     public bool IsLyricsMode => Ready && Playback.VideoWidth == 0;
     public Song? CurrentSong { get; private set; }
     public string Message { get; private set; } = "";
@@ -28,9 +35,15 @@ internal sealed class SingingSession : IDisposable
 
     public SingingSession(DispatcherQueue dispatcher, PlaybackQueue queue,
         Func<IEnumerable<Song>> library, Func<Task> present, Func<Song, CancellationToken, Task>? ensureLyrics = null,
-        MonitoringPanel? audioHost = null)
+        MonitoringPanel? audioHost = null,
+        Func<Song, bool>? shouldWaitForSeparation = null,
+        Action<Song>? promoteSeparationPriority = null,
+        Func<Task>? presentWaiting = null)
     {
         this.queue = queue; this.library = library; this.present = present; this.ensureLyrics = ensureLyrics;
+        this.shouldWaitForSeparation = shouldWaitForSeparation;
+        this.promoteSeparationPriority = promoteSeparationPriority;
+        this.presentWaiting = presentWaiting;
         Playback = new(dispatcher, audioHost, isSingingChannel: true);
         Playback.Ended += OnEnded;
         Playback.Failed += OnFailed;
@@ -41,15 +54,26 @@ internal sealed class SingingSession : IDisposable
         if (disposed) return;
         long request = ++revision;
         preparation?.Cancel();
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(25));
-        preparation = cancellation;
         Playback.Stop(); Ready = false; FirstFrame = null; Message = "";
+        SeparationWaitStatus = SeparationWaitStatus.None; SeparationWaitError = "";
         Song? song = queue.StartNext(library(), out int skipped, preserveUnavailable: true);
         CurrentSong = song;
-        Loading = song is not null;
         if (skipped > 0) Message = song is null ? "没有可播放的待播歌曲" : $"已跳过 {skipped} 首不可用歌曲";
+        if (song is null)
+        {
+            Loading = false; preparation = null;
+            Changed?.Invoke();
+            return;
+        }
+        if (shouldWaitForSeparation?.Invoke(song) == true)
+        {
+            await EnterSeparationWaitAsync(song, request);
+            return;
+        }
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        preparation = cancellation;
+        Loading = true;
         Changed?.Invoke();
-        if (song is null) { preparation = null; return; }
         await PrepareAndPlaySongAsync(song, request, cancellation);
     }
 
@@ -61,10 +85,16 @@ internal sealed class SingingSession : IDisposable
 
         long request = ++revision;
         preparation?.Cancel();
+        Playback.Stop(); Ready = false; FirstFrame = null; Message = "";
+        SeparationWaitStatus = SeparationWaitStatus.None; SeparationWaitError = "";
+        CurrentSong = song;
+        if (shouldWaitForSeparation?.Invoke(song) == true)
+        {
+            await EnterSeparationWaitAsync(song, request);
+            return;
+        }
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         preparation = cancellation;
-        Playback.Stop(); Ready = false; FirstFrame = null; Message = "";
-        CurrentSong = song;
         Loading = true;
         Changed?.Invoke();
         await PrepareAndPlaySongAsync(song, request, cancellation);
@@ -88,12 +118,94 @@ internal sealed class SingingSession : IDisposable
 
         long request = ++revision;
         preparation?.Cancel();
+        Playback.Stop(); Ready = false; FirstFrame = null; Message = "";
+        SeparationWaitStatus = SeparationWaitStatus.None; SeparationWaitError = "";
+        CurrentSong = song;
+        if (skipped > 0) Message = $"已跳过 {skipped} 首不可用历史歌曲";
+        if (shouldWaitForSeparation?.Invoke(song) == true)
+        {
+            await EnterSeparationWaitAsync(song, request);
+            return;
+        }
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        preparation = cancellation;
+        Loading = true;
+        Changed?.Invoke();
+        await PrepareAndPlaySongAsync(song, request, cancellation);
+    }
+
+    private async Task EnterSeparationWaitAsync(Song song, long request)
+    {
+        preparation = null;
+        Loading = false;
+        Ready = false;
+        FirstFrame = null;
+        SeparationWaitStatus = SeparationWaitStatus.Waiting;
+        SeparationWaitError = "";
+        Changed?.Invoke();
+        promoteSeparationPriority?.Invoke(song);
+        if (request != revision || disposed) return;
+        if (presentWaiting is not null)
+            await presentWaiting();
+    }
+
+    public bool MarkSeparationWaitReadyWhileBrowsing(string songId)
+    {
+        if (disposed || CurrentSong is null || !string.Equals(CurrentSong.Id, songId, StringComparison.Ordinal))
+            return false;
+        if (SeparationWaitStatus != SeparationWaitStatus.Waiting)
+            return false;
+        SeparationWaitStatus = SeparationWaitStatus.ReadyWhileBrowsing;
+        SeparationWaitError = "";
+        Changed?.Invoke();
+        return true;
+    }
+
+    public void MarkSeparationWaitFailed(string songId, string? errorMessage)
+    {
+        if (disposed || CurrentSong is null || !string.Equals(CurrentSong.Id, songId, StringComparison.Ordinal))
+            return;
+        if (SeparationWaitStatus != SeparationWaitStatus.Waiting)
+            return;
+        SeparationWaitStatus = SeparationWaitStatus.Failed;
+        SeparationWaitError = errorMessage ?? "";
+        Changed?.Invoke();
+    }
+
+    public void MarkSeparationWaitCanceled(string songId)
+    {
+        if (disposed || CurrentSong is null || !string.Equals(CurrentSong.Id, songId, StringComparison.Ordinal))
+            return;
+        if (SeparationWaitStatus != SeparationWaitStatus.Waiting)
+            return;
+        SeparationWaitStatus = SeparationWaitStatus.Canceled;
+        SeparationWaitError = "";
+        Changed?.Invoke();
+    }
+
+    public bool RetrySeparationWait(string songId)
+    {
+        if (disposed || CurrentSong is null || !string.Equals(CurrentSong.Id, songId, StringComparison.Ordinal))
+            return false;
+        if (SeparationWaitStatus is not (SeparationWaitStatus.Failed or SeparationWaitStatus.Canceled))
+            return false;
+        SeparationWaitStatus = SeparationWaitStatus.Waiting;
+        SeparationWaitError = "";
+        Changed?.Invoke();
+        return true;
+    }
+
+    public async Task ResumeFromSeparationWaitAsync(bool keepStartingOverlay)
+    {
+        if (disposed || CurrentSong is not { } song || !WaitingForSeparation) return;
+        long request = ++revision;
+        preparation?.Cancel();
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         preparation = cancellation;
         Playback.Stop(); Ready = false; FirstFrame = null; Message = "";
-        CurrentSong = song;
+        SeparationWaitStatus = keepStartingOverlay ? SeparationWaitStatus.Starting : SeparationWaitStatus.None;
+        SeparationWaitError = "";
         Loading = true;
-        if (skipped > 0) Message = $"已跳过 {skipped} 首不可用历史歌曲";
         Changed?.Invoke();
         await PrepareAndPlaySongAsync(song, request, cancellation);
     }
@@ -130,6 +242,8 @@ internal sealed class SingingSession : IDisposable
                 if (request != revision || disposed) return;
             }
 
+            SeparationWaitStatus = SeparationWaitStatus.None;
+            SeparationWaitError = "";
             Ready = true; Changed?.Invoke();
             await present();
             cancellation.Token.ThrowIfCancellationRequested();
@@ -141,6 +255,7 @@ internal sealed class SingingSession : IDisposable
         {
             if (request != revision || disposed) return;
             Playback.Stop(); Ready = Loading = false; FirstFrame = null; CurrentSong = null;
+            SeparationWaitStatus = SeparationWaitStatus.None; SeparationWaitError = "";
             queue.ExitSession();
             Message = error is NotSupportedException ? error.Message
                 : error is OperationCanceledException ? "播放准备超时，请重试。歌曲仍在待播队首。"
@@ -237,6 +352,7 @@ internal sealed class SingingSession : IDisposable
         // entry at the head instead of pretending it naturally finished.
         if (Loading || disposed) return;
         revision++; Ready = false; FirstFrame = null; CurrentSong = null;
+        SeparationWaitStatus = SeparationWaitStatus.None; SeparationWaitError = "";
         queue.ExitSession(); Message = "播放中断，歌曲已保留在待播队首。";
         Changed?.Invoke();
     }
@@ -245,6 +361,7 @@ internal sealed class SingingSession : IDisposable
     {
         revision++; preparation?.Cancel(); preparation = null;
         Playback.Stop(); Ready = Loading = false; FirstFrame = null; CurrentSong = null; Message = "";
+        SeparationWaitStatus = SeparationWaitStatus.None; SeparationWaitError = "";
         queue.ExitSession(); Changed?.Invoke();
     }
 

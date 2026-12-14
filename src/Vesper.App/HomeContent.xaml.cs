@@ -260,7 +260,9 @@ public sealed partial class HomeContent : UserControl
         bool hasSong,
         bool isLoading,
         bool isPlayingSession,
-        bool isPaused = false)
+        bool isPaused = false,
+        bool isSeparationWaiting = false,
+        bool isSeparationReady = false)
     {
         stageLoading = isLoading;
         stageHasSong = hasSong;
@@ -276,6 +278,13 @@ public sealed partial class HomeContent : UserControl
             StagePauseButton.Visibility = Visibility.Collapsed;
             StagePlayVectorHost.Visibility = Visibility.Collapsed;
             StageReturnVectorHost.Visibility = Visibility.Collapsed;
+            StagePlayGlyph.Visibility = Visibility.Collapsed;
+        }
+        else if (isSeparationWaiting)
+        {
+            StagePauseButton.Visibility = Visibility.Collapsed;
+            StagePlayVectorHost.Visibility = isSeparationReady ? Visibility.Visible : Visibility.Collapsed;
+            StageReturnVectorHost.Visibility = isSeparationReady ? Visibility.Collapsed : Visibility.Visible;
             StagePlayGlyph.Visibility = Visibility.Collapsed;
         }
         else if (isPlayingSession)
@@ -308,8 +317,12 @@ public sealed partial class HomeContent : UserControl
             }
         }
 
-        string actionTip = !hasSong ? "去点歌" : isPlayingSession ? "回到演唱" : "演唱";
-        string actionName = !hasSong ? "前往曲库点歌" : isPlayingSession ? "回到演唱界面" : "开始演唱";
+        string actionTip = !hasSong ? "去点歌"
+            : isSeparationWaiting ? (isSeparationReady ? "伴奏已就绪 · 开始演唱" : "回到分离等待")
+            : isPlayingSession ? "回到演唱" : "演唱";
+        string actionName = !hasSong ? "前往曲库点歌"
+            : isSeparationWaiting ? (isSeparationReady ? "伴奏已就绪，开始演唱" : "回到分离等待界面")
+            : isPlayingSession ? "回到演唱界面" : "开始演唱";
         ToolTipService.SetToolTip(StageEnterButton, actionTip);
         AutomationProperties.SetName(StageEnterButton, actionName);
 

@@ -19,8 +19,9 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
         public string MediaPath { get; } = mediaPath;
         public string ModelId { get; } = modelId;
         public int? PreferredStreamIndex { get; } = preferredStreamIndex;
-        public bool IsPreSeparation { get; } = isPreSeparation;
+        public bool IsPreSeparation { get; set; } = isPreSeparation;
         public bool ForceRegenerate { get; } = forceRegenerate;
+        public bool WasPreempted { get; set; }
         public CancellationTokenSource Cts { get; } = new();
     }
 
@@ -496,6 +497,22 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
 
     public (long TotalBytes, int FileCount) GetCacheUsageStats() => cacheStore.GetUsageStats();
 
+    public void PrioritizeForSingingWait(
+        string songId,
+        string songTitle,
+        string mediaPath,
+        int? preferredStreamIndex = null)
+    {
+        RequestSeparationInternal(
+            songId,
+            songTitle,
+            mediaPath,
+            preferredStreamIndex,
+            isPreSeparation: false,
+            forceRegenerate: false,
+            preemptActiveForeground: true);
+    }
+
     public void RequestSeparation(
         string songId,
         string songTitle,
@@ -503,6 +520,25 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
         int? preferredStreamIndex = null,
         bool isPreSeparation = false,
         bool forceRegenerate = false)
+    {
+        RequestSeparationInternal(
+            songId,
+            songTitle,
+            mediaPath,
+            preferredStreamIndex,
+            isPreSeparation,
+            forceRegenerate,
+            preemptActiveForeground: false);
+    }
+
+    private void RequestSeparationInternal(
+        string songId,
+        string songTitle,
+        string mediaPath,
+        int? preferredStreamIndex,
+        bool isPreSeparation,
+        bool forceRegenerate,
+        bool preemptActiveForeground)
     {
         if (disposed || string.IsNullOrWhiteSpace(songId) || string.IsNullOrWhiteSpace(mediaPath) || !File.Exists(mediaPath))
             return;
@@ -526,7 +562,15 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
             if (currentJob is not null && string.Equals(currentJob.SongId, songId, StringComparison.Ordinal))
             {
                 if (string.Equals(currentJob.ModelId, modelId, StringComparison.OrdinalIgnoreCase) && !forceRegenerate)
+                {
+                    if (!isPreSeparation && currentJob.IsPreSeparation)
+                    {
+                        currentJob.IsPreSeparation = false;
+                        if (jobStates.TryGetValue(songId, out var runningState) && runningState.IsActive)
+                            PublishProgress(runningState with { IsPreSeparation = false });
+                    }
                     return;
+                }
                 currentJob.Cts.Cancel();
             }
 
@@ -554,13 +598,19 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
             if (!isPreSeparation)
             {
                 pendingQueue.AddFirst(job);
-                // Foreground manual request preempts an active background pre-separation job.
-                if (currentJob is { IsPreSeparation: true } activePre)
+                // Foreground manual request preempts an active background pre-separation job;
+                // singing-wait prioritization also preempts an abandoned foreground song.
+                if (currentJob is not null && (currentJob.IsPreSeparation || preemptActiveForeground))
                 {
+                    var activePre = currentJob;
                     var requeue = new JobRequest(activePre.SongId, activePre.SongTitle, activePre.MediaPath,
                         activePre.ModelId, activePre.PreferredStreamIndex, isPreSeparation: true, activePre.ForceRegenerate);
+                    activePre.WasPreempted = true;
                     activePre.Cts.Cancel();
                     pendingQueue.AddLast(requeue);
+                    PublishProgress(new SeparationJobProgress(
+                        activePre.SongId, activePre.SongTitle, activePre.ModelId,
+                        SeparationJobStage.Queued, 0.0, "排队预分离中…", IsPreSeparation: true));
                 }
             }
             else
@@ -795,6 +845,21 @@ internal sealed class AccompanimentSeparationCoordinator : IDisposable
         }
         catch (OperationCanceledException)
         {
+            if (job.WasPreempted)
+            {
+                bool stillQueued;
+                lock (stateLock)
+                {
+                    stillQueued = pendingQueue.Any(p => string.Equals(p.SongId, job.SongId, StringComparison.Ordinal));
+                }
+                if (stillQueued)
+                {
+                    PublishProgress(new SeparationJobProgress(job.SongId, job.SongTitle, spec.Id,
+                        SeparationJobStage.Queued, 0, "排队预分离中…", IsPreSeparation: true));
+                    return;
+                }
+            }
+
             PublishProgress(new SeparationJobProgress(job.SongId, job.SongTitle, spec.Id,
                 SeparationJobStage.Canceled, 0, "已取消分离", job.IsPreSeparation));
         }

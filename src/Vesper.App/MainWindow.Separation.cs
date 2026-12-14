@@ -230,7 +230,9 @@ public sealed partial class MainWindow
             && (preview.Loading
                 || (preview.Playback.State is Windows.Media.Playback.MediaPlaybackState.Playing or Windows.Media.Playback.MediaPlaybackState.Opening && !preview.Ended));
         bool monitoringActive = monitoring?.IsMonitoringActive == true || monitoring?.IsStarting == true;
-        separationCoordinator.SetPlaybackActive(singingActive || previewActive || monitoringActive);
+        bool bypassForSeparationWait = singing is not null
+            && SingingSeparationWaitPolicy.ShouldBypassPlaybackPacing(singing.SeparationWaitStatus, previewActive);
+        separationCoordinator.SetPlaybackActive(!bypassForSeparationWait && (singingActive || previewActive || monitoringActive));
     }
 
     internal (string ModelId, string ShortLabel, double SizeMb, bool IsDownloaded, string ModelsDir) GetSeparationModelSnapshot()
@@ -471,6 +473,19 @@ public sealed partial class MainWindow
         }
     }
 
+    internal bool PrioritizeSongAiSeparationForWait(Song song)
+    {
+        if (closed || viewModel.ReadOnly || separationCoordinator is null) return false;
+        string? path = song.AvailablePath;
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        int? preferredTrack = singing.CurrentSong?.Id == song.Id && singing.Playback.ActiveTrackIndex >= 0
+            ? singing.Playback.ActiveTrackIndex
+            : null;
+        SyncSeparationPlaybackPacing();
+        separationCoordinator.PrioritizeForSingingWait(song.Id, song.Title, path, preferredTrack);
+        return true;
+    }
+
     internal bool RequestSongAiSeparation(Song song, bool forceRegenerate = false)
     {
         if (closed || viewModel.ReadOnly || separationCoordinator is null) return false;
@@ -596,8 +611,29 @@ public sealed partial class MainWindow
             RecordSeparationJobActivity(progress);
             SyncSeparationActivityStatus();
 
-            if (singing.CurrentSong?.Id == progress.SongId)
-                UpdateSingingAudioDrawer();
+            if (singing?.CurrentSong?.Id == progress.SongId)
+            {
+                if (singing.SeparationWaitStatus == SeparationWaitStatus.Waiting)
+                {
+                    if (progress.Stage == SeparationJobStage.Failed)
+                    {
+                        singing.MarkSeparationWaitFailed(progress.SongId,
+                            string.IsNullOrWhiteSpace(progress.ErrorMessage) ? progress.StatusText : progress.ErrorMessage);
+                    }
+                    else if (progress.Stage == SeparationJobStage.Canceled)
+                    {
+                        singing.MarkSeparationWaitCanceled(progress.SongId);
+                    }
+                    else
+                    {
+                        RefreshSinging();
+                    }
+                }
+                else
+                {
+                    UpdateSingingAudioDrawer();
+                }
+            }
 
             SeparationStateChanged?.Invoke(progress.SongId);
         });
@@ -612,7 +648,29 @@ public sealed partial class MainWindow
             RefreshSettingsCacheAndModelUi();
             SeparationStateChanged?.Invoke(songId);
 
-            if (singing.Ready && singing.CurrentSong is { } active
+            if (singing is not null
+                && singing.WaitingForSeparation
+                && singing.CurrentSong is { } waitingSong
+                && string.Equals(waitingSong.Id, songId, StringComparison.Ordinal))
+            {
+                SeparationWaitStatus nextStatus = SingingSeparationWaitPolicy.ResolveTransitionOnCompleted(singingVisible);
+                if (nextStatus == SeparationWaitStatus.Starting)
+                {
+                    forceAccompanimentSongId = waitingSong.Id;
+                    sessionPreferAccompaniment = true;
+                    await singing.ResumeFromSeparationWaitAsync(keepStartingOverlay: true);
+                }
+                else
+                {
+                    separationReadyBannerSongId = waitingSong.Id;
+                    separationReadyBannerDismissed = false;
+                    singing.MarkSeparationWaitReadyWhileBrowsing(waitingSong.Id);
+                }
+                MaybeScheduleQueuePreSeparation();
+                return;
+            }
+
+            if (singing is not null && singing.Ready && singing.CurrentSong is { } active
                 && string.Equals(active.Id, songId, StringComparison.Ordinal)
                 && !singing.Playback.IsUsingCompatibilityFallback)
             {
@@ -620,9 +678,11 @@ public sealed partial class MainWindow
                 SongAudioPreferences audio = details.Audio ?? new();
                 var job = separationCoordinator?.GetJobState(active.Id);
                 bool wasManualRequest = job is { IsPreSeparation: false };
+                bool wasAutoFadeFromWait = string.Equals(autoFadeInAfterOriginalWaitSongId, active.Id, StringComparison.Ordinal);
+                if (wasAutoFadeFromWait) autoFadeInAfterOriginalWaitSongId = null;
                 bool manualLocalExists = !string.IsNullOrWhiteSpace(audio.ManualInstrumentalPath) && File.Exists(audio.ManualInstrumentalPath);
 
-                if (!manualLocalExists && (wasManualRequest || singing.Playback.AccompanimentMode != AccompanimentMode.Original || sessionPreferAccompaniment || audio.RememberedAccompanimentOn == true))
+                if (!manualLocalExists && (wasManualRequest || wasAutoFadeFromWait || singing.Playback.AccompanimentMode != AccompanimentMode.Original || sessionPreferAccompaniment || audio.RememberedAccompanimentOn == true))
                 {
                     AccompanimentMode targetMode = audio.PreferredAccompanimentTier is AccompanimentMode.GuideVocal25
                         ? AccompanimentMode.GuideVocal25

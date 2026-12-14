@@ -119,6 +119,7 @@ internal sealed partial class SingingView : UserControl, IDisposable
     {
         RequestedTheme = ElementTheme.Dark; IsTabStop = true; Content = layout;
         layout.Children.Add(Video); layout.Children.Add(firstFrame); layout.Children.Add(lyricsStage);
+        InitializeSeparationWaitOverlay();
         waiting.Children.Add(loading); waiting.Children.Add(waitingTitle); waiting.Children.Add(waitingText); waiting.Children.Add(Start);
         layout.Children.Add(waiting);
 
@@ -768,6 +769,7 @@ internal sealed partial class SingingView : UserControl, IDisposable
             SyncToolbarVolumeControls();
         }
         lyricsStage.SetActive(value && lyricsStage.Visibility == Visibility.Visible);
+        SyncSeparationWaitFluidActive();
         if (value) { Interact(); Focus(FocusState.Programmatic); }
     }
 
@@ -936,15 +938,15 @@ internal sealed partial class SingingView : UserControl, IDisposable
     {
         bool resumed = wasPaused && !paused && ready && !preparing;
         wasPaused = paused;
-        pinned = paused || preparing || !hasSong;
+        pinned = paused || preparing || !hasSong || separationWaitActive;
         allowSeek = canSeek;
         lyricsStage.SetCanSeek(canSeek);
         if (lyricsStage.Visibility == Visibility.Visible) lyricsStage.UpdatePlaybackClock(lastPosition, lastLength, paused);
         Progress.Visibility = canSeek ? Visibility.Visible : Visibility.Collapsed;
         readOnlyProgress.Visibility = canSeek ? Visibility.Collapsed : Visibility.Visible;
-        Progress.IsEnabled = canSeek && ready && !preparing;
-        Previous.IsEnabled = (hasSong || canGoPrevious) && !preparing;
-        Pause.IsEnabled = ready && !preparing; Next.IsEnabled = hasSong && !preparing;
+        Progress.IsEnabled = canSeek && ready && !preparing && !separationWaitActive;
+        Previous.IsEnabled = separationWaitActive ? canGoPrevious && !preparing : (hasSong || canGoPrevious) && !preparing;
+        Pause.IsEnabled = ready && !preparing && !separationWaitActive; Next.IsEnabled = hasSong && !preparing;
         string label = paused ? "继续演唱" : "暂停演唱";
         if (pauseLabel != label)
         {
@@ -952,11 +954,11 @@ internal sealed partial class SingingView : UserControl, IDisposable
             AutomationProperties.SetName(Pause, label);
             ToolTipService.SetToolTip(Pause, $"{label} ({SingingKeyBindings.FormatDisplayName(currentKeyBindings.PauseKey)})");
         }
-        waiting.Visibility = !hasSong || preparing && !ready ? Visibility.Visible : Visibility.Collapsed;
+        waiting.Visibility = !separationWaitActive && (!hasSong || preparing && !ready) ? Visibility.Visible : Visibility.Collapsed;
         waitingTitle.Text = preparing ? "正在准备演唱" : message.Length > 0 ? "暂时无法演唱" : "等待演唱";
         waitingText.Text = message.Length > 0 ? message : pending > 0 ? $"待播 {pending} 首歌曲" : "暂无待播歌曲，返回选歌后添加歌曲。";
-        loading.IsActive = preparing; loading.Visibility = preparing ? Visibility.Visible : Visibility.Collapsed;
-        Start.Visibility = !hasSong && !preparing && pending > 0 ? Visibility.Visible : Visibility.Collapsed;
+        loading.IsActive = preparing && !separationWaitActive; loading.Visibility = preparing && !separationWaitActive ? Visibility.Visible : Visibility.Collapsed;
+        Start.Visibility = !separationWaitActive && !hasSong && !preparing && pending > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (!hasSong) { firstFrame.Source = null; firstFrame.Visibility = Visibility.Collapsed; }
         if (resumed && active)
         {

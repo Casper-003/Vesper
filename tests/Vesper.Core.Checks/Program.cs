@@ -260,6 +260,8 @@ try
     Check(resolvedExistingPath == existingTargetPath && existingState.Songs.Single().Id == next.Id,
         "新路径已存在曲库时不回退或覆盖为旧 Prototype 记录");
 
+    Vesper.Core.Checks.SingingSeparationWaitChecks.Run(Check);
+
     Console.WriteLine($"{count} checks passed.");
 }
 finally

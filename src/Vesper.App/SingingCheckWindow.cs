@@ -22,8 +22,8 @@ internal sealed class SingingCheckWindow : Window
     private readonly PlaybackQueue queue = new();
     private readonly List<Song> songs = [];
     private readonly SingingSession session;
-    private bool started, closed, allowSeek = true, interruptPresentation;
-    private int presentations, seekRequests, returnRequests, exitRequests;
+    private bool started, closed, allowSeek = true, interruptPresentation, simulateSeparationWait;
+    private int presentations, waitPresentations, promotedWaitCount, singOriginalClicks, retrySepClicks, seekRequests, returnRequests, exitRequests;
 
     internal SingingCheckWindow(string reportPath)
     {
@@ -45,7 +45,10 @@ internal sealed class SingingCheckWindow : Window
                 view.ResetTransition();
             }
             await expansion;
-        });
+        },
+        shouldWaitForSeparation: _ => simulateSeparationWait,
+        promoteSeparationPriority: _ => promotedWaitCount++,
+        presentWaiting: () => { waitPresentations++; return Task.CompletedTask; });
         session.Playback.Attach(view.Video);
         session.Changed += Refresh;
         queue.PropertyChanged += (_, _) => Refresh();
@@ -55,6 +58,8 @@ internal sealed class SingingCheckWindow : Window
         view.StartRequested += async () => await session.NextAsync();
         view.ReturnRequested += () => returnRequests++;
         view.ExitRequested += () => exitRequests++;
+        view.SingOriginalNowRequested += () => singOriginalClicks++;
+        view.RetrySeparationRequested += () => retrySepClicks++;
         view.SeekRequested += value => { seekRequests++; session.Seek(value); };
         view.Loaded += async (_, _) => { if (!started) { started = true; view.SetActive(true); await RunAsync(reportPath); } };
         Closed += (_, _) => { closed = true; session.Dispose(); view.Dispose(); };
@@ -591,13 +596,70 @@ internal sealed class SingingCheckWindow : Window
             queue.Pending.Clear();
             queue.Add(new("missing", "已移除文件", [file.Path + ".missing"]));
             await session.NextAsync();
-            Check(queue.Current is null && queue.Pending.Count == 0 && session.Message.Contains("没有可播放"), "不可用队首跳过，全部不可用时清楚提示");
+            Check(queue.Current is null && queue.Pending.Count == 1 && session.Message.Contains("没有可播放"), "不可用队首跳过并保留待播项，全部不可用时清楚提示");
+            queue.Pending.Clear();
             string invalidPath = Path.Combine(directory, "invalid-singing.mp4");
             await File.WriteAllTextAsync(invalidPath, "not media");
             songs.Add(new("singing-invalid", "损坏视频", [invalidPath])); queue.Add(songs[^1]);
             await session.NextAsync();
             Check(!session.Ready && queue.Current is null && queue.Pending.Count == 1 && session.Message.Length > 0,
                 "损坏媒体失败后保留队首并提供错误提示");
+
+            // A3: Fullscreen separation waiting screen & session lifecycle checks
+            view.CloseDrawer(immediate: true);
+            queue.Pending.Clear();
+            queue.Add(songs[0]);
+            simulateSeparationWait = true;
+            await session.NextAsync();
+            Check(session.WaitingForSeparation && session.SeparationWaitStatus == SeparationWaitStatus.Waiting
+                && !session.Ready && !session.Loading && promotedWaitCount == 1 && waitPresentations == 1,
+                "A3: 正在分离/排队曲目开唱时直接进入分离等待态并触发插队优先与全屏呈现");
+
+            var waitJob = new SeparationJobProgress(songs[0].Id, songs[0].Title, "kara_2", SeparationJobStage.Separating, 0.56, "AI 分离中 (14/25) · DirectML", false);
+            view.UpdateSeparationWaitPresentation(
+                SingingSeparationWaitPolicy.BuildPresentation(SeparationWaitStatus.Waiting, songs[0].Id, songs[0].Title, "测试艺人", "KTV 留和声 (KARA_2)", waitJob),
+                coverImage: null,
+                dominantArgb: 0xFF39C5BB,
+                readOnly: false,
+                windowIsActive: true);
+            Refresh();
+            Check(view.IsSeparationWaitActive && view.ControlsVisible && !view.Pause.IsEnabled && view.Next.IsEnabled
+                && view.SeparationWaitSingOriginalButton.Visibility == Visibility.Visible
+                && view.SeparationWaitRetryButton.Visibility == Visibility.Collapsed,
+                "A3: 全屏分离等待态锁定底栏显示、禁用暂停、保留切歌与轻量直接唱原唱按钮");
+
+            Invoke(view.SeparationWaitSingOriginalButton);
+            Check(singOriginalClicks == 1, "A3: 点击直接唱原唱按钮正确派发逃生口事件");
+
+            session.MarkSeparationWaitFailed(songs[0].Id, "模拟 GPU 推理失败");
+            view.UpdateSeparationWaitPresentation(
+                SingingSeparationWaitPolicy.BuildPresentation(SeparationWaitStatus.Failed, songs[0].Id, songs[0].Title, "测试艺人", "KTV 留和声 (KARA_2)", null, session.SeparationWaitError),
+                coverImage: null,
+                dominantArgb: 0xFF39C5BB,
+                readOnly: false,
+                windowIsActive: true);
+            Refresh();
+            Check(session.SeparationWaitStatus == SeparationWaitStatus.Failed
+                && view.SeparationWaitSingOriginalButton.Visibility == Visibility.Visible
+                && view.SeparationWaitRetryButton.Visibility == Visibility.Visible,
+                "A3: 分离失败态清晰展示直接唱原唱与重试分离按钮且不卡死");
+
+            Invoke(view.SeparationWaitRetryButton);
+            Check(retrySepClicks == 1 && session.RetrySeparationWait(songs[0].Id) && session.SeparationWaitStatus == SeparationWaitStatus.Waiting,
+                "A3: 重试分离按钮触发事件并将等待会话恢复为分离等待态");
+
+            Check(session.MarkSeparationWaitReadyWhileBrowsing(songs[0].Id) && session.SeparationWaitStatus == SeparationWaitStatus.ReadyWhileBrowsing,
+                "A3: 暂退浏览期间分离完成转为就绪待确认态不擅自自动开唱");
+
+            simulateSeparationWait = false;
+            await session.ResumeFromSeparationWaitAsync(keepStartingOverlay: true);
+            Check(session.Ready && !session.WaitingForSeparation && queue.State == PlaybackState.Playing,
+                "A3: 从分离等待就绪态恢复后无缝进入播放并清除等待覆盖层");
+            view.UpdateSeparationWaitPresentation(
+                SingingSeparationWaitPolicy.BuildPresentation(SeparationWaitStatus.None, "", "", "", "", null),
+                coverImage: null, dominantArgb: null, readOnly: false, windowIsActive: true);
+            session.Exit();
+            Refresh();
         }
         catch (Exception ex) { error = ex.ToString(); }
         finally

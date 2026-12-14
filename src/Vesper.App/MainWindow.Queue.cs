@@ -256,7 +256,9 @@ public sealed partial class MainWindow
         }
         else { currentQueueRow?.Dispose(); currentQueueRow = null; QueueCurrentContent.Content = null; }
         QueueCurrentArea.Visibility = currentQueueRow is null ? Visibility.Collapsed : Visibility.Visible;
-        QueueCurrentState.Text = viewModel.Queue.State switch { PlaybackState.Playing => "播放中", PlaybackState.Paused => "已暂停", PlaybackState.Loading => "正在准备", _ => "" };
+        QueueCurrentState.Text = SingingSeparationWaitPolicy.BuildQueueCurrentStateLabel(
+            viewModel.Queue.State,
+            singing?.SeparationWaitStatus ?? SeparationWaitStatus.None);
         QueueHeadingCount.Text = visiblePending.Count.ToString();
         UpdateQueueToggle();
         QueueEmpty.Visibility = visiblePending.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -276,6 +278,21 @@ public sealed partial class MainWindow
         if (triggerAvailabilityCheck && (queuePanelOpen || IsHomePageActive || singingVisible))
             _ = CheckQueueAvailabilityAsync();
         ScheduleQueueRowSurfaceRefresh();
+    }
+
+    private void RefreshQueueCurrentStateText()
+    {
+        if (closed || QueueCurrentState is null) return;
+        string stateText = SingingSeparationWaitPolicy.BuildQueueCurrentStateLabel(
+            viewModel.Queue.State,
+            singing?.SeparationWaitStatus ?? SeparationWaitStatus.None);
+        if (!string.Equals(QueueCurrentState.Text, stateText, StringComparison.Ordinal))
+        {
+            QueueCurrentState.Text = stateText;
+            var visiblePending = GetVisiblePendingEntries();
+            int hiddenCount = Math.Max(0, viewModel.Queue.Pending.Count - visiblePending.Count);
+            HomeSections.UpdateQueueChrome(currentQueueRow, stateText, visiblePending.Count, hiddenCount);
+        }
     }
 
     private async Task CheckQueueAvailabilityAsync()
