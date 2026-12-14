@@ -660,6 +660,15 @@ internal sealed class SingingCheckWindow : Window
                 coverImage: null, dominantArgb: null, readOnly: false, windowIsActive: true);
             session.Exit();
             Refresh();
+            Check(view.WaitingExitButton.Visibility == Visibility.Visible && view.Start.Visibility == Visibility.Visible,
+                "等待画面有待播时同时显示开始演唱与退出本场按钮");
+            queue.Pending.Clear();
+            Refresh();
+            int exitsBeforeWaitingClick = exitRequests;
+            Check(view.WaitingExitButton.Visibility == Visibility.Visible && view.Start.Visibility == Visibility.Collapsed,
+                "演唱结束无待播时在等待画面居中显示退出本场按钮");
+            Invoke(view.WaitingExitButton);
+            Check(exitRequests == exitsBeforeWaitingClick + 1, "点击等待画面退出本场按钮正确触发退出本场");
         }
         catch (Exception ex) { error = ex.ToString(); }
         finally

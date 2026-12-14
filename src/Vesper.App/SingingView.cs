@@ -79,7 +79,10 @@ internal sealed partial class SingingView : UserControl, IDisposable
     private bool bgmFlyoutOpen, vocalFlyoutOpen, syncingToolbarVolumes;
     private bool lastToolbarBgmMuted, lastToolbarVocalMuted;
 
-    internal readonly Button Start = new() { Content = "开始演唱", HorizontalAlignment = HorizontalAlignment.Center, MinWidth = 120 };
+    internal readonly Button Start = new() { Content = "开始演唱", HorizontalAlignment = HorizontalAlignment.Center, MinWidth = 120, Height = 36, CornerRadius = new CornerRadius(6) };
+    internal readonly Button WaitingExitButton = new() { Content = "退出本场", HorizontalAlignment = HorizontalAlignment.Center, MinWidth = 120, Height = 36, CornerRadius = new CornerRadius(6) };
+    private readonly StackPanel waitingActions = new() { Orientation = Orientation.Horizontal, Spacing = 12, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) };
+    private bool waitingExitIsPrimary;
     private readonly TextBlock waitingTitle = new() { FontSize = 28, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center };
     private readonly TextBlock waitingText = new() { FontSize = 16, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 560 };
     private readonly StackPanel waiting = new() { Spacing = 18, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(32, 24, 32, 156) };
@@ -120,7 +123,8 @@ internal sealed partial class SingingView : UserControl, IDisposable
         RequestedTheme = ElementTheme.Dark; IsTabStop = true; Content = layout;
         layout.Children.Add(Video); layout.Children.Add(firstFrame); layout.Children.Add(lyricsStage);
         InitializeSeparationWaitOverlay();
-        waiting.Children.Add(loading); waiting.Children.Add(waitingTitle); waiting.Children.Add(waitingText); waiting.Children.Add(Start);
+        waitingActions.Children.Add(Start); waitingActions.Children.Add(WaitingExitButton);
+        waiting.Children.Add(loading); waiting.Children.Add(waitingTitle); waiting.Children.Add(waitingText); waiting.Children.Add(waitingActions);
         layout.Children.Add(waiting);
 
         InitializeDrawerOverlay();
@@ -221,6 +225,7 @@ internal sealed partial class SingingView : UserControl, IDisposable
         MixerButton.Click += (_, _) => ToggleDrawer(SingingDrawerTab.Tuning);
         DrawerOverflowButton.Click += (_, _) => ToggleDrawer(activeDrawerTab);
         ExitButton.Click += (_, _) => ExitRequested?.Invoke();
+        WaitingExitButton.Click += (_, _) => ExitRequested?.Invoke();
         Start.Click += (_, _) => StartRequested?.Invoke();
         lyricsStage.ManageLyricsRequested += () =>
         {
@@ -319,6 +324,9 @@ internal sealed partial class SingingView : UserControl, IDisposable
     private void ConfigureFluentToolbarStyles()
     {
         Start.Style = Application.Current.Resources["AccentButtonStyle"] as Style;
+        waitingExitIsPrimary = true;
+        ApplyGlassWaitButtonStyle(WaitingExitButton, asPrimaryAccent: true);
+        AutomationProperties.SetName(WaitingExitButton, "退出本场");
 
         // 无外圈标准 Fluent 透明图标按钮（参考 Windows Media Player 底栏）
         var subtleDisabled = new SolidColorBrush(Colors.Transparent);
@@ -958,7 +966,17 @@ internal sealed partial class SingingView : UserControl, IDisposable
         waitingTitle.Text = preparing ? "正在准备演唱" : message.Length > 0 ? "暂时无法演唱" : "等待演唱";
         waitingText.Text = message.Length > 0 ? message : pending > 0 ? $"待播 {pending} 首歌曲" : "暂无待播歌曲，返回选歌后添加歌曲。";
         loading.IsActive = preparing && !separationWaitActive; loading.Visibility = preparing && !separationWaitActive ? Visibility.Visible : Visibility.Collapsed;
-        Start.Visibility = !separationWaitActive && !hasSong && !preparing && pending > 0 ? Visibility.Visible : Visibility.Collapsed;
+        bool showStart = !separationWaitActive && !hasSong && !preparing && pending > 0;
+        bool showWaitingExit = !separationWaitActive && !hasSong && !preparing;
+        Start.Visibility = showStart ? Visibility.Visible : Visibility.Collapsed;
+        WaitingExitButton.Visibility = showWaitingExit ? Visibility.Visible : Visibility.Collapsed;
+        waitingActions.Visibility = showStart || showWaitingExit ? Visibility.Visible : Visibility.Collapsed;
+        bool exitAsPrimary = showWaitingExit && !showStart;
+        if (waitingExitIsPrimary != exitAsPrimary)
+        {
+            waitingExitIsPrimary = exitAsPrimary;
+            ApplyGlassWaitButtonStyle(WaitingExitButton, asPrimaryAccent: exitAsPrimary);
+        }
         if (!hasSong) { firstFrame.Source = null; firstFrame.Visibility = Visibility.Collapsed; }
         if (resumed && active)
         {

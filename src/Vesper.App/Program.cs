@@ -18,7 +18,11 @@ public static class Program
         "VESPER_RUNTIME_CHECK_PATH",
         "VESPER_COLOR_CHECK_PATH",
         "VESPER_CHROME_CHECK_PATH",
-        "VESPER_PAGE_CHECK_PATH"
+        "VESPER_PAGE_CHECK_PATH",
+        "VESPER_SINGING_CHECK_PATH",
+        "VESPER_PREVIEW_CHECK_PATH",
+        "VESPER_PLAYBACK_CHECK_PATH",
+        "VESPER_MONITORING_CHECK_PATH"
     ];
 
     private static readonly Lock activationLock = new();
