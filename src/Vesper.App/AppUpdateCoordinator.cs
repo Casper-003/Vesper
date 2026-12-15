@@ -165,7 +165,27 @@ internal sealed class AppUpdateCoordinator : IDisposable
         if (isOffline)
         {
             CancelStartupCheck();
+            CancelManualCheck();
             CancelDownload();
+        }
+        else
+        {
+            bool changed = false;
+            lock (stateLock)
+            {
+                if (lastCheckResult?.Status == AppUpdateCheckStatus.SkippedOffline)
+                {
+                    lastCheckResult = null;
+                    changed = true;
+                }
+                if (activeNotice is { Message: AppUpdateConstants.OfflineModeBlockedMessage })
+                {
+                    activeNotice = null;
+                    changed = true;
+                }
+            }
+            if (changed)
+                NotifyStateChanged();
         }
     }
 
@@ -227,9 +247,17 @@ internal sealed class AppUpdateCoordinator : IDisposable
         }
         catch (OperationCanceledException)
         {
-            lock (stateLock) isChecking = false;
+            AppUpdateCheckResult canceledResult = isOfflineModeProvider()
+                ? new AppUpdateCheckResult(AppUpdateCheckStatus.SkippedOffline, CurrentVersion, Message: AppUpdateConstants.OfflineModeBlockedMessage)
+                : new AppUpdateCheckResult(AppUpdateCheckStatus.Failed, CurrentVersion, Message: "已取消检查更新。");
+            lock (stateLock)
+            {
+                isChecking = false;
+                if (canceledResult.Status == AppUpdateCheckStatus.SkippedOffline)
+                    lastCheckResult = canceledResult;
+            }
             NotifyStateChanged();
-            return new AppUpdateCheckResult(AppUpdateCheckStatus.Failed, CurrentVersion, Message: "已取消检查更新。");
+            return canceledResult;
         }
         catch (Exception ex)
         {
@@ -263,10 +291,23 @@ internal sealed class AppUpdateCoordinator : IDisposable
         string? ignoredTag;
         lock (stateLock)
         {
-            ignoredTag = availableRelease?.Version.NormalizedTag;
+            AppUpdateReleaseInfo? target = availableRelease
+                ?? (lastCheckResult?.HasActionableUpdate == true ? lastCheckResult.Release : null);
+            ignoredTag = target?.Version.NormalizedTag;
             bannerDismissedForSession = true;
             availableRelease = null;
             activeNotice = null;
+            readyRelease = null;
+            readyPackagePath = null;
+            readyPackageSha256 = null;
+            if (target is not null)
+            {
+                lastCheckResult = new AppUpdateCheckResult(
+                    AppUpdateCheckStatus.Ignored,
+                    CurrentVersion,
+                    Release: target,
+                    Message: $"已忽略版本 {target.Version.NormalizedTag}");
+            }
         }
         NotifyStateChanged();
         return ignoredTag;
@@ -301,7 +342,8 @@ internal sealed class AppUpdateCoordinator : IDisposable
         {
             if (downloadProgress?.IsActive == true)
                 return false;
-            release = availableRelease ?? lastCheckResult?.Release;
+            release = availableRelease
+                ?? (lastCheckResult?.HasActionableUpdate == true ? lastCheckResult.Release : null);
         }
 
         if (release is null)
@@ -615,6 +657,15 @@ internal sealed class AppUpdateCoordinator : IDisposable
         lock (stateLock)
         {
             try { startupCheckCts?.Cancel(); }
+            catch { }
+        }
+    }
+
+    private void CancelManualCheck()
+    {
+        lock (stateLock)
+        {
+            try { manualCheckCts?.Cancel(); }
             catch { }
         }
     }

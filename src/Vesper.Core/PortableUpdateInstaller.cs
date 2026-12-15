@@ -465,6 +465,13 @@ public static class PortableUpdateInstaller
                         catch { /* Best effort cleanup. */ }
                     }
                 }
+                else if (AppSemanticVersion.TryParse(name, out _)
+                    && Directory.GetLastWriteTimeUtc(dir) < cutoffUtc
+                    && !Directory.EnumerateFileSystemEntries(dir).Any())
+                {
+                    try { Directory.Delete(dir, recursive: false); }
+                    catch { /* Best effort cleanup of empty version folder. */ }
+                }
             }
         }
         catch
@@ -791,7 +798,13 @@ public static class PortableUpdateInstaller
             if (-not [string]::IsNullOrWhiteSpace($errorLogPath) -and [System.IO.File]::Exists($errorLogPath)) {
                 try { [System.IO.File]::Delete($errorLogPath) } catch { }
             }
-            try { [System.IO.File]::Delete($zipPath) } catch { }
+            $updatesRoot = [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($ConfigPath))
+            try {
+                [System.IO.File]::Delete($zipPath)
+                if (-not [string]::IsNullOrWhiteSpace($updatesRoot)) {
+                    Remove-EmptyParents ([System.IO.Path]::GetDirectoryName($zipPath)) $updatesRoot
+                }
+            } catch { }
             try { if ([System.IO.Directory]::Exists($stagingDir)) { [System.IO.Directory]::Delete($stagingDir, $true) } } catch { }
             try { if ([System.IO.Directory]::Exists($backupDir)) { [System.IO.Directory]::Delete($backupDir, $true) } } catch { }
             try { if ([System.IO.File]::Exists($ConfigPath)) { [System.IO.File]::Delete($ConfigPath) } } catch { }

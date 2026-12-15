@@ -529,7 +529,9 @@ internal static class AppUpdateChecks
         await File.WriteAllTextAsync(Path.Combine(payloadStage, "Assets", "Vesper.ico"), "PS_NEW_ICO_v0.1.4");
         await File.WriteAllTextAsync(Path.Combine(payloadStage, "added.dll"), "PS_ADDED_DLL");
 
-        string zipPath = Path.Combine(updatesRoot, "Vesper-v0.1.4-win-x64.zip");
+        string versionZipDir = Path.Combine(updatesRoot, "v0.1.4");
+        Directory.CreateDirectory(versionZipDir);
+        string zipPath = Path.Combine(versionZipDir, "Vesper-v0.1.4-win-x64.zip");
         ZipFile.CreateFromDirectory(payloadStage, zipPath, CompressionLevel.Optimal, includeBaseDirectory: true);
         string zipSha = await AppUpdateChecksumVerifier.ComputeFileSha256Async(zipPath);
 
@@ -573,9 +575,24 @@ internal static class AppUpdateChecks
             && !Directory.Exists(stagingDir)
             && !Directory.Exists(backupDir)
             && !File.Exists(zipPath)
+            && !Directory.Exists(versionZipDir)
+            && Directory.Exists(updatesRoot)
             && !File.Exists(configPath)
             && !File.Exists(scriptPath),
-            "外部 PowerShell 5.1 更新助手端到端实测通过（含中文/空格/方括号路径、SHA-256 复验、差量清理、保留用户文件与自清理）");
+            "外部 PowerShell 5.1 更新助手端到端实测通过（含中文/空格/方括号路径、SHA-256 复验、差量清理、保留用户文件与空版本目录自清理）");
+
+        // Verify CleanupStaleUpdateArtifacts prunes stale empty version dirs while keeping non-empty ones.
+        string emptyStaleVerDir = Path.Combine(updatesRoot, "v0.1.2");
+        string nonEmptyStaleVerDir = Path.Combine(updatesRoot, "v0.1.3");
+        Directory.CreateDirectory(emptyStaleVerDir);
+        Directory.CreateDirectory(nonEmptyStaleVerDir);
+        await File.WriteAllTextAsync(Path.Combine(nonEmptyStaleVerDir, "keep.zip"), "data");
+        Directory.SetLastWriteTimeUtc(emptyStaleVerDir, DateTime.UtcNow.AddHours(-1));
+        Directory.SetLastWriteTimeUtc(nonEmptyStaleVerDir, DateTime.UtcNow.AddHours(-1));
+        PortableUpdateInstaller.CleanupStaleUpdateArtifacts(updatesRoot, TimeSpan.FromMinutes(10));
+        check(
+            !Directory.Exists(emptyStaleVerDir) && Directory.Exists(nonEmptyStaleVerDir),
+            "过期更新产物清理回收空版本目录同时保留非空版本目录");
     }
 
     private sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
