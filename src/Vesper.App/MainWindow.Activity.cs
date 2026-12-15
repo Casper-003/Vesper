@@ -200,52 +200,38 @@ public sealed partial class MainWindow
 
         if (viewModel.IsEnrichmentBusy)
         {
+            // M01 B1: 仅批量本地文件标签读取显式展示；常态后台联网预热与静默补图保持静默不转圈。
             string label = string.IsNullOrWhiteSpace(viewModel.EnrichmentActivityLabel)
-                ? "补全歌曲资料"
+                ? "读取本地歌曲资料"
                 : viewModel.EnrichmentActivityLabel;
-            string shortLabel = label.Contains("本地", StringComparison.Ordinal) ? "读取资料"
-                : label.Contains("MV", StringComparison.OrdinalIgnoreCase) ? "匹配 MV"
-                : "补全资料";
 
             tasks.Add(new BackgroundTaskEntry(
-                Id: "enrichment",
-                Kind: BackgroundTaskKind.MetadataEnrichment,
+                Id: "local-tag-read",
+                Kind: BackgroundTaskKind.LocalTagRead,
                 Status: BackgroundTaskStatus.Running,
-                ShortLabel: shortLabel,
+                ShortLabel: "本地标签",
                 Title: label,
                 Detail: string.IsNullOrWhiteSpace(viewModel.EnrichmentActivityTooltip)
-                    ? "正在后台整理歌曲信息…"
+                    ? "正在批量读取本地文件标签…"
                     : viewModel.EnrichmentActivityTooltip,
                 Progress01: null,
                 CanCancel: false,
                 OrderHint: 0));
         }
-        else if (viewModel.ActiveMetadataReadCount > 0)
+
+        if (viewModel.ActiveMetadataReadCount > 0)
         {
+            // M01 B1: 仅用户主动触发的显式刷新／检索操作进入左下角活动指示器。
             tasks.Add(new BackgroundTaskEntry(
-                Id: "metadata-read",
-                Kind: BackgroundTaskKind.MetadataEnrichment,
+                Id: "explicit-refresh",
+                Kind: BackgroundTaskKind.ExplicitRefresh,
                 Status: BackgroundTaskStatus.Running,
-                ShortLabel: "读取资料",
-                Title: "读取歌曲资料",
-                Detail: $"正在读取 {viewModel.ActiveMetadataReadCount} 首歌曲的本地标签与封面…",
+                ShortLabel: "刷新资料",
+                Title: "正在检索歌曲与艺人资料",
+                Detail: "正在处理手动刷新或检索请求…",
                 Progress01: null,
                 CanCancel: false,
                 OrderHint: 1));
-        }
-
-        if (viewModel.IsSearchIndexBuilding)
-        {
-            tasks.Add(new BackgroundTaskEntry(
-                Id: "search-index",
-                Kind: BackgroundTaskKind.MetadataEnrichment,
-                Status: BackgroundTaskStatus.Running,
-                ShortLabel: "搜索索引",
-                Title: "更新本地搜索索引",
-                Detail: "正在整理搜索目录，可继续浏览和点歌。",
-                Progress01: null,
-                CanCancel: false,
-                OrderHint: 10));
         }
 
         if (viewModel.Busy)

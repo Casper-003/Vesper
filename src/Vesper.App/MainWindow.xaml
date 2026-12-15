@@ -467,6 +467,10 @@
           <TextBlock Text="曲库" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
           <ToggleSwitch x:Name="HideUnavailableSwitch" Header="隐藏不可用歌曲" OnContent="" OffContent="" IsOn="{Binding HideUnavailable, Mode=TwoWay}" Toggled="OnLibraryPreferenceChanged"/>
           <TextBlock Text="隐藏后仍保留歌曲记录与收藏；重新连接歌曲目录并刷新后即可恢复。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
+          <ToggleSwitch x:Name="OfflineModeSwitch" Header="离线模式" OnContent="已开启（仅使用本地文件与已缓存资料）" OffContent="关闭（允许联网补全资料与封面）" IsOn="False" Toggled="OnOfflineModeChanged"/>
+          <TextBlock Text="开启后立即停止后台联网预热并禁止一切自动联网，仅展示本地文件、内嵌封面与已缓存资源；手动联网检索、刷新艺人照片与检查更新也将被拦截。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
+          <ToggleSwitch x:Name="PreferOnlineArtworkSwitch" Header="有本地封面时仍优先获取在线高清封面" OnContent="优先在线高清封面" OffContent="优先本地内嵌封面（默认）" IsOn="False" Toggled="OnPreferOnlineArtworkChanged"/>
+          <TextBlock Text="默认关闭：音频文件自带内嵌封面时直接使用本地封面，不联网拉取或覆盖；开启后将优先联网获取在线高清封面替换本地封面。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
           <TextBlock Text="演唱" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
           <ToggleSwitch x:Name="SeekDuringSingingSwitch" Header="允许拖动演唱进度" OnContent="可拖动定位" OffContent="仅显示进度" IsOn="True" Toggled="OnSingingSeekPreferenceChanged"/>
           <ToggleSwitch x:Name="LinkRightPanelsSwitch" Header="右侧演唱入口与待播队列联动" OnContent="同时展开" OffContent="单独展开" IsOn="False" Toggled="OnRightPanelModeChanged"/>

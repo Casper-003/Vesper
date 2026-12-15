@@ -88,6 +88,14 @@ public sealed partial class MainViewModel
             if (disposed || ReadOnly || !(canPublish?.Invoke() ?? true) || GetLookupInput(id)?.Key != expected.Key) return Task.FromResult(false);
             var current = Library.Details.GetValueOrDefault(id) ?? new();
             if (current.Online != expected.Details.Online) return Task.FromResult(false);
+            var now = clock.GetUtcNow();
+            bool hasTransientFailure = result.MetadataOutcome == LookupOutcome.Unavailable || result.LyricsOutcome == LookupOutcome.Unavailable;
+            var nextLookup = current.Lookup is { } prevLookup
+                ? prevLookup.WithNextAttempt(expected.Key, now, result.MetadataOutcome, result.LyricsOutcome)
+                : new SongLookupState(expected.Key, now, result.MetadataOutcome, result.LyricsOutcome)
+                {
+                    TransientFailureCount = hasTransientFailure ? 1 : 0
+                };
             var updated = current with
             {
                 Online = current.Online is null || current.Online.SourceUrl.Contains("lrclib.net", StringComparison.OrdinalIgnoreCase)
@@ -95,7 +103,7 @@ public sealed partial class MainViewModel
                 OnlineLyrics = current.LyricsManualOverride
                     ? current.OnlineLyrics
                     : current.OnlineLyrics ?? result.Lyrics,
-                Lookup = new(expected.Key, clock.GetUtcNow(), result.MetadataOutcome, result.LyricsOutcome)
+                Lookup = nextLookup
             };
             Library.Details[id] = updated;
             backgroundMetadataRevision++;
@@ -142,10 +150,17 @@ public sealed partial class MainViewModel
             var online = AddCredits(current.Online);
             var local = current.Online is null ? AddCredits(current.Local) : current.Local;
             var updated = current with { Online = online, Local = local };
+            var now = clock.GetUtcNow();
             string assetKey = SongAssetState.Identity(expected with { Details = updated });
-            updated = updated with { Assets = new(assetKey, clock.GetUtcNow(), unavailable)
-                { MissingArtwork = missingArtwork, CreditsCheckedAt = creditsCheckedAt
-                    ?? (current.Assets?.Key == assetKey ? current.Assets.CreditsCheckedAt : null) } };
+            var nextAssets = current.Assets is { } prevAssets
+                ? prevAssets.WithNextAttempt(assetKey, now, unavailable, missingArtwork, creditsCheckedAt)
+                : new SongAssetState(assetKey, now, unavailable)
+                {
+                    MissingArtwork = missingArtwork,
+                    CreditsCheckedAt = creditsCheckedAt,
+                    FailureCount = unavailable ? 1 : 0
+                };
+            updated = updated with { Assets = nextAssets };
             Library.Details[id] = updated;
             foreach (var profile in profiles) Library.ArtistProfiles[CachedArtistProfile.Key(profile.Identity)] = profile;
             backgroundMetadataRevision++;

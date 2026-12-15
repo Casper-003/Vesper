@@ -197,6 +197,7 @@ public sealed partial class MainWindow
         if (viewModel.Queue.Pending.Count > previousCount)
         {
             ShowQueueAdded(song, origin);
+            _ = PrefetchQueuedSongForegroundAsync(song, preloadFullCover: viewModel.Queue.Current is null && viewModel.Queue.Pending.Count == 1);
             MaybeScheduleQueuePreSeparation();
         }
     }
@@ -226,7 +227,6 @@ public sealed partial class MainWindow
     {
         if (closed || song.MetadataLoaded || song.MetadataLoading || !song.IsAvailable) return;
         song.MetadataLoading = true;
-        viewModel.BeginMetadataRead();
         bool entered = false;
         string? path = null;
         try
@@ -253,7 +253,6 @@ public sealed partial class MainWindow
             if (entered) metadataSlots.Release();
             song.MetadataLoading = false;
             explicitMetadataRequests.Remove(song.Song.Id);
-            viewModel.EndMetadataRead();
             if (!closed && path is not null && !song.MetadataLoaded && song.IsAvailable && !song.Song.Sources.Contains(path, StringComparer.OrdinalIgnoreCase))
             {
                 song.MetadataRetryAfter = default;

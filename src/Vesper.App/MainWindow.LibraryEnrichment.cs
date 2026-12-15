@@ -1,20 +1,127 @@
+using Microsoft.UI.Xaml;
 using Vesper.Core;
 
 namespace Vesper.App;
 
 public sealed partial class MainWindow
 {
+    internal const string OfflineModeBlockedMessage = "当前处于离线模式，请先在设置中关闭离线模式";
+
     private LibraryEnrichmentController? libraryEnrichment;
+    private volatile bool offlineMode;
+    private volatile bool preferOnlineArtworkOverLocal;
+    private readonly object onlineCancellationGate = new();
+    private CancellationTokenSource onlineNetworkCancellation = new();
+
+    internal bool IsOfflineMode => offlineMode;
+    internal bool IsPreferOnlineArtworkOverLocal => preferOnlineArtworkOverLocal;
+    internal event Action<bool>? OfflineModeChanged;
+
+    internal void ReportOfflineModeBlocked() => viewModel.ReportNotice(OfflineModeBlockedMessage);
+
+    private CancellationTokenSource CreateOnlineLinkedCancellation(CancellationToken token = default)
+    {
+        CancellationToken onlineToken;
+        lock (onlineCancellationGate) onlineToken = onlineNetworkCancellation.Token;
+        return token.CanBeCanceled && token != metadataCancellation.Token
+            ? CancellationTokenSource.CreateLinkedTokenSource(metadataCancellation.Token, onlineToken, token)
+            : CancellationTokenSource.CreateLinkedTokenSource(metadataCancellation.Token, onlineToken);
+    }
+
+    private void InitializeB1Preferences(ShellPreferences preferences)
+    {
+        offlineMode = preferences.OfflineMode;
+        preferOnlineArtworkOverLocal = preferences.PreferOnlineArtworkOverLocal;
+        OfflineModeSwitch.IsOn = offlineMode;
+        PreferOnlineArtworkSwitch.IsOn = preferOnlineArtworkOverLocal;
+        if (offlineMode)
+        {
+            lock (onlineCancellationGate) onlineNetworkCancellation.Cancel();
+        }
+    }
+
+    private void OnOfflineModeChanged(object sender, RoutedEventArgs e)
+    {
+        if (!ready || closed) return;
+        SetOfflineMode(OfflineModeSwitch.IsOn);
+        SavePreferences();
+    }
+
+    private void SetOfflineMode(bool offline)
+    {
+        if (offlineMode == offline) return;
+        offlineMode = offline;
+
+        CancellationTokenSource? toDispose = null;
+        lock (onlineCancellationGate)
+        {
+            if (offline)
+            {
+                onlineNetworkCancellation.Cancel();
+            }
+            else
+            {
+                toDispose = onlineNetworkCancellation;
+                onlineNetworkCancellation = new CancellationTokenSource();
+            }
+        }
+        toDispose?.Dispose();
+
+        if (offline)
+        {
+            libraryEnrichment?.SetOfflineMode(true);
+            CancelOnlineListCoverLoads();
+        }
+        else
+        {
+            ClearArtworkRetryCooldowns();
+            libraryEnrichment?.SetOfflineMode(false);
+            ScheduleViewportArtworkSweep();
+            RequestEntityRefresh(artistAssetsChanged: true);
+            if ((ContentFrame.Content as ShellPage)?.PageKey is { } pageKey
+                && pageContent.GetValueOrDefault(pageKey) is SongDetailsView detailsView
+                && detailsView.DataContext is LibrarySongItem currentSong)
+            {
+                _ = LoadDetailsAsync(currentSong);
+            }
+        }
+
+        OfflineModeChanged?.Invoke(offline);
+    }
+
+    private void OnPreferOnlineArtworkChanged(object sender, RoutedEventArgs e)
+    {
+        if (!ready || closed) return;
+        bool next = PreferOnlineArtworkSwitch.IsOn;
+        if (preferOnlineArtworkOverLocal == next) return;
+        preferOnlineArtworkOverLocal = next;
+        SavePreferences();
+        RefreshArtworkForLocalPriorityToggle();
+    }
 
     private void StartLibraryEnrichment()
     {
         if (closed || libraryEnrichment is not null || viewModel.ReadOnly) return;
+        if (!offlineMode)
+        {
+            CancellationTokenSource? stale = null;
+            lock (onlineCancellationGate)
+            {
+                if (onlineNetworkCancellation.IsCancellationRequested)
+                {
+                    stale = onlineNetworkCancellation;
+                    onlineNetworkCancellation = new CancellationTokenSource();
+                }
+            }
+            stale?.Dispose();
+        }
         _ = AutomaticLookup;
         artistProfileClient = new(lookupHttp, SongLookup);
         // M09 O0.4: 默认暂停后台整库 B 站 MV 爬虫（仅产外链且当前无法在应用内播放），保留代码待后续启用。
+        // M02 策略 C：后台静默预热采用低并发（2 路）并在前台活跃时主动让路。
         libraryEnrichment = new(viewModel, ReadBackgroundLocalMetadataAsync, LookupBackgroundMetadataAsync, DispatchEnrichmentAsync,
-            synchronizeAssets: SynchronizeLibraryAssetsAsync, onlineConcurrency: 4,
-            synchronizeVideo: null);
+            synchronizeAssets: SynchronizeLibraryAssetsAsync, onlineConcurrency: 2,
+            synchronizeVideo: null, initialOfflineMode: offlineMode);
         libraryEnrichment.StateChanged += OnLibraryEnrichmentStateChanged;
         libraryEnrichment.Start();
     }
@@ -48,7 +155,18 @@ public sealed partial class MainWindow
             if (read.Path is null) return null;
             if (!IsVideoFile(read.Path))
             {
-                try { await EnsureLocalEmbeddedThumbnailAsync(read.Path, token).ConfigureAwait(false); }
+                try
+                {
+                    string? thumbPath = await EnsureLocalEmbeddedThumbnailAsync(read.Path, token).ConfigureAwait(false);
+                    if (thumbPath is not null)
+                    {
+                        _ = DispatchEnrichmentAsync(() =>
+                        {
+                            if (!closed) QueueVisibleArtworkForSong(song.Id);
+                            return Task.CompletedTask;
+                        });
+                    }
+                }
                 catch (Exception) when (!token.IsCancellationRequested) { }
             }
             if (read.Metadata is not null) return new(read.Path, read.Metadata, read.Resolution);
@@ -69,17 +187,24 @@ public sealed partial class MainWindow
 
     private async Task<SongLookupResult> LookupBackgroundMetadataAsync(SongLookupInput input, CancellationToken token)
     {
-        // A slow online song cannot hold up the independent local-label lane.
-        await automaticLookupSlots.WaitAsync(token);
+        if (IsOfflineMode) throw new OperationCanceledException(token);
+        using var onlineLink = CreateOnlineLinkedCancellation(token);
+        var linkedToken = onlineLink.Token;
+
+        // Tier 2 silent prewarm yields immediately whenever Tier 1 foreground tasks are active.
+        await foregroundPriorityGate.WaitForForegroundIdleAsync(linkedToken, TimeSpan.FromMilliseconds(120)).ConfigureAwait(false);
+        await backgroundLookupSlots.WaitAsync(linkedToken).ConfigureAwait(false);
         try
         {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-            deadline.CancelAfter(TimeSpan.FromSeconds(60));
+            if (IsOfflineMode) throw new OperationCanceledException(linkedToken);
+            await foregroundPriorityGate.WaitForForegroundIdleAsync(linkedToken, TimeSpan.FromMilliseconds(80)).ConfigureAwait(false);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(linkedToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(45));
             try { return await AutomaticLookup.LookupAsync(input, deadline.Token); }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            catch (OperationCanceledException) when (!linkedToken.IsCancellationRequested && !IsOfflineMode)
             { return new(null, null, LookupOutcome.Unavailable, LookupOutcome.Unavailable); }
         }
-        finally { automaticLookupSlots.Release(); }
+        finally { backgroundLookupSlots.Release(); }
     }
 
     private int enrichmentStatusPending;
@@ -87,16 +212,18 @@ public sealed partial class MainWindow
     {
         if (Interlocked.Exchange(ref enrichmentStatusPending, 1) != 0) return;
         if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-    {
-        Interlocked.Exchange(ref enrichmentStatusPending, 0);
-        if (closed || libraryEnrichment is null) return;
-        var state = libraryEnrichment.State;
-        viewModel.SetEnrichmentActivity(state.IsBusy, state.Label, state.Tooltip);
-    })) Interlocked.Exchange(ref enrichmentStatusPending, 0);
+        {
+            Interlocked.Exchange(ref enrichmentStatusPending, 0);
+            if (closed || libraryEnrichment is null) return;
+            var state = libraryEnrichment.State;
+            // M01 B1: 常态后台联网预热与静默补图不进入左下角活动圆环，仅批量本地文件标签读取显式展示。
+            viewModel.SetEnrichmentActivity(state.IsExplicitLocalBusy, state.LocalLabel, state.LocalTooltip);
+        })) Interlocked.Exchange(ref enrichmentStatusPending, 0);
     }
 
     private void CloseLibraryEnrichment()
     {
+        lock (onlineCancellationGate) onlineNetworkCancellation.Cancel();
         if (libraryEnrichment is null) return;
         libraryEnrichment.StateChanged -= OnLibraryEnrichmentStateChanged;
         libraryEnrichment.Dispose();

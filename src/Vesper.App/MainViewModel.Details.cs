@@ -54,7 +54,12 @@ public sealed partial class MainViewModel
                 OnlineLyrics = current.LyricsManualOverride
                     ? current.OnlineLyrics
                     : ShouldReplaceLyrics(current.OnlineLyrics, result.Lyrics) ? result.Lyrics : current.OnlineLyrics,
-                Lookup = new(expected.Key, clock.GetUtcNow(), result.MetadataOutcome, result.LyricsOutcome)
+                Lookup = current.Lookup is { } prevLookup
+                    ? prevLookup.WithNextAttempt(expected.Key, clock.GetUtcNow(), result.MetadataOutcome, result.LyricsOutcome)
+                    : new SongLookupState(expected.Key, clock.GetUtcNow(), result.MetadataOutcome, result.LyricsOutcome)
+                    {
+                        TransientFailureCount = (result.MetadataOutcome == LookupOutcome.Unavailable || result.LyricsOutcome == LookupOutcome.Unavailable) ? 1 : 0
+                    }
             } : current,
         (current, previous, updated) => current with
         {
