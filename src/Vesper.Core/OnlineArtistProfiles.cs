@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -13,6 +14,12 @@ public sealed record ArtistProfile(string Name, string Description, string Image
     public bool IsGroupLike => ArtistType is "Group" or "Orchestra" or "Choir";
     public bool IsSoloLike => ArtistType is "Person" or "Character";
 }
+
+public sealed record ArtistProfileResolution(
+    MusicExternalId? Identity,
+    ArtistProfile? Profile,
+    bool IsUnavailable,
+    bool UsedOverseasFallback);
 
 /// <summary>Fetch a known artist's profile without guessing identities from a display name.</summary>
 public sealed class ArtistProfileClient(HttpClient client, MusicBrainzClient musicBrainz)
@@ -71,6 +78,27 @@ public sealed class ArtistProfileClient(HttpClient client, MusicBrainzClient mus
         "CeVIO", "SynthesizerV", "Utaite", "OtherVocalist", "OtherIndividual"
     };
 
+    public static int ProviderPriority(string provider) => provider.Trim().ToLowerInvariant() switch
+    {
+        "netease" => 0,
+        "deezer" => 1,
+        "vocadb" => 2,
+        "musicbrainz" => 3,
+        _ => 4
+    };
+
+    public static bool IsDomesticProvider(string provider) =>
+        string.Equals(provider.Trim(), "netease", StringComparison.OrdinalIgnoreCase);
+
+    public static IReadOnlyList<MusicExternalId> OrderIdentitiesFastFirst(IEnumerable<MusicExternalId> identities) =>
+        identities
+            .Where(id => string.Equals(id.Kind, "artist", StringComparison.OrdinalIgnoreCase))
+            .Distinct()
+            .OrderBy(id => ProviderPriority(id.Provider))
+            .ThenBy(id => id.Provider, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(id => id.Value, StringComparer.Ordinal)
+            .ToArray();
+
     public Task<ArtistProfile?> GetAsync(MusicExternalId identity, CancellationToken token = default) =>
         GetAsync(identity, null, token);
 
@@ -86,6 +114,159 @@ public sealed class ArtistProfileClient(HttpClient client, MusicBrainzClient mus
             "vocadb" when long.TryParse(identity.Value, out long id) && id > 0 => GetVocaDbAsync(id, excludedImageUrls, token),
             _ => Task.FromResult<ArtistProfile?>(null)
         };
+    }
+
+    /// <summary>
+    /// Domestic fast-source-first artist resolution with hit-and-stop.
+    /// Queries Netease first (known ID or exact name); only calls overseas slow sources
+    /// (Deezer / VocaDB / MusicBrainz / Wikidata / Wikimedia Commons) on demand when
+    /// image, artist solo/group type, or high-res group banner is missing.
+    /// </summary>
+    public async Task<ArtistProfileResolution> ResolveFastFirstAsync(
+        IEnumerable<MusicExternalId> identities,
+        string? artistName = null,
+        IReadOnlyCollection<string>? excludedImageUrls = null,
+        bool needArtistTypeOrBannerFallback = false,
+        CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        var ordered = OrderIdentitiesFastFirst(identities);
+        var domesticIds = ordered.Where(id => IsDomesticProvider(id.Provider)).ToArray();
+        var overseasIds = ordered.Where(id => !IsDomesticProvider(id.Provider)).ToArray();
+
+        string targetName = artistName?.Trim() ?? "";
+        string targetKey = targetName.Length > 0 ? NormalizeExactKey(targetName) : "";
+
+        MusicExternalId? bestId = null;
+        ArtistProfile? bestProfile = null;
+        bool hadTransientError = false;
+        bool usedOverseas = false;
+
+        bool IsSatisfied(ArtistProfile? profile) =>
+            profile is { ImageUrl.Length: > 0 }
+            && (!needArtistTypeOrBannerFallback || profile.ArtistType.Length > 0);
+
+        ArtistProfile MergeProfiles(ArtistProfile primary, ArtistProfile secondary)
+        {
+            bool adoptSecondaryImage = primary.ImageUrl.Length == 0
+                || (needArtistTypeOrBannerFallback && primary.ArtistType.Length == 0
+                    && secondary.IsGroupLike && secondary.ImageUrl.Length > 0);
+            return primary with
+            {
+                Description = primary.Description.Length > 0 ? primary.Description : secondary.Description,
+                ImageUrl = adoptSecondaryImage ? secondary.ImageUrl : primary.ImageUrl,
+                ImageSourceUrl = adoptSecondaryImage ? secondary.ImageSourceUrl : primary.ImageSourceUrl,
+                LogoUrl = primary.LogoUrl.Length > 0 ? primary.LogoUrl : secondary.LogoUrl,
+                LogoSourceUrl = primary.LogoSourceUrl.Length > 0 ? primary.LogoSourceUrl : secondary.LogoSourceUrl,
+                LogoLookupComplete = primary.LogoLookupComplete || secondary.LogoLookupComplete,
+                ArtistType = primary.ArtistType.Length > 0 ? primary.ArtistType : secondary.ArtistType
+            };
+        }
+
+        // 1. Domestic fast source: Netease known IDs first.
+        foreach (var id in domesticIds)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                var profile = await GetAsync(id, excludedImageUrls, token).ConfigureAwait(false);
+                if (profile is not null)
+                {
+                    bestId ??= id;
+                    bestProfile = bestProfile is null ? profile : MergeProfiles(bestProfile, profile);
+                    if (IsSatisfied(bestProfile))
+                        return new(bestId, bestProfile, IsUnavailable: false, UsedOverseasFallback: false);
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch (Exception) { hadTransientError = true; }
+        }
+
+        // 2. Domestic fast source: Netease exact-name discovery when domestic IDs missed or lacked image.
+        if (!IsSatisfied(bestProfile) && targetKey.Length > 0 && bestProfile?.ImageUrl.Length is null or 0)
+        {
+            try
+            {
+                var found = await SearchNeteaseArtistAsync(targetName, targetKey, excludedImageUrls, token).ConfigureAwait(false);
+                if (found is { } hit)
+                {
+                    bestId = bestProfile is null || hit.Profile.ImageUrl.Length > 0 ? hit.Identity : bestId;
+                    bestProfile = bestProfile is null ? hit.Profile : MergeProfiles(bestProfile, hit.Profile);
+                    if (IsSatisfied(bestProfile))
+                        return new(bestId, bestProfile, IsUnavailable: false, UsedOverseasFallback: false);
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch (Exception) { hadTransientError = true; }
+        }
+
+        // 3. Overseas slow fallback: known IDs (Deezer -> VocaDB -> MusicBrainz/Wikidata/Commons).
+        foreach (var id in overseasIds)
+        {
+            token.ThrowIfCancellationRequested();
+            usedOverseas = true;
+            try
+            {
+                var profile = await GetAsync(id, excludedImageUrls, token).ConfigureAwait(false);
+                if (profile is not null)
+                {
+                    if (bestProfile is null)
+                    {
+                        bestId = id;
+                        bestProfile = profile;
+                    }
+                    else
+                    {
+                        bestProfile = MergeProfiles(bestProfile, profile);
+                        if (bestId is null) bestId = id;
+                    }
+                    if (IsSatisfied(bestProfile))
+                        return new(bestId, bestProfile, IsUnavailable: false, UsedOverseasFallback: true);
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch (Exception) { hadTransientError = true; }
+        }
+
+        // 4. Overseas exact-name fallback (VocaDB -> Deezer) only when image is still missing.
+        if (!IsSatisfied(bestProfile) && targetKey.Length > 0 && bestProfile?.ImageUrl.Length is null or 0)
+        {
+            usedOverseas = true;
+            try
+            {
+                var voca = await SearchVocaDbArtistAsync(targetName, targetKey, excludedImageUrls, token).ConfigureAwait(false);
+                if (voca is { } hit)
+                {
+                    bestId = bestProfile is null || hit.Profile.ImageUrl.Length > 0 ? hit.Identity : bestId;
+                    bestProfile = bestProfile is null ? hit.Profile : MergeProfiles(bestProfile, hit.Profile);
+                    if (IsSatisfied(bestProfile))
+                        return new(bestId, bestProfile, IsUnavailable: false, UsedOverseasFallback: true);
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch (Exception) { hadTransientError = true; }
+
+            if (!IsSatisfied(bestProfile))
+            {
+                try
+                {
+                    var deezer = await SearchDeezerArtistAsync(targetName, targetKey, excludedImageUrls, token).ConfigureAwait(false);
+                    if (deezer is { } hit)
+                    {
+                        bestId = bestProfile is null || hit.Profile.ImageUrl.Length > 0 ? hit.Identity : bestId;
+                        bestProfile = bestProfile is null ? hit.Profile : MergeProfiles(bestProfile, hit.Profile);
+                        if (IsSatisfied(bestProfile))
+                            return new(bestId, bestProfile, IsUnavailable: false, UsedOverseasFallback: true);
+                    }
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                catch (Exception) { hadTransientError = true; }
+            }
+        }
+
+        if (bestProfile is not null)
+            return new(bestId, bestProfile, IsUnavailable: false, UsedOverseasFallback: usedOverseas);
+        return new(null, null, IsUnavailable: hadTransientError, UsedOverseasFallback: usedOverseas);
     }
 
     public async Task<(MusicExternalId Identity, ArtistProfile Profile)?> DiscoverByNameAsync(
@@ -133,8 +314,17 @@ public sealed class ArtistProfileClient(HttpClient client, MusicBrainzClient mus
 
     private async Task<ArtistProfile?> GetMusicBrainzAsync(string id, IReadOnlyCollection<string>? excludedImageUrls, CancellationToken token)
     {
-        using var artist = await musicBrainz.GetAsync($"artist/{id}?fmt=json&inc=url-rels", token).ConfigureAwait(false);
-        var entry = artist.RootElement;
+        JsonDocument artist;
+        try
+        {
+            artist = await musicBrainz.GetAsync($"artist/{id}?fmt=json&inc=url-rels", token).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+        {
+            return null;
+        }
+        using var artistDoc = artist;
+        var entry = artistDoc.RootElement;
         if (!string.Equals(MusicBrainzClient.Text(entry, "id"), id, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("艺人资料身份不一致。");
         string name = Limit(MusicBrainzClient.Text(entry, "name"), 512);
@@ -331,9 +521,9 @@ public sealed class ArtistProfileClient(HttpClient client, MusicBrainzClient mus
 
     private async Task<ArtistProfile?> GetDeezerAsync(long id, IReadOnlyCollection<string>? excludedImageUrls, CancellationToken token)
     {
-        using var json = await GetJsonAsync("https://api.deezer.com/artist/" + id, token).ConfigureAwait(false);
+        using var json = await TryGetJsonAsync("https://api.deezer.com/artist/" + id, token).ConfigureAwait(false);
+        if (json is null) return null;
         var entry = json.RootElement;
-        if (entry.TryGetProperty("error", out _)) throw new HttpRequestException("艺人资料服务暂不可用。");
         if (!entry.TryGetProperty("id", out var returnedId) || !returnedId.TryGetInt64(out long actual) || actual != id)
             throw new InvalidDataException("艺人资料身份不一致。");
         string name = Limit(MusicBrainzClient.Text(entry, "name"), 512);
@@ -349,9 +539,13 @@ public sealed class ArtistProfileClient(HttpClient client, MusicBrainzClient mus
 
     private async Task<ArtistProfile?> GetNeteaseAsync(long id, IReadOnlyCollection<string>? excludedImageUrls, CancellationToken token)
     {
-        using var json = await GetJsonAsync($"https://music.163.com/api/v1/artist/{id}", token).ConfigureAwait(false);
-        if (json.RootElement.TryGetProperty("code", out var codeProp) && codeProp.TryGetInt32(out int code) && code != 200)
-            throw new HttpRequestException("网易云艺人服务暂不可用。");
+        using var json = await TryGetJsonAsync($"https://music.163.com/api/v1/artist/{id}", token).ConfigureAwait(false);
+        if (json is null) return null;
+        if (json.RootElement.TryGetProperty("code", out var codeProp) && codeProp.TryGetInt32(out int code))
+        {
+            if (code == 404) return null;
+            if (code != 200) throw new HttpRequestException("网易云艺人服务暂不可用。");
+        }
         if (!json.RootElement.TryGetProperty("artist", out var entry) || entry.ValueKind != JsonValueKind.Object)
             return null;
         if (entry.TryGetProperty("id", out var idProp) && idProp.TryGetInt64(out long actual) && actual != id)
@@ -376,7 +570,8 @@ public sealed class ArtistProfileClient(HttpClient client, MusicBrainzClient mus
 
     private async Task<ArtistProfile?> GetVocaDbAsync(long id, IReadOnlyCollection<string>? excludedImageUrls, CancellationToken token)
     {
-        using var json = await GetJsonAsync($"https://vocadb.net/api/artists/{id}?fields=MainPicture,Description", token).ConfigureAwait(false);
+        using var json = await TryGetJsonAsync($"https://vocadb.net/api/artists/{id}?fields=MainPicture,Description", token).ConfigureAwait(false);
+        if (json is null) return null;
         var entry = json.RootElement;
         if (entry.TryGetProperty("id", out var idProp) && idProp.TryGetInt64(out long actual) && actual != id)
             throw new InvalidDataException("艺人资料身份不一致。");
@@ -551,18 +746,36 @@ public sealed class ArtistProfileClient(HttpClient client, MusicBrainzClient mus
         return ("", "", 0, 0);
     }
 
-    private async Task<JsonDocument> GetJsonAsync(string url, CancellationToken token)
+    private async Task<JsonDocument?> TryGetJsonAsync(string url, CancellationToken token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        if (request.RequestUri?.Host.Equals("music.163.com", StringComparison.OrdinalIgnoreCase) == true)
-            request.Headers.Referrer = new("https://music.163.com/");
+        bool isNetease = request.RequestUri?.Host.Equals("music.163.com", StringComparison.OrdinalIgnoreCase) == true;
+        if (isNetease) request.Headers.Referrer = new("https://music.163.com/");
         request.Headers.UserAgent.ParseAdd("Vesper/0.1 (+https://github.com/Casper-003/Vesper)");
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(isNetease ? TimeSpan.FromSeconds(8) : TimeSpan.FromSeconds(12));
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+            return null;
         response.EnsureSuccessStatusCode();
-        var json = await ReadJsonAsync(response, token).ConfigureAwait(false);
-        if (json.RootElement.TryGetProperty("error", out _))
-        { json.Dispose(); throw new HttpRequestException("艺人资料服务暂不可用。"); }
+        var json = await ReadJsonAsync(response, timeout.Token).ConfigureAwait(false);
+        if (json.RootElement.TryGetProperty("error", out var error))
+        {
+            bool deezerMissing = error.ValueKind == JsonValueKind.Object
+                && error.TryGetProperty("code", out var errCode)
+                && errCode.TryGetInt32(out int code)
+                && code == 800;
+            json.Dispose();
+            if (deezerMissing) return null;
+            throw new HttpRequestException("艺人资料服务暂不可用。");
+        }
         return json;
+    }
+
+    private async Task<JsonDocument> GetJsonAsync(string url, CancellationToken token)
+    {
+        var json = await TryGetJsonAsync(url, token).ConfigureAwait(false);
+        return json ?? throw new HttpRequestException("艺人资料不存在。", null, HttpStatusCode.NotFound);
     }
 
     internal static async Task<JsonDocument> ReadJsonAsync(HttpResponseMessage response, CancellationToken token)

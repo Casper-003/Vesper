@@ -15,22 +15,38 @@ public sealed partial class MainWindow
 
     private async Task<LibraryEnrichmentOutcome> SynchronizeLibraryAssetsAsync(LibraryEnrichmentTicket ticket, string sourceKey)
     {
+        if (IsOfflineMode) return LibraryEnrichmentOutcome.Completed;
         SongLookupInput? input = null;
-        bool Current() => !closed && ticket.IsCurrent && viewModel.GetEnrichmentSourceKey(ticket.SongId) == sourceKey;
+        string? localAudioPath = null;
+        bool Current() => !closed && !IsOfflineMode && ticket.IsCurrent && viewModel.GetEnrichmentSourceKey(ticket.SongId) == sourceKey;
         await DispatchEnrichmentAsync(() =>
         {
             if (Current() && viewModel.GetLookupInput(ticket.SongId) is { } current
-                && ticket.Key.StartsWith(sourceKey + "\n" + current.Key + "\n", StringComparison.Ordinal)) input = current;
+                && ticket.Key.StartsWith(sourceKey + "\n" + current.Key + "\n", StringComparison.Ordinal))
+            {
+                input = current;
+                var song = viewModel.FindSong(ticket.SongId);
+                if (song is { IsAvailable: true })
+                    localAudioPath = song.Song.Sources.FirstOrDefault(path => !IsVideoFile(path));
+            }
             return Task.CompletedTask;
         }).ConfigureAwait(false);
-        if (input is null) return LibraryEnrichmentOutcome.Completed;
+        if (input is null || IsOfflineMode) return LibraryEnrichmentOutcome.Completed;
         var token = ticket.CancellationToken;
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(60));
+        using var onlineLink = CreateOnlineLinkedCancellation(token);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(onlineLink.Token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(45));
         var now = DateTimeOffset.UtcNow;
         bool due = input.Details.Assets?.ShouldRefresh(SongAssetState.Identity(input), now) != false;
-        if (!due && input.Details.Assets is { } savedState && (savedState.Unavailable || savedState.MissingArtwork))
-            return LibraryEnrichmentOutcome.Retry;
+        if (!due && input.Details.Assets is { } savedState)
+        {
+            if (savedState.Unavailable) return LibraryEnrichmentOutcome.Retry;
+            if (savedState.MissingArtwork) return LibraryEnrichmentOutcome.DeterministicMissing;
+        }
+
+        // Tier 2 silent prewarm yields whenever Tier 1 foreground tasks are active.
+        await foregroundPriorityGate.WaitForForegroundIdleAsync(deadline.Token, TimeSpan.FromMilliseconds(120)).ConfigureAwait(false);
+
         bool failed = false;
         bool missingArtwork = false;
         bool coverReady = false;
@@ -42,48 +58,78 @@ public sealed partial class MainWindow
         var metadata = input.Details.Effective("");
         try
         {
-            // 1. Prioritize album cover + 128px thumbnail and wake any visible row immediately.
-            if (metadata.CoverUrl.Length > 0)
+            // 1. Local-first cover check: when local embedded cover exists and PreferOnlineArtworkOverLocal is OFF,
+            // extract/persist 128px local thumbnail and skip downloading online cover artwork.
+            bool usedLocalEmbeddedCover = false;
+            if (!preferOnlineArtworkOverLocal && !string.IsNullOrWhiteSpace(localAudioPath))
+            {
+                try
+                {
+                    string? localThumb = await EnsureLocalEmbeddedThumbnailAsync(localAudioPath, deadline.Token).ConfigureAwait(false);
+                    if (localThumb is not null)
+                    {
+                        usedLocalEmbeddedCover = true;
+                        coverReady = true;
+                    }
+                }
+                catch (OperationCanceledException) when (deadline.IsCancellationRequested) { throw; }
+                catch (Exception) { }
+            }
+
+            if (!usedLocalEmbeddedCover && metadata.CoverUrl.Length > 0 && !IsOfflineMode)
             {
                 string cover = metadata.CoverUrl;
                 if (cover.EndsWith("/front-500", StringComparison.Ordinal))
                 {
                     var thumbUri = NormalizeThumbnailUri(new Uri(cover));
-                    try
-                    {
-                        string cachedPath = await artworkCache.GetAsync(new Uri(cover[..^3] + "1200"),
-                            ArtworkDownloadPriority.Background, deadline.Token).ConfigureAwait(false);
-                        await EnsureDiskThumbnailFromFileAsync(cachedPath, artworkCache.GetThumbnailCachePath(thumbUri), deadline.Token).ConfigureAwait(false);
-                        coverReady = true;
-                    }
-                    catch (Exception) when (!token.IsCancellationRequested)
+                    var largeUri = new Uri(cover[..^3] + "1200");
+                    if (artworkCache.IsKnownMissing(largeUri))
                     {
                         coverReady = await CacheCoverWithThumbnailAsync(cover);
                     }
+                    else
+                    {
+                        try
+                        {
+                            string cachedPath = await artworkCache.GetAsync(largeUri,
+                                ArtworkDownloadPriority.Background, deadline.Token).ConfigureAwait(false);
+                            await EnsureDiskThumbnailFromFileAsync(cachedPath, artworkCache.GetThumbnailCachePath(thumbUri), deadline.Token).ConfigureAwait(false);
+                            coverReady = true;
+                        }
+                        catch (Exception) when (!onlineLink.IsCancellationRequested && !IsOfflineMode)
+                        {
+                            coverReady = await CacheCoverWithThumbnailAsync(cover);
+                        }
+                    }
                 }
                 else coverReady = await CacheCoverWithThumbnailAsync(cover);
-
-                if (coverReady)
-                {
-                    await DispatchEnrichmentAsync(() =>
-                    {
-                        if (Current()) QueueVisibleArtworkForSong(ticket.SongId);
-                        return Task.CompletedTask;
-                    }).ConfigureAwait(false);
-                }
             }
 
-            // 2. Fetch performer artist profiles and portraits/logos.
+            if (coverReady)
+            {
+                await DispatchEnrichmentAsync(() =>
+                {
+                    if (Current()) QueueVisibleArtworkForSong(ticket.SongId);
+                    return Task.CompletedTask;
+                }).ConfigureAwait(false);
+            }
+
+            // 2. Yield to foreground, then fetch performer artist profiles (domestic fast sources first) and portraits/logos.
+            await foregroundPriorityGate.WaitForForegroundIdleAsync(deadline.Token, TimeSpan.FromMilliseconds(100)).ConfigureAwait(false);
             var handledArtists = new HashSet<MusicExternalId>();
-            var primaryIdentities = metadata.ArtistCredits.SelectMany(credit => credit.ExternalIds ?? [])
-                .Concat(metadata.ExternalIds.Where(id => id.Kind == "artist")).Where(id => id.Kind == "artist").Distinct().ToArray();
+            var primaryIdentities = ArtistProfileClient.OrderIdentitiesFastFirst(
+                metadata.ArtistCredits.SelectMany(credit => credit.ExternalIds ?? [])
+                    .Concat(metadata.ExternalIds.Where(id => id.Kind == "artist"))
+                    .Where(id => id.Kind == "artist")
+                    .Distinct()).ToArray();
             foreach (var identity in primaryIdentities)
             {
                 handledArtists.Add(identity);
                 await SyncArtistIdentityAsync(identity);
             }
 
-            // 3. Fetch MusicBrainz recording credits (composers/lyricists) and any new artist profiles.
+            // 3. Yield to foreground, then fetch MusicBrainz recording credits (composers/lyricists) when due.
+            await foregroundPriorityGate.WaitForForegroundIdleAsync(deadline.Token, TimeSpan.FromMilliseconds(100)).ConfigureAwait(false);
             if (due && (creditsCheckedAt is null || now - creditsCheckedAt >= TimeSpan.FromDays(30))
                 && metadata.ExternalIds.FirstOrDefault(id => id.Provider == "musicbrainz" && id.Kind == "recording") is { } recording)
             {
@@ -93,15 +139,24 @@ public sealed partial class MainWindow
                         .Where(credit => credit.Role != "performer"));
                     creditsCheckedAt = now;
                 }
-                catch (Exception) when (!token.IsCancellationRequested) { failed = true; }
+                catch (OperationCanceledException) when (onlineLink.IsCancellationRequested || IsOfflineMode) { throw; }
+                catch (Exception) when (!onlineLink.IsCancellationRequested && !IsOfflineMode) { failed = true; }
             }
-            var creditIdentities = credits.SelectMany(credit => credit.ExternalIds ?? [])
-                .Where(id => id.Kind == "artist" && handledArtists.Add(id)).Distinct().ToArray();
+            var creditIdentities = ArtistProfileClient.OrderIdentitiesFastFirst(
+                credits.SelectMany(credit => credit.ExternalIds ?? [])
+                    .Where(id => id.Kind == "artist" && handledArtists.Add(id))
+                    .Distinct()).ToArray();
             foreach (var identity in creditIdentities)
                 await SyncArtistIdentityAsync(identity);
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested) { failed = true; }
+        catch (OperationCanceledException) when (onlineLink.IsCancellationRequested || IsOfflineMode)
+        {
+            if (token.IsCancellationRequested) throw;
+            return LibraryEnrichmentOutcome.Completed;
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested && !IsOfflineMode) { failed = true; }
         token.ThrowIfCancellationRequested();
+        if (IsOfflineMode) return LibraryEnrichmentOutcome.Completed;
         bool published = false;
         bool writeNeeded = due || profiles.Count > 0 || failed || missingArtwork;
         // Timestamp-only cached hits require no model write or UI notification.
@@ -123,11 +178,14 @@ public sealed partial class MainWindow
                 }
                 return Task.CompletedTask;
             }).ConfigureAwait(false);
-        return failed || missingArtwork || writeNeeded && !published ? LibraryEnrichmentOutcome.Retry : LibraryEnrichmentOutcome.Completed;
+        if (failed || (writeNeeded && !published)) return LibraryEnrichmentOutcome.Retry;
+        if (missingArtwork) return LibraryEnrichmentOutcome.DeterministicMissing;
+        return LibraryEnrichmentOutcome.Completed;
 
         async Task SyncArtistIdentityAsync(MusicExternalId identity)
         {
-            token.ThrowIfCancellationRequested();
+            deadline.Token.ThrowIfCancellationRequested();
+            if (IsOfflineMode) return;
             var saved = viewModel.GetCachedArtistProfile(identity);
             if (saved is null || saved.ShouldRefresh(now))
             {
@@ -136,10 +194,12 @@ public sealed partial class MainWindow
                     var profile = await artistProfileClient!.GetAsync(identity, deadline.Token).ConfigureAwait(false);
                     saved = new(identity, profile, now) { ImageLookupVersion = CachedArtistProfile.CurrentImageLookupVersion };
                 }
-                catch (Exception) when (!token.IsCancellationRequested)
+                catch (OperationCanceledException) when (onlineLink.IsCancellationRequested || IsOfflineMode) { throw; }
+                catch (Exception) when (!onlineLink.IsCancellationRequested && !IsOfflineMode)
                 {
-                    saved = new(identity, saved?.Profile, now, Unavailable: true)
-                    { ImageLookupVersion = CachedArtistProfile.CurrentImageLookupVersion };
+                    saved = saved is not null
+                        ? saved.WithNextAttempt(saved.Profile, now, unavailable: true)
+                        : new(identity, null, now, Unavailable: true) { ImageLookupVersion = CachedArtistProfile.CurrentImageLookupVersion, FailureCount = 1 };
                 }
                 profiles.Add(saved);
             }
@@ -152,7 +212,8 @@ public sealed partial class MainWindow
 
         async Task<bool> CacheCoverWithThumbnailAsync(string value)
         {
-            if (!Uri.TryCreate(value, UriKind.Absolute, out var url) || !ArtworkDiskCache.IsAllowed(url)) return false;
+            if (IsOfflineMode || !Uri.TryCreate(value, UriKind.Absolute, out var url) || !ArtworkDiskCache.IsAllowed(url)) return false;
+            if (artworkCache.IsKnownMissing(url)) { missingArtwork = true; return false; }
             try
             {
                 string cachedPath = await artworkCache.GetAsync(url, ArtworkDownloadPriority.Background, deadline.Token).ConfigureAwait(false);
@@ -161,17 +222,20 @@ public sealed partial class MainWindow
             }
             catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Gone)
             { missingArtwork = true; }
-            catch (Exception) when (!token.IsCancellationRequested) { failed = true; }
+            catch (OperationCanceledException) when (onlineLink.IsCancellationRequested || IsOfflineMode) { throw; }
+            catch (Exception) when (!onlineLink.IsCancellationRequested && !IsOfflineMode) { failed = true; }
             return false;
         }
 
         async Task<bool> CacheImageAsync(string value)
         {
-            if (!Uri.TryCreate(value, UriKind.Absolute, out var url) || !ArtworkDiskCache.IsAllowed(url)) return false;
+            if (IsOfflineMode || !Uri.TryCreate(value, UriKind.Absolute, out var url) || !ArtworkDiskCache.IsAllowed(url)) return false;
+            if (artworkCache.IsKnownMissing(url)) { missingArtwork = true; return false; }
             try { await artworkCache.GetAsync(url, ArtworkDownloadPriority.Background, deadline.Token).ConfigureAwait(false); return true; }
             catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Gone)
             { missingArtwork = true; }
-            catch (Exception) when (!token.IsCancellationRequested) { failed = true; }
+            catch (OperationCanceledException) when (onlineLink.IsCancellationRequested || IsOfflineMode) { throw; }
+            catch (Exception) when (!onlineLink.IsCancellationRequested && !IsOfflineMode) { failed = true; }
             return false;
         }
     }

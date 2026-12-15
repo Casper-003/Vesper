@@ -190,7 +190,7 @@ public sealed partial class MainWindow
     {
         if (closed) return;
         RequestLibraryActivityStatus();
-        if (!viewModel.IsSearchIndexBuilding) RequestEntityRefresh();
+        if (!viewModel.IsSearchIndexBuilding) { RequestEntityRefresh(); ScheduleViewportArtworkSweep(); }
         if (composingSearch || (ContentFrame.Content as ShellPage)?.PageKey != "搜索"
             || string.IsNullOrWhiteSpace(searchText)) return;
         if (SearchResults.IsInteracting) { deferredSearchRefresh = true; return; }

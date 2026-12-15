@@ -152,9 +152,10 @@ public sealed partial class MainWindow
                 string path = Path.Combine(mediaDirectory, $"cover-probe-{i:D3}.mp4");
                 await File.WriteAllTextAsync(path, "Synthetic cover existence probe " + new string('x', i));
                 string id = $"artwork-runtime-{i:D3}";
-                var metadata = new SongMetadata($"Cover track {i:D3}", "Cached Artist", "Cached Album", Lyrics: "Cached lyrics");
-                // The library hero is index zero. Keep it unillustrated so its
-                // separate full-cover path cannot satisfy the list-only assertion.
+                string albumName = i is 0 or 2 ? $"Unillustrated Album {i}" : "Cached Album";
+                var metadata = new SongMetadata($"Cover track {i:D3}", "Cached Artist", albumName, Lyrics: "Cached lyrics");
+                // The library hero is index zero. Keep it and the late-cover probe in unillustrated
+                // albums so album-wide sharing or the hero path cannot satisfy the missing-URL check.
                 var details = new SongDetails(Local: metadata,
                     Online: i is 0 or 2 ? null : metadata with { CoverUrl = green.AbsoluteUri });
                 var input = new SongLookupInput(Path.GetFileName(path), details);

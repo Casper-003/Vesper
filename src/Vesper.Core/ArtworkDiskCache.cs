@@ -20,6 +20,7 @@ public sealed class ArtworkDiskCache(HttpClient client, string directory, TimePr
 {
     public const long MaximumBytes = 8 * 1024 * 1024;
     public const long DefaultMaxBytes = 512L * 1024 * 1024;
+    public static readonly TimeSpan MissingCacheCooldown = TimeSpan.FromDays(14);
     private const int BufferSize = 16 * 1024;
     private readonly DownloadGate downloadGate = new(foregroundConcurrency, backgroundConcurrency);
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
@@ -268,6 +269,44 @@ public sealed class ArtworkDiskCache(HttpClient client, string directory, TimePr
         catch (UnauthorizedAccessException) { return false; }
     }
 
+    public void ClearLocalThumbnailMissingMarker(string filePath, long fileLength, long modifiedUtcTicks)
+    {
+        DeleteBestEffort(GetLocalThumbnailMissingPath(filePath, fileLength, modifiedUtcTicks));
+    }
+
+    public bool IsKnownMissing(Uri url)
+    {
+        string path = GetCachePath(url);
+        if (IsCached(path)) return false;
+        string missing = path + ".missing";
+        try
+        {
+            if (!File.Exists(missing)) return false;
+            if (new FileInfo(missing).Length is > 0 and <= 64)
+            {
+                string[] fields = File.ReadAllText(missing).Split('|');
+                if (fields.Length == 2 && int.TryParse(fields[0], CultureInfo.InvariantCulture, out int status)
+                    && status is 404 or 410 && long.TryParse(fields[1], CultureInfo.InvariantCulture, out long seconds)
+                    && seconds >= DateTimeOffset.MinValue.ToUnixTimeSeconds() && seconds <= DateTimeOffset.MaxValue.ToUnixTimeSeconds())
+                {
+                    var checkedAt = DateTimeOffset.FromUnixTimeSeconds(seconds);
+                    var now = clock.GetUtcNow();
+                    if (checkedAt <= now && now - checkedAt < MissingCacheCooldown)
+                        return true;
+                }
+            }
+            DeleteBestEffort(missing);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return false;
+    }
+
+    public void ClearMissingMarker(Uri url)
+    {
+        DeleteBestEffort(GetCachePath(url) + ".missing");
+    }
+
     public async Task WriteFileAtomicallyAsync(string targetPath, byte[] bytes, CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
@@ -465,7 +504,7 @@ public sealed class ArtworkDiskCache(HttpClient client, string directory, TimePr
                 {
                     var checkedAt = DateTimeOffset.FromUnixTimeSeconds(seconds);
                     var now = clock.GetUtcNow();
-                    if (checkedAt <= now && now - checkedAt < TimeSpan.FromDays(1))
+                    if (checkedAt <= now && now - checkedAt < MissingCacheCooldown)
                         throw new HttpRequestException("Artwork is not available (cached).", null, (HttpStatusCode)status);
                 }
             }

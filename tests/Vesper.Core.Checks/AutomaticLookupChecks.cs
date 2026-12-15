@@ -125,9 +125,54 @@ internal static class AutomaticLookupChecks
             && model.GetLookupInput(row.Song.Id)!.ShouldLookup(DateTimeOffset.UtcNow),
             "自动缓存写入失败回退歌词和检查状态，下次仍可重试");
         var now = DateTimeOffset.UtcNow;
-        var retry = original with { Details = original.Details with { Lookup = new(original.Key, now, LookupOutcome.Unavailable, LookupOutcome.Unavailable) } };
-        check(!retry.ShouldLookup(now.AddSeconds(20)) && retry.ShouldLookup(now.AddMinutes(2)),
-            "服务失败后有重试间隔，不因前进后退反复轰炸接口");
+        var retry1 = original with { Details = original.Details with { Lookup = new(original.Key, now, LookupOutcome.Unavailable, LookupOutcome.Unavailable) { TransientFailureCount = 1 } } };
+        var retry2 = original with { Details = original.Details with { Lookup = retry1.Details.Lookup!.WithNextAttempt(original.Key, now, LookupOutcome.Unavailable, LookupOutcome.Unavailable) } };
+        var retryExhausted = original with { Details = original.Details with { Lookup = retry2.Details.Lookup!.WithNextAttempt(original.Key, now, LookupOutcome.Unavailable, LookupOutcome.Unavailable) } };
+        check(!retry1.ShouldLookup(now.AddSeconds(119)) && retry1.ShouldLookup(now.AddMinutes(2))
+            && !retry2.ShouldLookup(now.AddMinutes(9)) && retry2.ShouldLookup(now.AddMinutes(10))
+            && retryExhausted.Details.Lookup!.IsSessionRetryExhausted && !retryExhausted.ShouldLookup(now.AddHours(12)),
+            "瞬时服务故障按 2m -> 10m 指数退避，单轮会话最多重试 2 次后静默暂停，根治 1 分钟重试风暴");
+
+        var notFound = original with { Details = original.Details with { Lookup = new(original.Key, now, LookupOutcome.NotFound, LookupOutcome.NotFound) } };
+        var editedNotFound = notFound with { Details = notFound.Details with { Corrections = new("手动改名", "手动艺人", "", now) } };
+        check(notFound.Details.Lookup!.IsDeterministicMissing
+            && !notFound.ShouldLookup(now.AddDays(13).AddHours(23))
+            && notFound.ShouldLookup(now.AddDays(14))
+            && editedNotFound.ShouldLookup(now),
+            "确定性缺失（NotFound）立即进入 14 天持久长冷却，手动修改曲目资料可立即重新触发检索");
+
+        // Two-tier fast-source-first AutomaticSongLookup: domestic hit skips overseas; missing cover or lyrics triggers targeted overseas backfill
+        int overseasMetaCalls = 0, overseasLyricsCalls = 0;
+        var domesticHit = new SongMatch("netease:100", "200", "真的爱你", "Beyond", "BEYOND IV", "1989", "", CoverUrl: "https://p1.music.126.net/beyond.jpg");
+        var domesticLyric = new LyricsCandidate(100, "真的爱你", "Beyond", "BEYOND IV", 277, "", "[00:01.00]国内快源歌词", SourceUrl: "https://music.163.com/song?id=100");
+        var twoTierHit = new AutomaticSongLookup(
+            (_, _) => Task.FromResult<IReadOnlyList<SongMatch>>([domesticHit]),
+            (m, _) => Task.FromResult(new SongMetadata(m.Title, m.Artist, m.Album, Year: m.Year, SourceUrl: "https://music.163.com/song?id=100", CoverUrl: m.CoverUrl)),
+            (_, _) => Task.FromResult<IReadOnlyList<LyricsCandidate>>([domesticLyric]),
+            (_, _, _) => Task.FromResult<IReadOnlyList<LyricsCandidate>>([domesticLyric]),
+            (_, _, _) => { Interlocked.Increment(ref overseasMetaCalls); return Task.FromResult<IReadOnlyList<SongMatch>>([]); },
+            (_, _) => { Interlocked.Increment(ref overseasLyricsCalls); return Task.FromResult<IReadOnlyList<LyricsCandidate>>([]); });
+        var fastRes = await twoTierHit.LookupAsync(original);
+        check(fastRes.MetadataOutcome == LookupOutcome.Matched && fastRes.LyricsOutcome == LookupOutcome.Matched
+            && fastRes.Metadata?.CoverUrl == "https://p1.music.126.net/beyond.jpg"
+            && overseasMetaCalls == 0 && overseasLyricsCalls == 0,
+            "两层检索国内快源命中资料、封面与歌词即止，零海外请求");
+
+        var domesticNoCover = domesticHit with { CoverUrl = "" };
+        var overseasCoverMatch = new SongMatch("deezer:555", "1", "真的爱你", "Beyond", "BEYOND IV", "1989", "", CoverUrl: "https://cdn-images.dzcdn.net/beyond-xl.jpg");
+        var twoTierBackfill = new AutomaticSongLookup(
+            (_, _) => Task.FromResult<IReadOnlyList<SongMatch>>([domesticNoCover]),
+            (m, _) => Task.FromResult(new SongMetadata(m.Title, m.Artist, m.Album, Year: m.Year, SourceUrl: "https://music.163.com/song?id=100", CoverUrl: m.CoverUrl)),
+            (_, _) => Task.FromResult<IReadOnlyList<LyricsCandidate>>([]),
+            (_, _, _) => Task.FromResult<IReadOnlyList<LyricsCandidate>>([]),
+            (_, _, _) => { Interlocked.Increment(ref overseasMetaCalls); return Task.FromResult<IReadOnlyList<SongMatch>>([overseasCoverMatch]); },
+            (_, _) => { Interlocked.Increment(ref overseasLyricsCalls); return Task.FromResult<IReadOnlyList<LyricsCandidate>>([domesticLyric with { SourceUrl = "https://lrclib.net/api/get/100" }]); });
+        var backfillRes = await twoTierBackfill.LookupAsync(original);
+        check(backfillRes.Metadata?.CoverUrl == "https://cdn-images.dzcdn.net/beyond-xl.jpg"
+            && backfillRes.Metadata.SourceUrl.Contains("music.163.com")
+            && backfillRes.Lyrics?.SourceUrl.Contains("lrclib.net") == true
+            && overseasMetaCalls == 1 && overseasLyricsCalls == 1,
+            "国内快源缺失封面或歌词字段时按需调用海外源补齐对应字段，同时保留快源已确认资料");
     }
 
     private sealed class LyricsHandler : HttpMessageHandler

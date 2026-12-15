@@ -159,12 +159,65 @@ internal static class OnlineArtistProfileChecks
         try { await profiles.GetAsync(new("deezer", "artist", "42"), canceled.Token); }
         catch (OperationCanceledException) { stopped = true; }
         check(stopped, "后台艺人资料查询响应取消，不继续发出请求");
+
+        // Batch B: Domestic fast-source-first hit-and-stop, on-demand overseas fallback, and 404/800 deterministic missing
+        var orderedIds = ArtistProfileClient.OrderIdentitiesFastFirst([
+            new("musicbrainz", "artist", ArtistId),
+            new("deezer", "artist", "42"),
+            new("vocadb", "artist", "144555"),
+            new("netease", "artist", "12487174")
+        ]);
+        check(orderedIds.Select(id => id.Provider).SequenceEqual(["netease", "deezer", "vocadb", "musicbrainz"]),
+            "艺人外部身份按国内快源优先（网易云 > Deezer > VocaDB > MusicBrainz）排序");
+
+        int beforeFastHit = handler.Requests.Count;
+        var fastResolved = await profiles.ResolveFastFirstAsync(
+            [new("musicbrainz", "artist", ArtistId), new("netease", "artist", "12487174")],
+            artistName: "HOYO-MiX",
+            needArtistTypeOrBannerFallback: true);
+        var fastRequests = handler.Requests.Skip(beforeFastHit).ToArray();
+        check(!fastResolved.IsUnavailable && !fastResolved.UsedOverseasFallback
+            && fastResolved.Profile is { Name: "HOYO-MiX", ArtistType: "Group", ImageUrl: "https://p1.music.126.net/hoyomix-banner.jpg" }
+            && fastRequests.All(uri => uri.Host == "music.163.com"),
+            "艺人资料国内快源网易云命中头像与团体类型即止，不发任何海外 MusicBrainz/Wikidata/Commons 请求");
+
+        // Netease hit lacks ArtistType: fast mode stops immediately; banner/type fallback enriches from MusicBrainz on demand
+        int beforeNoTypeFast = handler.Requests.Count;
+        var noTypeFast = await profiles.ResolveFastFirstAsync(
+            [new("musicbrainz", "artist", ArtistId), new("netease", "artist", "9999")],
+            artistName: "星尘样本",
+            needArtistTypeOrBannerFallback: false);
+        check(!noTypeFast.UsedOverseasFallback && noTypeFast.Profile is { ImageUrl: "https://p1.music.126.net/notype.jpg", ArtistType: "" }
+            && handler.Requests.Skip(beforeNoTypeFast).All(uri => uri.Host == "music.163.com"),
+            "后台快车道仅需头像时网易云有图即止，不因缺团体类型额外等待海外源");
+
+        handler.ArtistTypeField = "Group";
+        int beforeTypeFallback = handler.Requests.Count;
+        var enrichedWithType = await profiles.ResolveFastFirstAsync(
+            [new("musicbrainz", "artist", ArtistId), new("netease", "artist", "9999")],
+            artistName: "星尘样本",
+            needArtistTypeOrBannerFallback: true);
+        handler.ArtistTypeField = "";
+        check(enrichedWithType.UsedOverseasFallback
+            && enrichedWithType.Profile is { ArtistType: "Group", IsGroupLike: true }
+            && handler.Requests.Skip(beforeTypeFallback).Any(uri => uri.Host == "musicbrainz.org"),
+            "艺人页需要补判团体/个人类型或横栏合照时，网易云缺失该字段才按需顺延调用海外源补齐");
+
+        // Deterministic 404 / Deezer code 800 returns null (missing), never throws transient Unavailable
+        handler.NotFoundArtist = true;
+        var missingMb = await profiles.GetAsync(new("musicbrainz", "artist", ArtistId));
+        var missingDeezer = await profiles.GetAsync(new("deezer", "artist", "42"));
+        var resolvedMissing = await profiles.ResolveFastFirstAsync([new("deezer", "artist", "42"), new("musicbrainz", "artist", ArtistId)]);
+        handler.NotFoundArtist = false;
+        check(missingMb is null && missingDeezer is null
+            && resolvedMissing is { Profile: null, IsUnavailable: false },
+            "艺人接口返回 HTTP 404 或 Deezer 800 无数据时识别为确定性缺失，不误判为瞬时网络故障");
     }
 
     private sealed class Handler : HttpMessageHandler
     {
         public List<Uri> Requests { get; } = [];
-        public bool MismatchedIdentity, Oversized, NoThumbnail, FailRecording, WithLogo, UseLinkedDeezer;
+        public bool MismatchedIdentity, Oversized, NoThumbnail, FailRecording, WithLogo, UseLinkedDeezer, NotFoundArtist;
         public string ThumbnailHost = "upload.wikimedia.org";
         public string? LinkedDeezerUrl;
         public string ArtistTypeField = "";
@@ -172,6 +225,11 @@ internal static class OnlineArtistProfileChecks
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var uri = request.RequestUri!; Requests.Add(uri);
+            if (NotFoundArtist && uri.Host == "musicbrainz.org")
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            if (NotFoundArtist && uri.Host == "api.deezer.com")
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = new StringContent("""{"error":{"type":"DataException","message":"no data","code":800}}""", Encoding.UTF8, "application/json") });
             if (FailRecording && uri.AbsolutePath.Contains("/recording/"))
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
             string wikidataJson = """{"entities":{"Q123":{"descriptions":{"en":{"value":"English description"},"zh-hans":{"value":"中文简介"}},"claims":{"P18":[{"rank":"deprecated","mainsnak":{"snaktype":"value","datavalue":{"value":"Deprecated.jpg"}}},{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":"Live_concert_stage.jpg"}}},{"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":"Singer_portrait.jpg"}}},{"rank":"preferred","mainsnak":{"snaktype":"value","datavalue":{"value":"Preferred.jpg"}}}]}}}}""";
@@ -197,6 +255,7 @@ internal static class OnlineArtistProfileChecks
                         : """{"code":200,"result":{"artists":[]}}""",
                 "music.163.com" when uri.AbsolutePath.Contains("/v1/artist/12487174") => """{"code":200,"artist":{"id":12487174,"name":"HOYO-MiX","briefDesc":"HOYO-MiX，原创音乐团队。","picUrl":"http://p1.music.126.net/hoyomix-banner.jpg","img1v1Url":"http://p1.music.126.net/hoyomix-sq.jpg"}}""",
                 "music.163.com" when uri.AbsolutePath.Contains("/v1/artist/61230613") => """{"code":200,"artist":{"id":61230613,"name":"東京真中","briefDesc":"日本独立音乐人。","picUrl":"https://p1.music.126.net/manaka.jpg","img1v1Url":"https://p1.music.126.net/manaka-sq.jpg"}}""",
+                "music.163.com" when uri.AbsolutePath.Contains("/v1/artist/9999") => """{"code":200,"artist":{"id":9999,"name":"星尘样本","briefDesc":"","picUrl":"https://p1.music.126.net/notype.jpg"}}""",
                 "vocadb.net" when uri.AbsolutePath.Contains("/api/artists/144555") => """{"id":144555,"name":"東京真中","artistType":"Producer","description":"Vocaloid P","mainPicture":{"urlOriginal":"https://static.vocadb.net/img/Artist/mainOrig/144555-11.jpg","urlThumb":"https://static.vocadb.net/img/Artist/mainThumb/144555-11.jpg"}}""",
                 "vocadb.net" => Uri.UnescapeDataString(uri.Query).Contains("東京真中")
                     ? """{"items":[{"id":144555,"name":"東京真中","artistType":"Producer","description":"Vocaloid P","mainPicture":{"urlOriginal":"https://static.vocadb.net/img/Artist/mainOrig/144555-11.jpg"}}]}"""

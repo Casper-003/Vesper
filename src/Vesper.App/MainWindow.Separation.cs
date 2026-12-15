@@ -1113,8 +1113,7 @@ public sealed partial class MainWindow
         await Task.Run(() => artworkCache.ClearAll());
         if (closed) return;
 
-        sharedThumbnailLru.Clear();
-        sharedThumbnailMap.Clear();
+        OnArtworkDiskCacheCleared();
         RefreshSettingsCacheAndModelUi();
     }
 }

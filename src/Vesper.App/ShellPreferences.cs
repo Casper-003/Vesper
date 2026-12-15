@@ -24,5 +24,7 @@ public sealed record ShellPreferences(bool PaneOpen = true, bool SystemAccent = 
     int ArtworkCacheLimitMb = 512,
     string SeparationPlaybackPolicy = "AlwaysGpu",
     bool ShowSingingQueueShortcut = true,
+    bool OfflineMode = false,
+    bool PreferOnlineArtworkOverLocal = false,
     bool AutoCheckUpdates = true,
     string IgnoredUpdateVersion = "");

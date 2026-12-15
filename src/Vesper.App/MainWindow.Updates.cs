@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Reflection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Vesper.Core;
@@ -13,8 +12,6 @@ public sealed partial class MainWindow
     private string ignoredUpdateVersion = "";
     private bool syncingUpdateSettings;
     private bool updateApplyInProgress;
-    private Action? unsubscribeOfflineModeForUpdates;
-    private Func<bool> readOfflineModeForUpdates = static () => false;
 
     private void InitializeUpdates(ShellPreferences preferences)
     {
@@ -31,24 +28,22 @@ public sealed partial class MainWindow
             syncingUpdateSettings = false;
         }
 
-        readOfflineModeForUpdates = ResolveOfflineModeGetterForUpdates();
         updateCoordinator = new AppUpdateCoordinator(
-            isOfflineModeProvider: () => readOfflineModeForUpdates(),
+            isOfflineModeProvider: () => IsOfflineMode,
             isAutoCheckEnabledProvider: () => autoCheckUpdates,
             getIgnoredVersionProvider: () => ignoredUpdateVersion);
 
         updateCoordinator.StateChanged += OnUpdateCoordinatorStateChanged;
         updateCoordinator.DownloadStateChanged += OnUpdateDownloadStateChanged;
         updateCoordinator.PackageReadyToApply += OnUpdatePackageReadyToApply;
-        unsubscribeOfflineModeForUpdates = SubscribeOfflineModeChangedForUpdates(OnOfflineModeChangedForUpdates);
+        OfflineModeChanged += OnOfflineModeChangedForUpdates;
 
         SettingsUpdateVersionText.Text = $"当前版本：{updateCoordinator.FormatVersionBadge()}";
         RefreshUpdateUi();
 
         Closed += (_, _) =>
         {
-            unsubscribeOfflineModeForUpdates?.Invoke();
-            unsubscribeOfflineModeForUpdates = null;
+            OfflineModeChanged -= OnOfflineModeChangedForUpdates;
             if (updateCoordinator is { } coord)
             {
                 coord.StateChanged -= OnUpdateCoordinatorStateChanged;
@@ -592,30 +587,5 @@ public sealed partial class MainWindow
         {
             viewModel.ReportProblem($"无法打开浏览器：{ex.Message}");
         }
-    }
-
-    private Func<bool> ResolveOfflineModeGetterForUpdates()
-    {
-        var prop = typeof(MainWindow).GetProperty(
-            "IsOfflineMode",
-            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-        if (prop?.PropertyType == typeof(bool))
-            return () => prop.GetValue(this) is true;
-
-        return static () => false;
-    }
-
-    private Action? SubscribeOfflineModeChangedForUpdates(Action<bool> handler)
-    {
-        var ev = typeof(MainWindow).GetEvent(
-            "OfflineModeChanged",
-            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-        if (ev?.EventHandlerType == typeof(Action<bool>))
-        {
-            ev.AddEventHandler(this, handler);
-            return () => ev.RemoveEventHandler(this, handler);
-        }
-
-        return null;
     }
 }

@@ -22,7 +22,7 @@ public sealed class LrcLibClient(HttpClient client)
 {
     private static readonly SemaphoreSlim gate = new(1, 1);
     private static DateTimeOffset nextRequest;
-    private static DateTimeOffset retryAfter;
+    private DateTimeOffset retryAfter;
 
     public async Task<IReadOnlyList<LyricsCandidate>> SearchAsync(string title, CancellationToken token = default)
     {

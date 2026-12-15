@@ -22,20 +22,23 @@ public sealed partial class AdditionalSongSources
         return result;
     }
 
-    private async Task<IReadOnlyList<LyricsCandidate>> SearchKugou(string title, string artistHint, CancellationToken token)
+    private async Task<IReadOnlyList<LyricsCandidate>> SearchKugou(string title, string artistHint, CancellationToken token, bool useNeteaseHint = true)
     {
         string artist = artistHint;
         double duration = 0;
-        try
+        if (useNeteaseHint)
         {
-            var entries = await Entries(title, token);
-            var group = entries.Where(entry => artistHint.Length == 0 || SongNameMatching.SameArtist(entry.Match.Artist, artistHint))
-                .GroupBy(entry => SongNameMatching.Normalize(entry.Match.Artist)).OrderByDescending(group => group.Count()).FirstOrDefault();
-            var entry = group?.GroupBy(item => Math.Round(item.Duration / 5)).OrderByDescending(items => items.Count()).First().First();
-            if (entry is not null) { artist = entry.Match.Artist; duration = entry.Duration; }
+            try
+            {
+                var entries = await Entries(title, token);
+                var group = entries.Where(entry => artistHint.Length == 0 || SongNameMatching.SameArtist(entry.Match.Artist, artistHint))
+                    .GroupBy(entry => SongNameMatching.Normalize(entry.Match.Artist)).OrderByDescending(group => group.Count()).FirstOrDefault();
+                var entry = group?.GroupBy(item => Math.Round(item.Duration / 5)).OrderByDescending(items => items.Count()).First().First();
+                if (entry is not null) { artist = entry.Match.Artist; duration = entry.Duration; }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException
+                || ex is OperationCanceledException && !token.IsCancellationRequested) { }
         }
-        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException
-            || ex is OperationCanceledException && !token.IsCancellationRequested) { }
         token.ThrowIfCancellationRequested();
         string query = artist.Length > 0 ? artist + " - " + title : title;
         string durationQuery = duration > 0 ? "&duration=" + (long)(duration * 1000) : "";

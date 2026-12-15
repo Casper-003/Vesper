@@ -150,7 +150,7 @@ public sealed partial class MainWindow
 
         var visibleSongs = new List<LibrarySongItem>();
         var prefetchSongs = new List<LibrarySongItem>();
-        var activeKeys = new HashSet<string>(StringComparer.Ordinal);
+        var graceKeys = new HashSet<string>(StringComparer.Ordinal);
         var priorityIds = new List<string>();
 
         static LibrarySongItem? SongAt(ListView target, int index) => target.Items[index] switch
@@ -167,8 +167,8 @@ public sealed partial class MainWindow
             if (visible) visibleSongs.Add(song);
             else prefetchSongs.Add(song);
             if (TryGetNormalizedThumbnailKey(song, out string thumbKey, out _, out _))
-                activeKeys.Add(thumbKey);
-            if (!song.MetadataLoaded || song.CoverUrl.Length == 0 || !HasCachedThumbnailOnDisk(song))
+                graceKeys.Add(thumbKey);
+            if (!song.MetadataLoaded || (!IsOfflineMode && (song.CoverUrl.Length == 0 || !HasCachedThumbnailOnDisk(song))))
                 priorityIds.Add(song.Song.Id);
         }
 
@@ -176,7 +176,23 @@ public sealed partial class MainWindow
         for (int index = last + 1; index <= windowEnd; index++) CollectIndex(index, visible: false);
         for (int index = first - 1; index >= windowStart; index--) CollectIndex(index, visible: false);
 
-        CancelOffscreenListCoverLoads(activeKeys);
+        // Keep a wider grace hysteresis band around the prefetch window so slight scrolling
+        // does not prematurely abort nearly-finished cover downloads or local reads.
+        int visibleSpan = Math.Max(8, last - first + 1);
+        int graceStart = Math.Max(0, windowStart - Math.Clamp(visibleSpan, 8, 20));
+        int graceEnd = Math.Min(list.Items.Count - 1, windowEnd + Math.Clamp(visibleSpan * 2, 12, 28));
+        for (int index = graceStart; index < windowStart; index++)
+        {
+            if (SongAt(list, index) is { } song && TryGetNormalizedThumbnailKey(song, out string thumbKey, out _, out _))
+                graceKeys.Add(thumbKey);
+        }
+        for (int index = windowEnd + 1; index <= graceEnd; index++)
+        {
+            if (SongAt(list, index) is { } song && TryGetNormalizedThumbnailKey(song, out string thumbKey, out _, out _))
+                graceKeys.Add(thumbKey);
+        }
+
+        CancelOffscreenListCoverLoads(graceKeys);
 
         if (priorityIds.Count > 0 && !priorityIds.SequenceEqual(lastPrioritizedViewportIds))
         {
@@ -190,7 +206,13 @@ public sealed partial class MainWindow
                 _ = LoadSongMetadataAsync(song, visibleOnly: true);
             if (song.ListCover is null)
             {
-                if (!TryAssignCachedThumbnail(song)) _ = LoadListCoverAsync(song);
+                if (!TryAssignCachedThumbnail(song))
+                {
+                    if (TryGetNormalizedThumbnailKey(song, out _, out _, out _))
+                        _ = LoadListCoverAsync(song);
+                    else if (song.MetadataLoaded)
+                        QueueViewportForegroundLookup(song);
+                }
             }
             else TouchCachedThumbnail(song);
         }

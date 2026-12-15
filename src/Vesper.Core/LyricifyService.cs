@@ -171,17 +171,21 @@ public static class LyricifyService
         var qqTask = SearchQQMusicAsync(metadata, cleanTitle, artist, durationSeconds, token);
         var neteaseTask = SearchNeteaseAsync(metadata, cleanTitle, artist, durationSeconds, token);
         var kugouTask = SearchKugouAsync(cleanTitle, artist, durationSeconds, token);
-        var fallbackTask = fallbackSources is null
-            ? Task.FromResult<IReadOnlyList<LyricsCandidate>>([])
-            : SearchFallbackAsync(fallbackSources, cleanTitle, artist, token);
 
-        await Task.WhenAll(qqTask, neteaseTask, kugouTask, fallbackTask).ConfigureAwait(false);
+        await Task.WhenAll(qqTask, neteaseTask, kugouTask).ConfigureAwait(false);
 
         var merged = new List<LyricsCandidate>();
         merged.AddRange(await qqTask.ConfigureAwait(false));
         merged.AddRange(await neteaseTask.ConfigureAwait(false));
         merged.AddRange(await kugouTask.ConfigureAwait(false));
-        merged.AddRange(await fallbackTask.ConfigureAwait(false));
+
+        bool hasDomesticSyncedHit = merged.Any(c =>
+            SongNameMatching.Same(c.Title, cleanTitle)
+            && (string.IsNullOrWhiteSpace(artist) || SongNameMatching.SameArtist(c.Artist, artist))
+            && (c.HasWordSync || !string.IsNullOrWhiteSpace(c.SyncedLyrics)));
+
+        if (fallbackSources is not null && !hasDomesticSyncedHit)
+            merged.AddRange(await SearchFallbackAsync(fallbackSources, cleanTitle, artist, token).ConfigureAwait(false));
 
         return DeduplicateAndRank(merged, cleanTitle, artist, durationSeconds);
     }

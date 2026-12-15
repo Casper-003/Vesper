@@ -116,6 +116,8 @@ public sealed class LibrarySongItem(Song song) : INotifyPropertyChanged
         Notify(nameof(DetailCover));
         if ((previous is null) != (DetailCover is null)) { Notify(nameof(HasDetailCover)); Notify(nameof(HasNoDetailCover)); }
     }
+    internal void InvalidateRenderedArtwork() => InvalidateArtwork();
+
     private void InvalidateArtwork()
     {
         var previous = ListCover;

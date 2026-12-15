@@ -58,6 +58,7 @@ public sealed partial class MainWindow : Window
         InitializeQueuePresentation(preferences);
         InitializeSearchPresentation();
         viewModel.HideUnavailable = preferences.HideUnavailable;
+        InitializeB1Preferences(preferences);
         string backdropMode = NormalizeBackdropMode(preferences.WindowBackdrop);
         BackdropAuto.IsChecked = backdropMode == "Auto";
         BackdropAcrylic.IsChecked = backdropMode == "Acrylic";
@@ -390,6 +391,8 @@ public sealed partial class MainWindow : Window
                 ArtworkCacheLimitMb: artworkCacheLimitMb,
                 SeparationPlaybackPolicy: SeparationPlaybackPolicies.ToStorageName(separationCoordinator?.PlaybackPolicy ?? SeparationPlaybackPolicies.Default),
                 ShowSingingQueueShortcut: SingingShortcutQueueCheck.IsChecked == true,
+                OfflineMode: offlineMode,
+                PreferOnlineArtworkOverLocal: preferOnlineArtworkOverLocal,
                 AutoCheckUpdates: autoCheckUpdates,
                 IgnoredUpdateVersion: ignoredUpdateVersion)));
             File.Move(temporary, preferencesPath, overwrite: true);
