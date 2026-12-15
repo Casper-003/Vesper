@@ -7,7 +7,8 @@ public enum BackgroundTaskKind
     PreSeparation = 2,
     CacheMigration = 3,
     MetadataEnrichment = 4,
-    LibraryScan = 5
+    LibraryScan = 5,
+    AppUpdateDownload = 6
 }
 
 public enum BackgroundTaskStatus
@@ -63,6 +64,7 @@ public sealed class BackgroundActivityHistory
 
     public static bool IsImportantTaskKind(BackgroundTaskKind kind) =>
         kind is BackgroundTaskKind.ModelDownload
+            or BackgroundTaskKind.AppUpdateDownload
             or BackgroundTaskKind.ManualSeparation
             or BackgroundTaskKind.PreSeparation
             or BackgroundTaskKind.CacheMigration;
@@ -97,10 +99,22 @@ public sealed class BackgroundActivityHistory
 
 public static class BackgroundActivityPlanner
 {
+    public static int GetPriority(BackgroundTaskKind kind) => kind switch
+    {
+        BackgroundTaskKind.ModelDownload => 0,
+        BackgroundTaskKind.AppUpdateDownload => 1,
+        BackgroundTaskKind.ManualSeparation => 2,
+        BackgroundTaskKind.PreSeparation => 3,
+        BackgroundTaskKind.CacheMigration => 4,
+        BackgroundTaskKind.MetadataEnrichment => 5,
+        BackgroundTaskKind.LibraryScan => 6,
+        _ => 10
+    };
+
     public static IReadOnlyList<BackgroundTaskEntry> SortActiveTasks(IEnumerable<BackgroundTaskEntry> tasks) =>
         tasks
             .Where(t => t.IsActive)
-            .OrderBy(t => (int)t.Kind)
+            .OrderBy(t => GetPriority(t.Kind))
             .ThenBy(t => t.Status == BackgroundTaskStatus.Running ? 0 : 1)
             .ThenBy(t => t.OrderHint)
             .ThenBy(t => t.Id, StringComparer.Ordinal)

@@ -140,6 +140,7 @@ public sealed class ActivityTaskRowModel : INotifyPropertyChanged
     public string KindTag => entry.Kind switch
     {
         BackgroundTaskKind.ModelDownload => "模型下载",
+        BackgroundTaskKind.AppUpdateDownload => "应用更新",
         BackgroundTaskKind.ManualSeparation => "AI 分离",
         BackgroundTaskKind.PreSeparation => "后台预分离",
         BackgroundTaskKind.CacheMigration => "缓存迁移",
@@ -157,6 +158,7 @@ public sealed class ActivityTaskRowModel : INotifyPropertyChanged
         _ => entry.Kind switch
         {
             BackgroundTaskKind.ModelDownload => "\uE896",
+            BackgroundTaskKind.AppUpdateDownload => "\uE896",
             BackgroundTaskKind.ManualSeparation or BackgroundTaskKind.PreSeparation => "\uE9F5",
             BackgroundTaskKind.CacheMigration => "\uE8DE",
             BackgroundTaskKind.MetadataEnrichment => "\uE774",

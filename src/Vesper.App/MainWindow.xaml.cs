@@ -74,6 +74,7 @@ public sealed partial class MainWindow : Window
         InitializePreview();
         InitializeSinging(preferences);
         InitializeSeparation(preferences);
+        InitializeUpdates(preferences);
         savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume, monitoring.ReverbPreset, monitoring.ReverbIntensity,
             monitoring.HowlingProtectionEnabled, monitoring.PreferredInputId, monitoring.PreferredOutputId, monitoring.SelectedMode);
         SyncPlaybackVolumes(force: true);
@@ -192,6 +193,7 @@ public sealed partial class MainWindow : Window
             {
                 StartLibraryEnrichment();
                 StartStartupArtworkWarmup();
+                StartUpdateChecksAfterLoad();
             }
             if (!closed && Environment.GetEnvironmentVariable("VESPER_PREVIEW_PAGE") is "曲库" or "收藏" &&
                 Navigation.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(item =>
@@ -387,7 +389,9 @@ public sealed partial class MainWindow : Window
                 SeparatedCacheDirectory: customSeparatedCacheDirectory,
                 ArtworkCacheLimitMb: artworkCacheLimitMb,
                 SeparationPlaybackPolicy: SeparationPlaybackPolicies.ToStorageName(separationCoordinator?.PlaybackPolicy ?? SeparationPlaybackPolicies.Default),
-                ShowSingingQueueShortcut: SingingShortcutQueueCheck.IsChecked == true)));
+                ShowSingingQueueShortcut: SingingShortcutQueueCheck.IsChecked == true,
+                AutoCheckUpdates: autoCheckUpdates,
+                IgnoredUpdateVersion: ignoredUpdateVersion)));
             File.Move(temporary, preferencesPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -433,6 +437,7 @@ public sealed partial class MainWindow : Window
             _ = monitoring.EnsureDevicesLoadedAsync();
             UpdateSettingsAudioDiagnostics();
             RefreshSettingsCacheAndModelUi();
+            RefreshUpdateSettingsUi();
         }
         else
         {

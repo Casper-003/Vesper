@@ -176,6 +176,22 @@ public sealed partial class MainWindow
             }
         }
 
+        if (GetActiveAppUpdateDownload() is { } updateDl)
+        {
+            bool verifying = updateDl.Stage == AppUpdateDownloadStage.Verifying;
+            tasks.Add(new BackgroundTaskEntry(
+                Id: AppUpdateDownloadTaskId,
+                Kind: BackgroundTaskKind.AppUpdateDownload,
+                Status: BackgroundTaskStatus.Running,
+                ShortLabel: verifying ? "校验更新" : "下载更新",
+                Title: $"应用更新 {updateDl.VersionTag}",
+                Detail: string.IsNullOrWhiteSpace(updateDl.StatusText) ? "正在下载更新…" : updateDl.StatusText,
+                Progress01: updateDl.Progress01,
+                CanCancel: !verifying,
+                CanOpenModelManager: false,
+                CanRetry: false));
+        }
+
         if (cacheMigrationBusy)
         {
             var mig = cacheMigrationProgress;
@@ -364,6 +380,47 @@ public sealed partial class MainWindow
             UpdatedAt: DateTimeOffset.UtcNow));
     }
 
+    private void RecordAppUpdateDownloadActivity(AppUpdateDownloadProgress progress)
+    {
+        if (progress.IsActive)
+        {
+            activityHistory.RemoveById(AppUpdateDownloadTaskId);
+            return;
+        }
+
+        if (progress.Stage is not (AppUpdateDownloadStage.ReadyToInstall or AppUpdateDownloadStage.Canceled or AppUpdateDownloadStage.Failed))
+            return;
+
+        var status = progress.Stage switch
+        {
+            AppUpdateDownloadStage.ReadyToInstall => BackgroundTaskStatus.Completed,
+            AppUpdateDownloadStage.Canceled => BackgroundTaskStatus.Canceled,
+            _ => BackgroundTaskStatus.Failed
+        };
+
+        string detail = !string.IsNullOrWhiteSpace(progress.StatusText)
+            ? progress.StatusText
+            : status switch
+            {
+                BackgroundTaskStatus.Completed => "安装包已通过 SHA-256 校验",
+                BackgroundTaskStatus.Canceled => "已取消下载更新",
+                _ => string.IsNullOrWhiteSpace(progress.ErrorMessage) ? "更新下载失败" : progress.ErrorMessage
+            };
+
+        activityHistory.Record(new BackgroundTaskEntry(
+            Id: AppUpdateDownloadTaskId,
+            Kind: BackgroundTaskKind.AppUpdateDownload,
+            Status: status,
+            ShortLabel: "应用更新",
+            Title: $"应用更新 {progress.VersionTag}",
+            Detail: detail,
+            Progress01: null,
+            CanCancel: false,
+            CanOpenModelManager: false,
+            CanRetry: status is BackgroundTaskStatus.Canceled or BackgroundTaskStatus.Failed,
+            UpdatedAt: DateTimeOffset.UtcNow));
+    }
+
     private void RecordCacheMigrationActivity(bool succeeded, string detail)
     {
         activityHistory.Record(new BackgroundTaskEntry(
@@ -387,6 +444,8 @@ public sealed partial class MainWindow
 
         if (row.Kind == BackgroundTaskKind.ModelDownload && !string.IsNullOrWhiteSpace(row.ModelId))
             CancelStandaloneModelDownload(row.ModelId);
+        else if (row.Kind == BackgroundTaskKind.AppUpdateDownload)
+            CancelAppUpdateDownload();
         else if (row.Kind is BackgroundTaskKind.ManualSeparation or BackgroundTaskKind.PreSeparation && !string.IsNullOrWhiteSpace(row.SongId))
             CancelSongAiSeparation(row.SongId);
 
@@ -397,6 +456,14 @@ public sealed partial class MainWindow
     {
         if (closed || sender is not FrameworkElement { DataContext: ActivityTaskRowModel row }) return;
         if (!row.CanRetry) return;
+
+        if (row.Kind == BackgroundTaskKind.AppUpdateDownload)
+        {
+            activityHistory.RemoveById(row.Id);
+            RetryAppUpdateDownload();
+            RefreshBackgroundActivity();
+            return;
+        }
 
         if (row.Kind == BackgroundTaskKind.ModelDownload && !string.IsNullOrWhiteSpace(row.ModelId))
         {
@@ -449,4 +516,5 @@ public sealed partial class MainWindow
     private static string ModelDownloadTaskId(string modelId) => $"model-dl:{modelId.Trim().ToLowerInvariant()}";
     private static string SeparationTaskId(string songId) => $"sep:{songId}";
     private const string CacheMigrationTaskId = "cache-migration";
+    private const string AppUpdateDownloadTaskId = "app-update-download";
 }

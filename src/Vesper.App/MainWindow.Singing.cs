@@ -426,6 +426,7 @@ public sealed partial class MainWindow
         Root.UpdateLayout(); singingView.SetActive(true);
         singingView.SetSeparationWaitWindowActive(windowActive && !IsWindowMinimizedOrHidden);
         UpdateSeparationReadyBanner();
+        OnFullscreenSingingVisibilityChangedForUpdates();
         RefreshSinging();
     }
 
@@ -456,6 +457,7 @@ public sealed partial class MainWindow
                 singingView.ResetTransition();
                 singingView.Visibility = Visibility.Collapsed;
                 UpdateSeparationReadyBanner();
+                OnFullscreenSingingVisibilityChangedForUpdates();
                 RefreshSinging();
                 if ((ContentFrame.Content as ShellPage)?.PageKey == "首页") HomeSections.Focus(FocusState.Programmatic);
                 else if (singingPanelOpen) SingingStagePlayButton.Focus(FocusState.Programmatic);
