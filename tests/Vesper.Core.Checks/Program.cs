@@ -192,6 +192,7 @@ try
     await BackgroundVideoChecks.RunAsync(root, Check);
     await BackgroundVideoQueueChecks.RunAsync(root, Check);
     await AlbumArtworkChecks.RunAsync(root, Check);
+    await EmbeddedAudioArtworkChecks.RunAsync(root, Check);
     await LibraryEnrichmentChecks.RunAsync(Check);
     await EnrichmentModelChecks.RunAsync(root, Check);
     await SongAssetStateChecks.RunAsync(root, Check);

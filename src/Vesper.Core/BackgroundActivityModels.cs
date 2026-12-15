@@ -7,7 +7,11 @@ public enum BackgroundTaskKind
     PreSeparation = 2,
     CacheMigration = 3,
     MetadataEnrichment = 4,
-    LibraryScan = 5
+    LibraryScan = 5,
+    AppUpdateDownload = 6,
+    LocalTagRead = 7,
+    ExplicitRefresh = 8,
+    SilentPrewarm = 9
 }
 
 public enum BackgroundTaskStatus
@@ -35,7 +39,12 @@ public sealed record BackgroundTaskEntry(
     int OrderHint = 0,
     DateTimeOffset UpdatedAt = default)
 {
+    /// <summary>When true, task stays hidden from the bottom-left activity ring and flyout.</summary>
+    public bool IsSilent { get; init; }
+    /// <summary>Optional target version string for AppUpdateDownload tasks.</summary>
+    public string? UpdateVersion { get; init; }
     public bool IsActive => Status is BackgroundTaskStatus.Running or BackgroundTaskStatus.Queued;
+    public bool IsVisibleInIndicator => !IsSilent && BackgroundActivityPlanner.IsExplicitTaskKind(Kind);
     public bool IsDeterminate => Progress01.HasValue;
     public double ProgressPercent => Progress01.HasValue ? Math.Clamp(Progress01.Value, 0.0, 1.0) * 100.0 : 0.0;
     public int RoundedPercent => Progress01.HasValue ? (int)Math.Round(Math.Clamp(Progress01.Value, 0.0, 1.0) * 100.0) : 0;
@@ -63,13 +72,14 @@ public sealed class BackgroundActivityHistory
 
     public static bool IsImportantTaskKind(BackgroundTaskKind kind) =>
         kind is BackgroundTaskKind.ModelDownload
+            or BackgroundTaskKind.AppUpdateDownload
             or BackgroundTaskKind.ManualSeparation
             or BackgroundTaskKind.PreSeparation
             or BackgroundTaskKind.CacheMigration;
 
     public bool Record(BackgroundTaskEntry entry)
     {
-        if (entry.IsActive || !IsImportantTaskKind(entry.Kind))
+        if (entry.IsActive || !entry.IsVisibleInIndicator || !IsImportantTaskKind(entry.Kind))
             return false;
 
         entries.RemoveAll(existing => string.Equals(existing.Id, entry.Id, StringComparison.Ordinal));
@@ -97,10 +107,39 @@ public sealed class BackgroundActivityHistory
 
 public static class BackgroundActivityPlanner
 {
+    public static bool IsExplicitTaskKind(BackgroundTaskKind kind) =>
+        kind != BackgroundTaskKind.SilentPrewarm;
+
+    public static int GetPriority(BackgroundTaskKind kind) => kind switch
+    {
+        BackgroundTaskKind.ModelDownload => 0,
+        BackgroundTaskKind.AppUpdateDownload => 1,
+        BackgroundTaskKind.ManualSeparation => 2,
+        BackgroundTaskKind.PreSeparation => 3,
+        BackgroundTaskKind.CacheMigration => 4,
+        BackgroundTaskKind.ExplicitRefresh => 5,
+        BackgroundTaskKind.LocalTagRead => 6,
+        BackgroundTaskKind.MetadataEnrichment => 7,
+        BackgroundTaskKind.LibraryScan => 8,
+        BackgroundTaskKind.SilentPrewarm => 99,
+        _ => 100
+    };
+
+    /// <summary>Returns active explicit/core tasks visible in the bottom-left indicator and flyout, sorted by priority.</summary>
     public static IReadOnlyList<BackgroundTaskEntry> SortActiveTasks(IEnumerable<BackgroundTaskEntry> tasks) =>
         tasks
+            .Where(t => t.IsActive && t.IsVisibleInIndicator)
+            .OrderBy(t => GetPriority(t.Kind))
+            .ThenBy(t => t.Status == BackgroundTaskStatus.Running ? 0 : 1)
+            .ThenBy(t => t.OrderHint)
+            .ThenBy(t => t.Id, StringComparer.Ordinal)
+            .ToArray();
+
+    /// <summary>Returns all active tasks including silent background prewarm tasks (for diagnostics/telemetry only).</summary>
+    public static IReadOnlyList<BackgroundTaskEntry> SortAllActiveTasks(IEnumerable<BackgroundTaskEntry> tasks) =>
+        tasks
             .Where(t => t.IsActive)
-            .OrderBy(t => (int)t.Kind)
+            .OrderBy(t => GetPriority(t.Kind))
             .ThenBy(t => t.Status == BackgroundTaskStatus.Running ? 0 : 1)
             .ThenBy(t => t.OrderHint)
             .ThenBy(t => t.Id, StringComparer.Ordinal)
@@ -113,10 +152,10 @@ public static class BackgroundActivityPlanner
         string problem)
     {
         string glyph = hasProblem ? "\uE7BA" : "\uE73E";
+        var sorted = SortActiveTasks(activeTasks);
 
-        if (activeTasks.Count > 0)
+        if (sorted.Count > 0)
         {
-            var sorted = SortActiveTasks(activeTasks);
             var primary = sorted[0];
             int extra = sorted.Count - 1;
 

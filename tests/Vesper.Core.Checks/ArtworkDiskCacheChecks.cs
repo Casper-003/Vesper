@@ -232,22 +232,31 @@ internal static class ArtworkDiskCacheChecks
                 catch (HttpRequestException ex) { return ex.StatusCode == status; }
             }
             bool firstMissing = await MissingAsync(cache);
-            clock.Advance(TimeSpan.FromHours(23));
+            clock.Advance(TimeSpan.FromDays(13) + TimeSpan.FromHours(23));
             bool repeatedMissing = await MissingAsync(new ArtworkDiskCache(client, directory, clock));
-            check(firstMissing && repeatedMissing && requests == 1 && !Directory.EnumerateFiles(directory, "*.tmp").Any(),
-                $"图片{(int)status}结果持久缓存一天，新缓存实例重复请求保持原状态且不再次联网");
+            check(firstMissing && repeatedMissing && cache.IsKnownMissing(url) && requests == 1 && !Directory.EnumerateFiles(directory, "*.tmp").Any(),
+                $"图片{(int)status}确定性缺失持久缓存14天，新缓存实例重复请求保持原状态且不再次联网");
             clock.Advance(TimeSpan.FromHours(1));
             bool expiredMissing = await MissingAsync(cache);
-            check(expiredMissing && requests == 2, $"图片{(int)status}负缓存到期后才重新联网检查，不永久阻止恢复");
+            check(expiredMissing && requests == 2, $"图片{(int)status}14天负缓存到期后才重新联网检查，不永久阻止恢复");
 
-            await File.WriteAllBytesAsync(cache.GetCachePath(url), [3]);
-            string cached = await cache.GetAsync(url);
-            check(requests == 2 && new FileInfo(cached).Length == 1, $"图片{(int)status}负缓存不会盖过已有有效图片");
-            File.Delete(cached);
-            clock.Advance(TimeSpan.FromDays(1));
+            // Explicit user refresh can clear the missing marker immediately
+            cache.ClearMissingMarker(url);
             available = true;
             await cache.GetAsync(url);
-            check(requests == 3 && new FileInfo(cached).Length == 4 && !File.Exists(cached + ".missing"),
+            check(requests == 3 && !cache.IsKnownMissing(url) && new FileInfo(cache.GetCachePath(url)).Length == 4,
+                $"显式清理图片{(int)status}负缓存后可立即重新联网拉取");
+            available = false;
+
+            string cached = cache.GetCachePath(url);
+            await File.WriteAllBytesAsync(cached, [3]);
+            string retained = await cache.GetAsync(url);
+            check(requests == 3 && new FileInfo(retained).Length == 1, $"图片{(int)status}负缓存不会盖过已有有效图片");
+            File.Delete(retained);
+            clock.Advance(TimeSpan.FromDays(14));
+            available = true;
+            await cache.GetAsync(url);
+            check(requests == 4 && new FileInfo(retained).Length == 4 && !File.Exists(retained + ".missing"),
                 $"图片{(int)status}来源恢复后可重新缓存，成功图片移除旧负缓存标记");
         }
     }

@@ -107,7 +107,7 @@ internal static class LibraryEnrichmentChecks
 
     private static async Task CheckRetryAsync(Action<bool, string> check)
     {
-        var clock = new ManualClock(); using var queue = new LibraryEnrichmentQueue(retryDelay: TimeSpan.FromMinutes(1), timeProvider: clock);
+        var clock = new ManualClock(); using var queue = new LibraryEnrichmentQueue(timeProvider: clock);
         int attempts = 0, newSongCalls = 0;
         var failed = new LibraryEnrichmentWork("retry", "same-input", _ =>
         {
@@ -119,18 +119,90 @@ internal static class LibraryEnrichmentChecks
         await queue.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
         for (int i = 0; i < 20; i++) queue.Synchronize(LibraryEnrichmentKind.Online, [failed]);
         check(attempts == 1 && !queue.IsBusy && queue.State(LibraryEnrichmentKind.Online).WaitingRetryCount == 1,
-            "失败进入延迟重试且不阻塞WhenIdle，重复资料快照不会制造热循环");
+            "失败进入指数退避延迟重试且不阻塞WhenIdle，重复资料快照不会制造热循环");
         queue.Synchronize(LibraryEnrichmentKind.Online,
             [failed, new("new-song", "new-input", _ => { Interlocked.Increment(ref newSongCalls); return Task.FromResult(LibraryEnrichmentOutcome.Completed); })]);
         await queue.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
-        clock.Advance(TimeSpan.FromSeconds(59));
-        check(attempts == 1 && newSongCalls == 1, "旧请求冷却时新曲目可继续，未到重试间隔不再次访问失败来源");
+        clock.Advance(TimeSpan.FromSeconds(119));
+        check(attempts == 1 && newSongCalls == 1, "旧请求首次退避 2 分钟期间新曲目可继续，未到间隔不重复访问");
         clock.Advance(TimeSpan.FromSeconds(1)); await queue.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
         check(attempts == 2 && queue.State(LibraryEnrichmentKind.Online).WaitingRetryCount == 1,
-            "重试时机由时钟控制，显式Retry结果同样重新等待间隔");
-        clock.Advance(TimeSpan.FromMinutes(1)); await queue.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
-        check(attempts == 3 && queue.State(LibraryEnrichmentKind.Online) is { WaitingRetryCount: 0, CompletedCount: 2 },
+            "满 2 分钟执行第 1 次重试，再次 Retry 进入第 2 次 10 分钟退避");
+        clock.Advance(TimeSpan.FromMinutes(9) + TimeSpan.FromSeconds(59));
+        check(attempts == 2, "第 2 次退避未满 10 分钟时不提前触发重试");
+        clock.Advance(TimeSpan.FromSeconds(1)); await queue.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        check(attempts == 3 && queue.State(LibraryEnrichmentKind.Online) is { WaitingRetryCount: 0, CompletedCount: 2, PausedCount: 0 },
             "网络恢复后的延迟重试可完成，完成后停止自动重试");
+
+        // Exhaustion after 2 retries (1 initial + 2 retries = 3 total attempts) silently pauses & leaves active/retry queue
+        int perpetualAttempts = 0;
+        var perpetualFail = new LibraryEnrichmentWork("always-offline", "offline-v1", _ =>
+        {
+            Interlocked.Increment(ref perpetualAttempts);
+            return Task.FromResult(LibraryEnrichmentOutcome.Retry);
+        });
+        queue.Synchronize(LibraryEnrichmentKind.Online, [failed, perpetualFail]);
+        await queue.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        clock.Advance(TimeSpan.FromMinutes(2));
+        await queue.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        clock.Advance(TimeSpan.FromMinutes(10));
+        await queue.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        clock.Advance(TimeSpan.FromHours(6));
+        for (int i = 0; i < 10; i++) queue.Synchronize(LibraryEnrichmentKind.Online, [failed, perpetualFail]);
+        await queue.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        check(perpetualAttempts == 3
+            && queue.State(LibraryEnrichmentKind.Online) is { WaitingRetryCount: 0, PausedCount: 1, ActiveCount: 0, PendingCount: 0 },
+            "连续瞬时失败超过单轮 2 次重试上限后静默暂停并撤出活动/重试队列，不再制造 1 分钟重试风暴");
+
+        // Explicit ResetPaused resumes paused items (e.g. manual refresh or reconnect)
+        queue.ResetPaused(LibraryEnrichmentKind.Online, "always-offline");
+        await queue.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        check(perpetualAttempts == 4 && queue.State(LibraryEnrichmentKind.Online).WaitingRetryCount == 1,
+            "显式重置暂停项可重新入队重试");
+
+        // DeterministicMissing closes out immediately with zero retries
+        int missingAttempts = 0;
+        var missingWork = new LibraryEnrichmentWork("missing-404", "m1", _ =>
+        {
+            Interlocked.Increment(ref missingAttempts);
+            return Task.FromResult(LibraryEnrichmentOutcome.DeterministicMissing);
+        });
+        queue.Synchronize(LibraryEnrichmentKind.Online, [missingWork]);
+        await queue.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        clock.Advance(TimeSpan.FromHours(1));
+        check(missingAttempts == 1 && queue.State(LibraryEnrichmentKind.Online) is { WaitingRetryCount: 0, PausedCount: 0, CompletedCount: 1 },
+            "确定性缺失结果（DeterministicMissing）立即收口，零自动重试");
+
+        // Lane pause/resume (for Offline Mode & foreground yielding)
+        using var pauseQueue = new LibraryEnrichmentQueue(onlineConcurrency: 1, timeProvider: clock);
+        var started = Signal();
+        var release = Signal();
+        int pauseRuns = 0;
+        LibraryEnrichmentTicket? firstTicket = null;
+        pauseQueue.SetLanePaused(LibraryEnrichmentKind.Online, paused: true);
+        pauseQueue.Synchronize(LibraryEnrichmentKind.Online, [new("paused-song", "p1", async ticket =>
+        {
+            int run = Interlocked.Increment(ref pauseRuns);
+            if (run == 1)
+            {
+                firstTicket = ticket;
+                started.TrySetResult();
+                await release.Task.WaitAsync(ticket.CancellationToken);
+            }
+            return LibraryEnrichmentOutcome.Completed;
+        })]);
+        await pauseQueue.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        check(pauseRuns == 0 && pauseQueue.IsLanePaused(LibraryEnrichmentKind.Online) && !pauseQueue.IsBusy,
+            "暂停联网队列时阻止自动派发且不卡死 WhenIdleAsync");
+        pauseQueue.SetLanePaused(LibraryEnrichmentKind.Online, paused: false);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        pauseQueue.SetLanePaused(LibraryEnrichmentKind.Online, paused: true, cancelActive: true);
+        check(firstTicket!.CancellationToken.IsCancellationRequested,
+            "开启离线模式暂停并取消活动联网任务时立即取消旧票据并保留待恢复工作");
+        pauseQueue.SetLanePaused(LibraryEnrichmentKind.Online, paused: false);
+        await pauseQueue.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        check(pauseRuns == 2 && pauseQueue.State(LibraryEnrichmentKind.Online).CompletedCount == 1,
+            "关闭离线模式恢复联网队列后平滑续跑并完成先前被中断的任务");
     }
 
     private static async Task CheckCancellationAsync(Action<bool, string> check)
