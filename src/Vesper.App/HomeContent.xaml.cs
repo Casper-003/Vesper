@@ -519,38 +519,28 @@ public sealed partial class HomeContent : UserControl
 
     private void ApplyStageLogoAppearance(bool colorized)
     {
-        var bg = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
-        var border = new LinearGradientBrush { StartPoint = new Point(0.03, 0), EndPoint = new Point(0.92, 0.98) };
-        var mark = new LinearGradientBrush { StartPoint = new Point(0.5, 0), EndPoint = new Point(0.5, 1) };
-
         if (colorized)
         {
-            bg.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0x1B, 0x15, 0x30), Offset = 0 });
-            bg.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0x0E, 0x0C, 0x1D), Offset = 1 });
-            border.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x47, 0xFF, 0xD0, 0x8A), Offset = 0 });
-            border.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF), Offset = 0.5 });
-            border.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x26, 0x8B, 0x4E, 0x9A), Offset = 1 });
-            mark.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0xFF, 0xD0, 0x8A), Offset = 0 });
-            mark.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0xE2, 0x7D, 0x73), Offset = 0.52 });
-            mark.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0x8B, 0x4E, 0x9A), Offset = 1 });
+            StageLogoHighlight.Fill = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xF2, 0xC8));
+            StageLogoBand0.Fill = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xE2, 0x9C));
+            StageLogoBand1.Fill = new SolidColorBrush(Color.FromArgb(0xFF, 0xF7, 0xB5, 0x7C));
+            StageLogoBand2.Fill = new SolidColorBrush(Color.FromArgb(0xFF, 0xEA, 0x86, 0x74));
+            StageLogoBand3.Fill = new SolidColorBrush(Color.FromArgb(0xFF, 0xCD, 0x68, 0x86));
+            StageLogoBand4.Fill = new SolidColorBrush(Color.FromArgb(0xFF, 0x9A, 0x52, 0xA6));
+            StageLogoShadow.Fill = new SolidColorBrush(Color.FromArgb(0xFF, 0x66, 0x33, 0x80));
             StageLogoGlow.Opacity = 1;
         }
         else
         {
-            bg.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0x1E, 0x20, 0x26), Offset = 0 });
-            bg.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0x11, 0x13, 0x18), Offset = 1 });
-            border.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF), Offset = 0 });
-            border.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF), Offset = 0.5 });
-            border.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF), Offset = 1 });
-            mark.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0xE2, 0xE8, 0xF0), Offset = 0 });
-            mark.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0xB8, 0xC2, 0xD0), Offset = 0.52 });
-            mark.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0xFF, 0x7C, 0x86, 0x96), Offset = 1 });
+            StageLogoHighlight.Fill = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+            StageLogoBand0.Fill = new SolidColorBrush(Color.FromArgb(0xFF, 0xF4, 0xF7, 0xFB));
+            StageLogoBand1.Fill = new SolidColorBrush(Color.FromArgb(0xFF, 0xDC, 0xE3, 0xEC));
+            StageLogoBand2.Fill = new SolidColorBrush(Color.FromArgb(0xFF, 0xC2, 0xCC, 0xD9));
+            StageLogoBand3.Fill = new SolidColorBrush(Color.FromArgb(0xFF, 0xA3, 0xB0, 0xC2));
+            StageLogoBand4.Fill = new SolidColorBrush(Color.FromArgb(0xFF, 0x88, 0x96, 0xAA));
+            StageLogoShadow.Fill = new SolidColorBrush(Color.FromArgb(0xFF, 0x5A, 0x63, 0x73));
             StageLogoGlow.Opacity = 0;
         }
-
-        StageEmptyBadge.Background = bg;
-        StageEmptyBadge.BorderBrush = border;
-        StageLogoMark.Fill = mark;
     }
 
     private void OnStageEnterClicked(object sender, RoutedEventArgs e)

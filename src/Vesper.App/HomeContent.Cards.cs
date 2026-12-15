@@ -52,7 +52,6 @@ public sealed partial class HomeContent
         double badgeSize = spacious ? Math.Round(Lerp(48, 60, t)) : 42;
         StageEmptyBadge.Width = badgeSize;
         StageEmptyBadge.Height = badgeSize;
-        StageEmptyBadge.CornerRadius = new CornerRadius(Math.Round(badgeSize * 36.0 / 236.0, 1));
         StageEmptyTitle.FontSize = spacious ? Math.Round(Lerp(13, 15.5, t), 1) : 12;
         UpdateStageImageMargin();
 
