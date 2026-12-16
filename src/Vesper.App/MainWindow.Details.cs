@@ -105,12 +105,12 @@ public sealed partial class MainWindow
         await MatchVideoAsync(song);
     }
 
-    private Task EnsureAutomaticLookupAsync(LibrarySongItem song)
+    private Task EnsureAutomaticLookupAsync(LibrarySongItem song, bool useCoalescedBackgroundSave = false)
     {
         if (closed || viewModel.ReadOnly || IsOfflineMode) return Task.CompletedTask;
         string id = song.Song.Id;
         if (automaticLookups.TryGetValue(id, out var pending) && !pending.IsCompleted) return pending;
-        var work = RunAutomaticLookupAsync(song);
+        var work = RunAutomaticLookupAsync(song, useCoalescedBackgroundSave);
         automaticLookups[id] = work;
         _ = ForgetAutomaticLookupAsync(id, work);
         return work;
@@ -123,7 +123,7 @@ public sealed partial class MainWindow
         finally { if (automaticLookups.GetValueOrDefault(id) == work) automaticLookups.Remove(id); }
     }
 
-    private async Task RunAutomaticLookupAsync(LibrarySongItem song)
+    private async Task RunAutomaticLookupAsync(LibrarySongItem song, bool useCoalescedBackgroundSave)
     {
         SongLookupInput? input = viewModel.GetLookupInput(song.Song.Id);
         if (closed || viewModel.ReadOnly || IsOfflineMode || input is null
@@ -141,10 +141,13 @@ public sealed partial class MainWindow
             {
                 input = viewModel.GetLookupInput(song.Song.Id);
                 if (input is null || !input.ShouldLookup(DateTimeOffset.UtcNow)) break;
-                var result = await AutomaticLookup.LookupAsync(input, token);
+                var result = await Task.Run(() => AutomaticLookup.LookupAsync(input, token), token);
                 if (closed || IsOfflineMode) break;
                 if (viewModel.GetLookupInput(song.Song.Id)?.Key != input.Key) continue;
-                await viewModel.SaveAutomaticLookupAsync(song.Song.Id, input, result);
+                if (useCoalescedBackgroundSave)
+                    await viewModel.SaveBackgroundAutomaticLookupAsync(song.Song.Id, input, result);
+                else
+                    await viewModel.SaveAutomaticLookupAsync(song.Song.Id, input, result);
                 QueueVisibleArtworkForSong(song.Song.Id);
                 break;
             }
@@ -153,8 +156,13 @@ public sealed partial class MainWindow
         catch (Exception)
         {
             if (!closed && !IsOfflineMode && input is not null)
-                await viewModel.SaveAutomaticLookupAsync(song.Song.Id, input,
-                    new(null, null, LookupOutcome.Unavailable, LookupOutcome.Unavailable));
+            {
+                var unavailable = new SongLookupResult(null, null, LookupOutcome.Unavailable, LookupOutcome.Unavailable);
+                if (useCoalescedBackgroundSave)
+                    await viewModel.SaveBackgroundAutomaticLookupAsync(song.Song.Id, input, unavailable);
+                else
+                    await viewModel.SaveAutomaticLookupAsync(song.Song.Id, input, unavailable);
+            }
         }
         finally
         {
@@ -166,10 +174,10 @@ public sealed partial class MainWindow
 
     private void QueueViewportForegroundLookup(LibrarySongItem song)
     {
-        if (closed || viewModel.ReadOnly || IsOfflineMode || IsIsolatedUiCheck() || libraryEnrichment is null)
+        if (closed || viewModel.ReadOnly || IsOfflineMode || overviewScrolling || IsIsolatedUiCheck() || libraryEnrichment is null)
             return;
         string songId = song.Song.Id;
-        if (foregroundViewportLookups.Count >= 4 || !foregroundViewportLookups.Add(songId))
+        if (foregroundViewportLookups.Count >= 3 || !foregroundViewportLookups.Add(songId))
             return;
         _ = RunViewportForegroundLookupAsync(song);
     }
@@ -179,8 +187,8 @@ public sealed partial class MainWindow
         string songId = song.Song.Id;
         try
         {
-            if (closed || IsOfflineMode || !IsSongVisible(song)) return;
-            await EnsureAutomaticLookupAsync(song);
+            if (closed || IsOfflineMode || overviewScrolling || !IsSongVisible(song)) return;
+            await EnsureAutomaticLookupAsync(song, useCoalescedBackgroundSave: true);
             if (closed || IsOfflineMode) return;
             var current = viewModel.FindSong(songId) ?? song;
             if (IsSongInActiveWindowOrQueue(current))

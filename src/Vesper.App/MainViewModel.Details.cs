@@ -28,8 +28,10 @@ public sealed partial class MainViewModel
     }
     private string ResolveSongId(string id)
     {
-        var visited = new HashSet<string>();
-        while (visited.Add(id) && songAliases.TryGetValue(id, out string? canonical)) id = canonical;
+        if (songAliases.Count == 0 || !songAliases.TryGetValue(id, out string? canonical)) return id;
+        var visited = new HashSet<string> { id };
+        id = canonical;
+        while (visited.Add(id) && songAliases.TryGetValue(id, out canonical)) id = canonical;
         return id;
     }
 

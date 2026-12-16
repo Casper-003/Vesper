@@ -117,8 +117,8 @@ public sealed partial class MainWindow
         if (song.ListCover is not null) ResetRowCoverAnimation(row);
         if (!song.MetadataLoaded && song.MetadataRetryAfter <= DateTimeOffset.UtcNow)
             _ = LoadSongMetadataAsync(song, visibleOnly: true);
-        if (song.ListCover is null && !TryAssignCachedThumbnail(song))
-            _ = LoadListCoverAsync(song);
+        if (song.ListCover is null)
+            TryAssignCachedThumbnail(song);
         ScheduleViewportArtworkSweep();
     }
 
@@ -136,6 +136,7 @@ public sealed partial class MainWindow
     private void SweepViewportArtwork(ListView? explicitList = null)
     {
         if (closed || SkipAutoRowArtworkChecks()) return;
+        EnsureArtworkCatalogCacheNonBlocking();
         var list = explicitList ?? ActiveOverviewSongList();
         if (list is null || list.Items.Count == 0)
         {
@@ -148,8 +149,9 @@ public sealed partial class MainWindow
             return;
         }
 
-        var visibleSongs = new List<LibrarySongItem>();
-        var prefetchSongs = new List<LibrarySongItem>();
+        var visibleSongs = new List<(LibrarySongItem Song, string ThumbKey, Uri? RemoteUri, string? LocalAudioPath)>();
+        var prefetchSongs = new List<(LibrarySongItem Song, string ThumbKey, Uri? RemoteUri, string? LocalAudioPath)>();
+        var activeWindowSongs = new HashSet<LibrarySongItem>();
         var graceKeys = new HashSet<string>(StringComparer.Ordinal);
         var priorityIds = new List<string>();
 
@@ -164,11 +166,12 @@ public sealed partial class MainWindow
         void CollectIndex(int index, bool visible)
         {
             if (SongAt(list, index) is not { } song) return;
-            if (visible) visibleSongs.Add(song);
-            else prefetchSongs.Add(song);
-            if (TryGetNormalizedThumbnailKey(song, out string thumbKey, out _, out _))
-                graceKeys.Add(thumbKey);
-            if (!song.MetadataLoaded || (!IsOfflineMode && (song.CoverUrl.Length == 0 || !HasCachedThumbnailOnDisk(song))))
+            activeWindowSongs.Add(song);
+            bool hasKey = TryGetNormalizedThumbnailKey(song, out string thumbKey, out Uri? remoteUri, out string? localAudioPath);
+            if (visible) visibleSongs.Add((song, thumbKey, remoteUri, localAudioPath));
+            else prefetchSongs.Add((song, thumbKey, remoteUri, localAudioPath));
+            if (hasKey) graceKeys.Add(thumbKey);
+            if (!song.MetadataLoaded || (!IsOfflineMode && song.ListCover is null && (song.CoverUrl.Length == 0 || !HasKnownDiskThumbnailKey(thumbKey))))
                 priorityIds.Add(song.Song.Id);
         }
 
@@ -194,39 +197,40 @@ public sealed partial class MainWindow
 
         CancelOffscreenListCoverLoads(graceKeys);
 
-        if (priorityIds.Count > 0 && !priorityIds.SequenceEqual(lastPrioritizedViewportIds))
+        if (!overviewScrolling && priorityIds.Count > 0 && !priorityIds.SequenceEqual(lastPrioritizedViewportIds))
         {
             lastPrioritizedViewportIds = priorityIds.ToArray();
             libraryEnrichment?.PrioritizeSongs(lastPrioritizedViewportIds);
         }
 
-        foreach (var song in visibleSongs)
+        foreach (var (song, thumbKey, remoteUri, localAudioPath) in visibleSongs)
         {
             if (!song.MetadataLoaded && song.MetadataRetryAfter <= DateTimeOffset.UtcNow)
                 _ = LoadSongMetadataAsync(song, visibleOnly: true);
             if (song.ListCover is null)
             {
-                if (!TryAssignCachedThumbnail(song))
+                if (!TryAssignCachedThumbnailByKey(song, thumbKey))
                 {
-                    if (TryGetNormalizedThumbnailKey(song, out _, out _, out _))
-                        _ = LoadListCoverAsync(song);
-                    else if (song.MetadataLoaded)
+                    if (thumbKey.Length > 0)
+                        _ = LoadListCoverResolvedAsync(song, thumbKey, remoteUri, localAudioPath, allowOffscreenPrefetch: false, allowQueue: false);
+                    else if (!overviewScrolling && song.MetadataLoaded)
                         QueueViewportForegroundLookup(song);
                 }
             }
-            else TouchCachedThumbnail(song);
+            else TouchCachedThumbnailByKey(song, thumbKey);
         }
 
-        foreach (var song in prefetchSongs)
+        foreach (var (song, thumbKey, remoteUri, localAudioPath) in prefetchSongs)
         {
             if (song.ListCover is null)
             {
-                if (!TryAssignCachedThumbnail(song)) _ = LoadListCoverAsync(song, allowOffscreenPrefetch: true);
+                if (!TryAssignCachedThumbnailByKey(song, thumbKey) && thumbKey.Length > 0)
+                    _ = LoadListCoverResolvedAsync(song, thumbKey, remoteUri, localAudioPath, allowOffscreenPrefetch: true, allowQueue: false);
             }
-            else TouchCachedThumbnail(song);
+            else TouchCachedThumbnailByKey(song, thumbKey);
         }
 
-        TrimListCoverCache();
+        TrimListCoverCache(activeWindowSongs);
     }
 
     private static bool TryGetViewportBounds(ListView list, out int first, out int last, out int windowStart, out int windowEnd)
@@ -259,7 +263,6 @@ public sealed partial class MainWindow
 
     private bool IsSongInActiveWindow(LibrarySongItem song)
     {
-        if (IsSongVisible(song)) return true;
         var list = ActiveOverviewSongList();
         if (list is null || !TryGetViewportBounds(list, out _, out _, out int windowStart, out int windowEnd))
             return false;

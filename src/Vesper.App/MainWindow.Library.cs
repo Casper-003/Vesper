@@ -309,6 +309,9 @@ public sealed partial class MainWindow
         try { return await operation.AsTask(timeout.Token).WaitAsync(TimeSpan.FromSeconds(2), token).ConfigureAwait(false); }
         finally { timeout.Cancel(); } // Cancel the WinRT request too, rather than only abandoning the await.
     }
-    private static bool IsVideoFile(string path) => new[] { ".mp4", ".m4v", ".mkv", ".avi", ".wmv", ".mov" }
-        .Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> VideoFileExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".m4v", ".mkv", ".avi", ".wmv", ".mov"
+    };
+    private static bool IsVideoFile(string path) => VideoFileExtensions.Contains(Path.GetExtension(path));
 }

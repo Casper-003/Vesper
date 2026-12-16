@@ -13,6 +13,7 @@ public sealed partial class MainViewModel
     private readonly BuildSearchIndex searchIndexBuilder;
     private HashSet<string> searchAvailableSources = new(StringComparer.OrdinalIgnoreCase);
     private LocalSearchIndex? searchIndex;
+    private long publishedIndexRevision;
     private Task? searchBuildTask;
     private long requestedSearchIndexRevision;
     private bool searchIndexBuilding;
@@ -20,7 +21,7 @@ public sealed partial class MainViewModel
 
     /// <summary>Published immutable snapshot. A rebuild leaves this snapshot usable.</summary>
     public LocalSearchIndex? SearchIndex { get { lock (searchIndexGate) return searchIndex; } }
-    public long IndexRevision { get { lock (searchIndexGate) return searchIndex?.Revision ?? 0; } }
+    public long IndexRevision => Volatile.Read(ref publishedIndexRevision);
     public long RequestedSearchIndexRevision { get { lock (searchIndexGate) return requestedSearchIndexRevision; } }
     public bool IsSearchReady { get { lock (searchIndexGate) return searchIndex is not null; } }
     public bool IsSearchIndexBuilding { get { lock (searchIndexGate) return searchIndexBuilding; } }
@@ -119,7 +120,11 @@ public sealed partial class MainViewModel
                 if (disposed || ReadOnly) { searchIndexBuilding = false; return; }
                 // Even a builder that ignores cancellation cannot replace newer data.
                 if (revision != requestedSearchIndexRevision) continue;
-                if (built is not null) searchIndex = built;
+                if (built is not null)
+                {
+                    searchIndex = built;
+                    Volatile.Write(ref publishedIndexRevision, built.Revision);
+                }
                 searchIndexProblem = failure;
                 searchIndexBuilding = false;
             }

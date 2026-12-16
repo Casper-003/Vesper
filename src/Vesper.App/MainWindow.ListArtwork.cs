@@ -37,8 +37,34 @@ public sealed partial class MainWindow
 
     private sealed record CoverRetryState(DateTimeOffset RetryAt, int TransientFailures, bool DeterministicMissing);
 
+    private sealed record ArtworkCatalogIndex(
+        long Revision,
+        Dictionary<string, string> SongToAlbumId,
+        Dictionary<string, CatalogAlbum> AlbumById,
+        Dictionary<string, string[]> AlbumToSongIds);
+
+    private sealed record AlbumSharedSummary(
+        string AlbumId,
+        Uri? AlbumUrl,
+        string? FirstUrlSongId,
+        Uri? FirstSiblingUrl,
+        string? SecondUrlSongId,
+        Uri? SecondSiblingUrl,
+        AlbumArtworkCandidate? FirstConfirmedLocal,
+        AlbumArtworkCandidate? SecondConfirmedLocal,
+        AlbumArtworkCandidate? FirstUnconfirmedLocal,
+        AlbumArtworkCandidate? SecondUnconfirmedLocal);
+
+    private sealed record ListCoverHydrationResult(
+        byte[]? Bytes,
+        bool DeterministicMissing = false,
+        bool TransientFailure = false,
+        bool LocalMissing = false,
+        bool OfflineBlocked = false);
+
     private readonly Dictionary<FrameworkElement, (LibrarySongItem Song, PropertyChangedEventHandler Handler)> artworkRows = [];
     private readonly Dictionary<string, ListCoverOperation> listCoverLoads = [];
+    private readonly HashSet<string> detachedHydrations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CoverRetryState> listCoverRetries = [];
     private readonly LinkedList<ThumbnailCacheEntry> sharedThumbnailLru = new();
     private readonly Dictionary<string, LinkedListNode<ThumbnailCacheEntry>> sharedThumbnailMap = [];
@@ -46,61 +72,139 @@ public sealed partial class MainWindow
     private readonly DispatcherTimer listCoverRetryTimer = new();
     private bool listCoverRetryTimerInitialized;
     private bool startupWarmupStarted;
-    private LibraryCatalog? artworkCatalogSnapshot;
-    private long artworkCatalogRevision = -1;
+    private ArtworkCatalogIndex? artworkCatalogIndex;
+    private bool catalogRefreshInFlight;
+    private bool catalogRefreshPending;
     private int artworkResolutionGeneration;
-    private int cachedArtworkResolutionGeneration = -1;
-    private readonly Dictionary<string, string> songToAlbumIdCache = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, CatalogAlbum> albumByIdCache = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<string>> albumToSongIdsCache = new(StringComparer.Ordinal);
+    private int cachedSummaryResolutionGeneration = -1;
+    private int cachedSummaryProbeGeneration = -1;
+    private long cachedSummaryCatalogRevision = -1;
+    private readonly Dictionary<string, AlbumSharedSummary> albumSharedSummaryCache = new(StringComparer.Ordinal);
     private const int ListCoverCacheCapacity = 512;
     private const int ListCoverDecodeWidth = 128;
 
-    private void EnsureArtworkCatalogCache()
+    private void RequestArtworkCatalogCacheRefresh()
     {
-        long revision = viewModel.IndexRevision;
-        if (artworkCatalogSnapshot is not null
-            && artworkCatalogRevision == revision
-            && cachedArtworkResolutionGeneration == artworkResolutionGeneration)
+        if (closed) return;
+        long targetRevision = viewModel.IndexRevision;
+        if (artworkCatalogIndex is { } existing && existing.Revision == targetRevision) return;
+        if (catalogRefreshInFlight)
+        {
+            catalogRefreshPending = true;
             return;
+        }
+        catalogRefreshInFlight = true;
+        catalogRefreshPending = false;
+        _ = RefreshArtworkCatalogCacheAsync();
+    }
 
+    private async Task RefreshArtworkCatalogCacheAsync()
+    {
+        try
+        {
+            while (!closed)
+            {
+                long targetRevision = viewModel.IndexRevision;
+                var built = await Task.Run(() => BuildArtworkCatalogIndex(targetRevision), metadataCancellation.Token).ConfigureAwait(false);
+                if (closed) return;
+
+                var applied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                {
+                    try
+                    {
+                        if (!closed)
+                        {
+                            artworkCatalogIndex = built;
+                            albumSharedSummaryCache.Clear();
+                            cachedSummaryCatalogRevision = built.Revision;
+                            if (!overviewScrolling) ScheduleViewportArtworkSweep();
+                        }
+                    }
+                    finally { applied.TrySetResult(); }
+                }))
+                {
+                    return;
+                }
+                await applied.Task.ConfigureAwait(false);
+
+                if (closed) return;
+                if (!catalogRefreshPending && viewModel.IndexRevision == built.Revision)
+                    break;
+                catalogRefreshPending = false;
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception) { }
+        finally
+        {
+            catalogRefreshInFlight = false;
+        }
+    }
+
+    private ArtworkCatalogIndex BuildArtworkCatalogIndex(long revision)
+    {
         var catalog = viewModel.GetCatalogSnapshot();
-        artworkCatalogSnapshot = catalog;
-        artworkCatalogRevision = revision;
-        cachedArtworkResolutionGeneration = artworkResolutionGeneration;
-        songToAlbumIdCache.Clear();
-        albumByIdCache.Clear();
-        albumToSongIdsCache.Clear();
-
+        var albumById = new Dictionary<string, CatalogAlbum>(catalog.Albums.Count, StringComparer.Ordinal);
         foreach (var album in catalog.Albums)
-            albumByIdCache[album.Id] = album;
+            albumById[album.Id] = album;
+
+        var songToAlbumId = new Dictionary<string, string>(catalog.Tracks.Count + catalog.SongAssociations.Count, StringComparer.Ordinal);
+        var albumSongSets = new Dictionary<string, HashSet<string>>(catalog.Albums.Count, StringComparer.Ordinal);
+
+        static void AddAlbumSong(Dictionary<string, HashSet<string>> map, string albumId, string songId)
+        {
+            if (!map.TryGetValue(albumId, out var set))
+                map[albumId] = set = new HashSet<string>(StringComparer.Ordinal);
+            set.Add(songId);
+        }
 
         foreach (var track in catalog.Tracks)
         {
             if (string.IsNullOrWhiteSpace(track.SongId) || string.IsNullOrWhiteSpace(track.AlbumId)) continue;
-            songToAlbumIdCache.TryAdd(track.SongId, track.AlbumId);
-            if (!albumToSongIdsCache.TryGetValue(track.AlbumId, out var list))
-                albumToSongIdsCache[track.AlbumId] = list = [];
-            if (!list.Contains(track.SongId))
-                list.Add(track.SongId);
+            songToAlbumId.TryAdd(track.SongId, track.AlbumId);
+            AddAlbumSong(albumSongSets, track.AlbumId, track.SongId);
         }
 
         foreach (var pair in catalog.SongAssociations)
         {
             if (pair.Value.AlbumId is not { Length: > 0 } albumId) continue;
-            songToAlbumIdCache.TryAdd(pair.Key, albumId);
-            if (!albumToSongIdsCache.TryGetValue(albumId, out var list))
-                albumToSongIdsCache[albumId] = list = [];
-            if (!list.Contains(pair.Key))
-                list.Add(pair.Key);
+            songToAlbumId.TryAdd(pair.Key, albumId);
+            AddAlbumSong(albumSongSets, albumId, pair.Key);
         }
+
+        var albumToSongIds = new Dictionary<string, string[]>(albumSongSets.Count, StringComparer.Ordinal);
+        foreach (var pair in albumSongSets)
+        {
+            var ids = pair.Value.ToArray();
+            Array.Sort(ids, StringComparer.Ordinal);
+            albumToSongIds[pair.Key] = ids;
+        }
+
+        return new ArtworkCatalogIndex(revision, songToAlbumId, albumById, albumToSongIds);
+    }
+
+    private void EnsureArtworkCatalogCacheNonBlocking()
+    {
+        int probeGen = Volatile.Read(ref localEmbeddedProbeGeneration);
+        long indexRevision = artworkCatalogIndex?.Revision ?? -1;
+        bool structuralChange = cachedSummaryResolutionGeneration != artworkResolutionGeneration
+            || cachedSummaryCatalogRevision != indexRevision;
+        if (structuralChange || (!overviewScrolling && cachedSummaryProbeGeneration != probeGen))
+        {
+            albumSharedSummaryCache.Clear();
+            cachedSummaryResolutionGeneration = artworkResolutionGeneration;
+            cachedSummaryProbeGeneration = probeGen;
+            cachedSummaryCatalogRevision = indexRevision;
+        }
+
+        if (!overviewScrolling && (artworkCatalogIndex is null || artworkCatalogIndex.Revision != viewModel.IndexRevision))
+            RequestArtworkCatalogCacheRefresh();
     }
 
     private AlbumArtworkCandidate BuildAlbumArtworkCandidate(LibrarySongItem song)
     {
-        string? localAudioPath = song.IsAvailable
-            ? song.Song.Sources.FirstOrDefault(path => !IsVideoFile(path))
-            : null;
+        string? localAudioPath = GetFirstLocalAudioPath(song);
         return new AlbumArtworkCandidate(song.Song.Id, song.ArtworkIdentity, localAudioPath is not null)
         {
             CoverUrl = song.CoverUrl,
@@ -109,55 +213,185 @@ public sealed partial class MainWindow
         };
     }
 
-    private AlbumArtworkSource? ResolveSongArtworkSource(LibrarySongItem song)
+    private static string? GetFirstLocalAudioPath(LibrarySongItem song)
     {
-        EnsureArtworkCatalogCache();
-        CatalogAlbum? album = null;
-        IEnumerable<AlbumArtworkCandidate> albumCandidates = [];
-        if (songToAlbumIdCache.TryGetValue(song.Song.Id, out string? albumId)
-            && albumByIdCache.TryGetValue(albumId, out var foundAlbum))
+        if (!song.IsAvailable) return null;
+        var sources = song.Song.Sources;
+        for (int i = 0; i < sources.Count; i++)
         {
-            album = foundAlbum;
-            if (albumToSongIdsCache.TryGetValue(albumId, out var siblingIds) && siblingIds.Count > 0)
+            string path = sources[i];
+            if (!IsVideoFile(path)) return path;
+        }
+        return null;
+    }
+
+    private static bool TryParseAllowedCoverUri(string? raw, out Uri? url)
+    {
+        if (!string.IsNullOrWhiteSpace(raw) && Uri.TryCreate(raw, UriKind.Absolute, out url) && ArtworkDiskCache.IsAllowed(url))
+            return true;
+        url = null;
+        return false;
+    }
+
+    private AlbumSharedSummary? GetOrBuildAlbumSharedSummary(ArtworkCatalogIndex index, string albumId)
+    {
+        if (albumSharedSummaryCache.TryGetValue(albumId, out var cached))
+            return cached;
+        if (!index.AlbumById.TryGetValue(albumId, out var album))
+            return null;
+
+        TryParseAllowedCoverUri(album.CoverUrl, out var albumUrl);
+        string? firstUrlSongId = null, secondUrlSongId = null;
+        Uri? firstUrl = null, secondUrl = null;
+        AlbumArtworkCandidate? firstConfirmed = null, secondConfirmed = null;
+        AlbumArtworkCandidate? firstUnconfirmed = null, secondUnconfirmed = null;
+
+        if (index.AlbumToSongIds.TryGetValue(albumId, out var siblingIds))
+        {
+            // siblingIds is pre-sorted by SongId (Ordinal), matching AlbumArtwork.ResolveForSong deterministic order.
+            for (int i = 0; i < siblingIds.Length; i++)
             {
-                var candidates = new List<AlbumArtworkCandidate>(siblingIds.Count);
-                foreach (string siblingId in siblingIds)
+                if (viewModel.FindSong(siblingIds[i]) is not { } sibling) continue;
+                if (firstUrl is null || secondUrl is null)
                 {
-                    if (viewModel.FindSong(siblingId) is { } sibling)
-                        candidates.Add(BuildAlbumArtworkCandidate(sibling));
+                    if (TryParseAllowedCoverUri(sibling.CoverUrl, out var sibUri))
+                    {
+                        if (firstUrl is null) { firstUrlSongId = sibling.Song.Id; firstUrl = sibUri; }
+                        else if (secondUrl is null) { secondUrlSongId = sibling.Song.Id; secondUrl = sibUri; }
+                    }
                 }
-                albumCandidates = candidates;
+                if (firstConfirmed is null || secondConfirmed is null || firstUnconfirmed is null || secondUnconfirmed is null)
+                {
+                    string? audioPath = GetFirstLocalAudioPath(sibling);
+                    if (audioPath is not null)
+                    {
+                        bool? embeddedState = TryGetKnownLocalEmbeddedState(audioPath);
+                        if (embeddedState == true && (firstConfirmed is null || secondConfirmed is null))
+                        {
+                            var cand = new AlbumArtworkCandidate(sibling.Song.Id, sibling.ArtworkIdentity, true)
+                            {
+                                CoverUrl = sibling.CoverUrl,
+                                HasConfirmedEmbeddedCover = true,
+                                LocalAudioPath = audioPath
+                            };
+                            if (firstConfirmed is null) firstConfirmed = cand;
+                            else secondConfirmed = cand;
+                        }
+                        else if (embeddedState is null && (firstUnconfirmed is null || secondUnconfirmed is null))
+                        {
+                            var cand = new AlbumArtworkCandidate(sibling.Song.Id, sibling.ArtworkIdentity, true)
+                            {
+                                CoverUrl = sibling.CoverUrl,
+                                HasConfirmedEmbeddedCover = null,
+                                LocalAudioPath = audioPath
+                            };
+                            if (firstUnconfirmed is null) firstUnconfirmed = cand;
+                            else secondUnconfirmed = cand;
+                        }
+                    }
+                }
+                if (secondUrl is not null && secondConfirmed is not null && secondUnconfirmed is not null)
+                    break;
             }
         }
-        return AlbumArtwork.ResolveForSong(BuildAlbumArtworkCandidate(song), album, albumCandidates, preferOnlineArtworkOverLocal);
+
+        var summary = new AlbumSharedSummary(
+            albumId, albumUrl,
+            firstUrlSongId, firstUrl, secondUrlSongId, secondUrl,
+            firstConfirmed, secondConfirmed,
+            firstUnconfirmed, secondUnconfirmed);
+        albumSharedSummaryCache[albumId] = summary;
+        return summary;
+    }
+
+    private AlbumArtworkSource? ResolveSongArtworkSource(LibrarySongItem song)
+    {
+        EnsureArtworkCatalogCacheNonBlocking();
+        string? ownLocalPath = GetFirstLocalAudioPath(song);
+        bool? ownEmbedded = TryGetKnownLocalEmbeddedState(ownLocalPath);
+        bool selfConfirmedLocal = ownLocalPath is not null && ownEmbedded == true;
+        bool selfUnconfirmedLocal = ownLocalPath is not null && ownEmbedded is null;
+        bool hasSelfUrl = TryParseAllowedCoverUri(song.CoverUrl, out var selfUrl);
+
+        string albumId = "";
+        AlbumSharedSummary? summary = null;
+        if (artworkCatalogIndex is { } index && index.SongToAlbumId.TryGetValue(song.Song.Id, out string? foundAlbumId))
+        {
+            albumId = foundAlbumId;
+            summary = GetOrBuildAlbumSharedSummary(index, foundAlbumId);
+        }
+
+        Uri? albumUrl = summary?.AlbumUrl;
+        Uri? siblingUrl = summary is null ? null
+            : !string.Equals(summary.FirstUrlSongId, song.Song.Id, StringComparison.Ordinal) ? summary.FirstSiblingUrl
+            : summary.SecondSiblingUrl;
+        AlbumArtworkCandidate? siblingConfirmed = summary is null ? null
+            : summary.FirstConfirmedLocal is { } fc && !string.Equals(fc.SongId, song.Song.Id, StringComparison.Ordinal) ? fc
+            : summary.SecondConfirmedLocal;
+        AlbumArtworkCandidate? siblingUnconfirmed = summary is null ? null
+            : summary.FirstUnconfirmedLocal is { } fu && !string.Equals(fu.SongId, song.Song.Id, StringComparison.Ordinal) ? fu
+            : summary.SecondUnconfirmedLocal;
+
+        static AlbumArtworkSource SongLocal(LibrarySongItem s, string path, string aId) =>
+            new("song\nlocal\n" + s.Song.Id + "\n" + s.ArtworkIdentity, SongId: s.Song.Id, LocalIdentity: s.ArtworkIdentity)
+            { AlbumId = aId, LocalAudioPath = path, IsSharedFromAlbum = false };
+
+        static AlbumArtworkSource SongRemote(Uri u, string aId) =>
+            new("song\nurl\n" + u.AbsoluteUri, CoverUrl: u.AbsoluteUri)
+            { AlbumId = aId, IsSharedFromAlbum = false };
+
+        static AlbumArtworkSource AlbumLocal(AlbumArtworkCandidate c, string aId) =>
+            new(aId + "\nlocal\n" + c.SongId + "\n" + c.LocalIdentity, SongId: c.SongId, LocalIdentity: c.LocalIdentity)
+            { AlbumId = aId, LocalAudioPath = c.LocalAudioPath, IsSharedFromAlbum = true };
+
+        static AlbumArtworkSource AlbumRemote(Uri u, string aId) =>
+            new(aId + "\nurl\n" + u.AbsoluteUri, CoverUrl: u.AbsoluteUri)
+            { AlbumId = aId, IsSharedFromAlbum = true };
+
+        if (!preferOnlineArtworkOverLocal)
+        {
+            if (selfConfirmedLocal) return SongLocal(song, ownLocalPath!, albumId);
+            if (selfUnconfirmedLocal) return SongLocal(song, ownLocalPath!, albumId);
+            if (hasSelfUrl) return SongRemote(selfUrl!, albumId);
+            if (siblingConfirmed is not null) return AlbumLocal(siblingConfirmed, albumId);
+            if (albumUrl is not null) return AlbumRemote(albumUrl, albumId);
+            if (siblingUrl is not null) return AlbumRemote(siblingUrl, albumId);
+            if (siblingUnconfirmed is not null) return AlbumLocal(siblingUnconfirmed, albumId);
+            return null;
+        }
+
+        if (hasSelfUrl) return SongRemote(selfUrl!, albumId);
+        if (albumUrl is not null) return AlbumRemote(albumUrl, albumId);
+        if (siblingUrl is not null) return AlbumRemote(siblingUrl, albumId);
+        if (selfConfirmedLocal || selfUnconfirmedLocal) return SongLocal(song, ownLocalPath!, albumId);
+        if (siblingConfirmed is not null) return AlbumLocal(siblingConfirmed, albumId);
+        if (siblingUnconfirmed is not null) return AlbumLocal(siblingUnconfirmed, albumId);
+        return null;
     }
 
     private (string[] LocalPaths, Uri? RemoteUri) GetAlbumSharedCoverFallbacks(LibrarySongItem song)
     {
-        EnsureArtworkCatalogCache();
-        if (!songToAlbumIdCache.TryGetValue(song.Song.Id, out string? albumId))
+        EnsureArtworkCatalogCacheNonBlocking();
+        if (artworkCatalogIndex is not { } index || !index.SongToAlbumId.TryGetValue(song.Song.Id, out string? albumId))
             return ([], null);
 
-        var localPaths = new List<string>();
+        var localPaths = new List<string>(4);
         Uri? remoteUri = null;
-        if (albumByIdCache.TryGetValue(albumId, out var album)
-            && Uri.TryCreate(album.CoverUrl, UriKind.Absolute, out var albumUri)
-            && ArtworkDiskCache.IsAllowed(albumUri))
-        {
+        if (index.AlbumById.TryGetValue(albumId, out var album) && TryParseAllowedCoverUri(album.CoverUrl, out var albumUri))
             remoteUri = albumUri;
-        }
 
-        if (albumToSongIdsCache.TryGetValue(albumId, out var siblingIds))
+        if (index.AlbumToSongIds.TryGetValue(albumId, out var siblingIds))
         {
-            foreach (string siblingId in siblingIds)
+            for (int i = 0; i < siblingIds.Length && (localPaths.Count < 4 || remoteUri is null); i++)
             {
+                string siblingId = siblingIds[i];
                 if (siblingId == song.Song.Id || viewModel.FindSong(siblingId) is not { } sibling) continue;
-                if (remoteUri is null && Uri.TryCreate(sibling.CoverUrl, UriKind.Absolute, out var sibUri) && ArtworkDiskCache.IsAllowed(sibUri))
+                if (remoteUri is null && TryParseAllowedCoverUri(sibling.CoverUrl, out var sibUri))
                     remoteUri = sibUri;
-                if (sibling.IsAvailable && sibling.Song.Sources.FirstOrDefault(path => !IsVideoFile(path)) is { } audioPath)
+                if (localPaths.Count < 4 && GetFirstLocalAudioPath(sibling) is { } audioPath
+                    && TryGetKnownLocalEmbeddedState(audioPath) != false)
                 {
-                    if (TryGetKnownLocalEmbeddedState(audioPath) != false)
-                        localPaths.Add(audioPath);
+                    localPaths.Add(audioPath);
                 }
             }
         }
@@ -197,42 +431,40 @@ public sealed partial class MainWindow
     private void QueueVisibleArtworkForSong(string songId)
     {
         if (closed) return;
-        EnsureArtworkCatalogCache();
+        EnsureArtworkCatalogCacheNonBlocking();
+        string? albumId = null;
         var affectedIds = new HashSet<string>(StringComparer.Ordinal) { songId };
-        if (artworkCatalogSnapshot is { } catalog)
+        if (artworkCatalogIndex is { } index
+            && index.SongToAlbumId.TryGetValue(songId, out albumId))
         {
-            foreach (string siblingId in AlbumArtwork.GetSharedAlbumSongIds(catalog, songId))
-                affectedIds.Add(siblingId);
+            albumSharedSummaryCache.Remove(albumId);
+            if (index.AlbumToSongIds.TryGetValue(albumId, out var siblingIds))
+            {
+                for (int i = 0; i < siblingIds.Length; i++)
+                    affectedIds.Add(siblingIds[i]);
+            }
         }
 
-        var affectedKeys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (string id in affectedIds)
-        {
-            if (viewModel.FindSong(id) is { } s && TryGetNormalizedThumbnailKey(s, out string k, out _, out _))
-                affectedKeys.Add(k);
-        }
-        foreach (string key in affectedKeys)
-            listCoverRetries.Remove(key);
-
-        var queuedSongIds = new HashSet<string>(StringComparer.Ordinal);
+        bool needSweep = false;
         foreach (var pair in artworkRows)
         {
             if (!pair.Key.IsLoaded) continue;
             var rowSong = pair.Value.Song;
-            bool match = affectedIds.Contains(rowSong.Song.Id)
-                || (rowSong.ListCover is null
-                    && TryGetNormalizedThumbnailKey(rowSong, out string rowKey, out _, out _)
-                    && affectedKeys.Contains(rowKey));
-            if (!match) continue;
+            if (!affectedIds.Contains(rowSong.Song.Id)) continue;
             if (TryGetNormalizedThumbnailKey(rowSong, out string k, out _, out _))
+            {
                 listCoverRetries.Remove(k);
-            QueueVisibleRowMetadata(pair.Key);
-            queuedSongIds.Add(rowSong.Song.Id);
+                if (rowSong.ListCover is null && !TryAssignCachedThumbnailByKey(rowSong, k))
+                    needSweep = true;
+            }
+            else if (rowSong.ListCover is null)
+            {
+                needSweep = true;
+            }
         }
 
         foreach (string id in affectedIds)
         {
-            if (queuedSongIds.Contains(id)) continue;
             if (viewModel.FindSong(id) is { } song && IsSongInActiveQueue(song))
             {
                 if (TryGetNormalizedThumbnailKey(song, out string k, out _, out _))
@@ -241,7 +473,10 @@ public sealed partial class MainWindow
             }
         }
 
-        if (songToAlbumIdCache.TryGetValue(songId, out string? albumId))
+        if (needSweep)
+            ScheduleViewportArtworkSweep();
+
+        if (albumId is not null)
         {
             if (albumArtworkEntries.TryGetValue(albumId, out var albumEntry))
                 albumEntry.RetryAt = default;
@@ -252,25 +487,34 @@ public sealed partial class MainWindow
     private void QueueVisibleArtworkForAlbum(string albumId)
     {
         if (closed || string.IsNullOrWhiteSpace(albumId)) return;
-        EnsureArtworkCatalogCache();
-        if (!albumToSongIdsCache.TryGetValue(albumId, out var songIds) || songIds.Count == 0) return;
+        EnsureArtworkCatalogCacheNonBlocking();
+        albumSharedSummaryCache.Remove(albumId);
+        if (artworkCatalogIndex is not { } index
+            || !index.AlbumToSongIds.TryGetValue(albumId, out var songIds)
+            || songIds.Length == 0)
+            return;
+
         var idSet = new HashSet<string>(songIds, StringComparer.Ordinal);
-        foreach (string id in idSet)
-        {
-            if (viewModel.FindSong(id) is { } s && TryGetNormalizedThumbnailKey(s, out string k, out _, out _))
-                listCoverRetries.Remove(k);
-        }
+        bool needSweep = false;
         foreach (var pair in artworkRows)
         {
             if (!pair.Key.IsLoaded || !idSet.Contains(pair.Value.Song.Song.Id)) continue;
-            if (pair.Value.Song.ListCover is null)
-                QueueVisibleRowMetadata(pair.Key);
+            var rowSong = pair.Value.Song;
+            if (rowSong.ListCover is not null) continue;
+            if (TryGetNormalizedThumbnailKey(rowSong, out string k, out _, out _))
+            {
+                listCoverRetries.Remove(k);
+                if (!TryAssignCachedThumbnailByKey(rowSong, k))
+                    needSweep = true;
+            }
         }
         foreach (string id in idSet)
         {
             if (viewModel.FindSong(id) is { } song && song.ListCover is null && IsSongInActiveQueue(song))
                 LoadQueueRowThumbnail(song);
         }
+        if (needSweep)
+            ScheduleViewportArtworkSweep();
     }
 
     private bool TryGetNormalizedThumbnailKey(LibrarySongItem song, out string key, out Uri? remoteUri, out string? localAudioPath)
@@ -307,6 +551,12 @@ public sealed partial class MainWindow
     {
         if (closed) return false;
         if (!TryGetNormalizedThumbnailKey(song, out string key, out _, out _)) return false;
+        return TryAssignCachedThumbnailByKey(song, key);
+    }
+
+    private bool TryAssignCachedThumbnailByKey(LibrarySongItem song, string key)
+    {
+        if (closed || key.Length == 0) return false;
         if (!sharedThumbnailMap.TryGetValue(key, out var node)) return false;
         sharedThumbnailLru.Remove(node);
         sharedThumbnailLru.AddLast(node);
@@ -323,6 +573,12 @@ public sealed partial class MainWindow
     {
         if (closed || song.Thumbnail is null) return;
         if (!TryGetNormalizedThumbnailKey(song, out string key, out _, out _)) return;
+        TouchCachedThumbnailByKey(song, key);
+    }
+
+    private void TouchCachedThumbnailByKey(LibrarySongItem song, string key)
+    {
+        if (closed || song.Thumbnail is null || key.Length == 0) return;
         if (sharedThumbnailMap.TryGetValue(key, out var node))
         {
             sharedThumbnailLru.Remove(node);
@@ -331,50 +587,34 @@ public sealed partial class MainWindow
         }
     }
 
-    private bool HasCachedThumbnailOnDisk(LibrarySongItem song)
-    {
-        if (!TryGetNormalizedThumbnailKey(song, out _, out Uri? remoteUri, out string? localAudioPath))
-            return false;
-        if (remoteUri is not null)
-        {
-            if (artworkCache.TryGetCachedThumbnailPath(remoteUri, out _) || ArtworkDiskCache.IsCachedPath(artworkCache.GetCachePath(remoteUri)))
-                return true;
-            if (remoteUri.AbsoluteUri.EndsWith("/front-500", StringComparison.Ordinal))
-            {
-                string largePath = artworkCache.GetCachePath(new Uri(remoteUri.AbsoluteUri[..^3] + "1200"));
-                if (ArtworkDiskCache.IsCachedPath(largePath)) return true;
-            }
-            return false;
-        }
-        if (localAudioPath is not null)
-        {
-            try
-            {
-                var info = new FileInfo(localAudioPath);
-                if (info.Exists)
-                    return artworkCache.TryGetCachedLocalThumbnailPath(localAudioPath, info.Length, info.LastWriteTimeUtc.Ticks, out _);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
-        return false;
-    }
-
     private Task LoadListCoverAsync(LibrarySongItem song, bool allowOffscreenPrefetch = false, bool allowQueue = false, CancellationToken token = default)
     {
         if (closed) return Task.CompletedTask;
         if (!allowOffscreenPrefetch && !allowQueue && !IsSongInActiveWindow(song)) return Task.CompletedTask;
-        if (TryAssignCachedThumbnail(song)) return Task.CompletedTask;
         if (song.ListCover is not null) return Task.CompletedTask;
         if (!TryGetNormalizedThumbnailKey(song, out string sourceKey, out Uri? remoteUri, out string? localAudioPath))
             return Task.CompletedTask;
+        if (TryAssignCachedThumbnailByKey(song, sourceKey)) return Task.CompletedTask;
+        return LoadListCoverResolvedAsync(song, sourceKey, remoteUri, localAudioPath, allowOffscreenPrefetch, allowQueue, token);
+    }
+
+    private Task LoadListCoverResolvedAsync(
+        LibrarySongItem song,
+        string sourceKey,
+        Uri? remoteUri,
+        string? localAudioPath,
+        bool allowOffscreenPrefetch,
+        bool allowQueue,
+        CancellationToken token = default,
+        bool allowSiblingFallback = true)
+    {
+        if (closed || song.ListCover is not null || sourceKey.Length == 0) return Task.CompletedTask;
 
         if (listCoverRetries.TryGetValue(sourceKey, out var retry))
         {
             if (retry.RetryAt > DateTimeOffset.UtcNow)
             {
-                // If the file arrived on disk via another view/background task, wake immediately.
-                if (!HasCachedThumbnailOnDisk(song))
+                if (!HasKnownDiskThumbnailKey(sourceKey))
                     return Task.CompletedTask;
                 listCoverRetries.Remove(sourceKey);
             }
@@ -406,10 +646,15 @@ public sealed partial class MainWindow
             return token.CanBeCanceled ? pending.Work.WaitAsync(token) : pending.Work;
         }
 
+        // If a near-complete detached hydration for this exact key is already writing to disk,
+        // wait briefly via next sweep instead of spawning duplicate concurrent file reads.
+        if (detachedHydrations.Contains(sourceKey))
+            return Task.CompletedTask;
+
         var op = new ListCoverOperation(sourceKey);
         op.Targets[song] = new(song, identity, allowOffscreenPrefetch, allowQueue);
         listCoverLoads[sourceKey] = op;
-        op.Work = ReadListCoverOperationAsync(op, remoteUri, localAudioPath);
+        op.Work = ReadListCoverOperationAsync(op, remoteUri, localAudioPath, allowSiblingFallback);
         _ = ForgetListCoverLoadAsync(sourceKey, op);
         return token.CanBeCanceled ? op.Work.WaitAsync(token) : op.Work;
     }
@@ -421,12 +666,89 @@ public sealed partial class MainWindow
         finally
         {
             if (listCoverLoads.GetValueOrDefault(sourceKey) == op) listCoverLoads.Remove(sourceKey);
+            detachedHydrations.Remove(sourceKey);
             op.DecodeCts.Dispose();
             op.HydrationCts.Dispose();
         }
     }
 
-    private async Task ReadListCoverOperationAsync(ListCoverOperation op, Uri? remoteUri, string? localAudioPath)
+    private async Task<ListCoverHydrationResult> HydrateListCoverBytesOffUiAsync(
+        ListCoverOperation op,
+        Uri? remoteUri,
+        string? localAudioPath,
+        CancellationToken decodeToken,
+        CancellationToken hydrationToken)
+    {
+        if (remoteUri is not null)
+        {
+            string thumbPath = artworkCache.GetThumbnailCachePath(remoteUri);
+            if (ArtworkDiskCache.IsCachedPath(thumbPath))
+            {
+                MarkKnownDiskThumbnail(op.SourceKey);
+                decodeToken.ThrowIfCancellationRequested();
+                return new(await File.ReadAllBytesAsync(thumbPath, decodeToken).ConfigureAwait(false));
+            }
+
+            string rawPath = artworkCache.GetCachePath(remoteUri);
+            string? existingRaw = ArtworkDiskCache.IsCachedPath(rawPath) ? rawPath : null;
+            if (existingRaw is null && remoteUri.AbsoluteUri.EndsWith("/front-500", StringComparison.Ordinal))
+            {
+                string largePath = artworkCache.GetCachePath(new Uri(remoteUri.AbsoluteUri[..^3] + "1200"));
+                if (ArtworkDiskCache.IsCachedPath(largePath)) existingRaw = largePath;
+            }
+            if (existingRaw is not null)
+            {
+                op.DiskHydrationStarted = true;
+                await EnsureDiskThumbnailFromFileAsync(existingRaw, thumbPath, hydrationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                if (IsOfflineMode)
+                    return new(null, OfflineBlocked: true);
+                if (artworkCache.IsKnownMissing(remoteUri))
+                    return new(null, DeterministicMissing: true);
+
+                op.IsRemoteNetworkFetch = true;
+                using var onlineLink = CreateOnlineLinkedCancellation(hydrationToken);
+                using var fg = foregroundPriorityGate.EnterForeground();
+                op.DiskHydrationStarted = true;
+                string downloadedPath = await artworkCache.GetAsync(remoteUri, ArtworkDownloadPriority.Foreground, onlineLink.Token).ConfigureAwait(false);
+                await EnsureDiskThumbnailFromFileAsync(downloadedPath, thumbPath, onlineLink.Token).ConfigureAwait(false);
+            }
+
+            if (ArtworkDiskCache.IsCachedPath(thumbPath))
+            {
+                MarkKnownDiskThumbnail(op.SourceKey);
+                if (decodeToken.IsCancellationRequested) return new(null);
+                return new(await File.ReadAllBytesAsync(thumbPath, decodeToken).ConfigureAwait(false));
+            }
+            if (ArtworkDiskCache.IsCachedPath(rawPath))
+            {
+                MarkKnownDiskThumbnail(op.SourceKey);
+                if (decodeToken.IsCancellationRequested) return new(null);
+                return new(await File.ReadAllBytesAsync(rawPath, decodeToken).ConfigureAwait(false));
+            }
+            return new(null, TransientFailure: true);
+        }
+
+        if (localAudioPath is not null)
+        {
+            string? thumbPath = await EnsureLocalEmbeddedThumbnailAsync(
+                localAudioPath,
+                hydrationToken,
+                onWorkStarted: () => op.DiskHydrationStarted = true).ConfigureAwait(false);
+            if (thumbPath is null)
+                return new(null, LocalMissing: true);
+
+            MarkKnownDiskThumbnail(op.SourceKey);
+            if (decodeToken.IsCancellationRequested) return new(null);
+            return new(await File.ReadAllBytesAsync(thumbPath, decodeToken).ConfigureAwait(false));
+        }
+
+        return new(null);
+    }
+
+    private async Task ReadListCoverOperationAsync(ListCoverOperation op, Uri? remoteUri, string? localAudioPath, bool allowSiblingFallback)
     {
         using var decodeLinked = CancellationTokenSource.CreateLinkedTokenSource(metadataCancellation.Token, op.DecodeCts.Token);
         using var hydrationLinked = CancellationTokenSource.CreateLinkedTokenSource(metadataCancellation.Token, op.HydrationCts.Token);
@@ -438,86 +760,56 @@ public sealed partial class MainWindow
         try
         {
             if (!HasValidTarget()) return;
-            byte[]? bytes = null;
-            if (remoteUri is not null)
+
+            var hydration = await Task.Run(
+                () => HydrateListCoverBytesOffUiAsync(op, remoteUri, localAudioPath, decodeToken, hydrationToken),
+                hydrationToken);
+
+            if (closed) return;
+
+            // If this detached hydration completed writing to disk after scrolling away, wake any matching visible row if scrolled back.
+            if (detachedHydrations.Remove(op.SourceKey) && HasKnownDiskThumbnailKey(op.SourceKey))
+                ScheduleViewportArtworkSweep();
+
+            if (hydration.OfflineBlocked)
             {
-                string thumbPath = artworkCache.GetThumbnailCachePath(remoteUri);
-                if (ArtworkDiskCache.IsCachedPath(thumbPath))
-                {
-                    bytes = await File.ReadAllBytesAsync(thumbPath, decodeToken);
-                }
-                else
-                {
-                    string rawPath = artworkCache.GetCachePath(remoteUri);
-                    string? existingRaw = ArtworkDiskCache.IsCachedPath(rawPath) ? rawPath : null;
-                    if (existingRaw is null && remoteUri.AbsoluteUri.EndsWith("/front-500", StringComparison.Ordinal))
-                    {
-                        string largePath = artworkCache.GetCachePath(new Uri(remoteUri.AbsoluteUri[..^3] + "1200"));
-                        if (ArtworkDiskCache.IsCachedPath(largePath)) existingRaw = largePath;
-                    }
-                    if (existingRaw is not null)
-                    {
-                        op.DiskHydrationStarted = true;
-                        await EnsureDiskThumbnailFromFileAsync(existingRaw, thumbPath, hydrationToken);
-                    }
-                    else
-                    {
-                        if (IsOfflineMode)
-                        {
-                            // Offline mode: never issue network download; fall back to local embedded cover if available.
-                            TryFallbackTargetsToLocalEmbedded(op.Targets.Values);
-                            return;
-                        }
-                        if (artworkCache.IsKnownMissing(remoteUri))
-                        {
-                            RecordCoverDeterministicMissing(op.SourceKey);
-                            TryFallbackTargetsToLocalEmbedded(op.Targets.Values);
-                            return;
-                        }
-                        op.IsRemoteNetworkFetch = true;
-                        op.DiskHydrationStarted = true;
-                        using var onlineLink = CreateOnlineLinkedCancellation(hydrationToken);
-                        using var fg = foregroundPriorityGate.EnterForeground();
-                        string downloadedPath = await artworkCache.GetAsync(remoteUri, ArtworkDownloadPriority.Foreground, onlineLink.Token);
-                        await EnsureDiskThumbnailFromFileAsync(downloadedPath, thumbPath, onlineLink.Token);
-                    }
-                    if (!HasValidTarget()) return;
-                    if (ArtworkDiskCache.IsCachedPath(thumbPath))
-                        bytes = await File.ReadAllBytesAsync(thumbPath, decodeToken);
-                    else if (ArtworkDiskCache.IsCachedPath(rawPath))
-                        bytes = await File.ReadAllBytesAsync(rawPath, decodeToken);
-                }
+                TryFallbackTargetsToLocalEmbedded(op.Targets.Values);
+                return;
             }
-            else if (localAudioPath is not null)
+            if (hydration.DeterministicMissing)
             {
-                op.DiskHydrationStarted = true;
-                string? resolvedPath = await Task.Run(() => File.Exists(localAudioPath) ? localAudioPath : null, hydrationToken);
-                if (resolvedPath is null) return;
-                string? thumbPath = await EnsureLocalEmbeddedThumbnailAsync(resolvedPath, hydrationToken);
-                if (thumbPath is null)
+                RecordCoverDeterministicMissing(op.SourceKey);
+                TryFallbackTargetsToLocalEmbedded(op.Targets.Values);
+                return;
+            }
+            if (hydration.TransientFailure)
+            {
+                RecordCoverTransientFailure(op.SourceKey);
+                return;
+            }
+            if (hydration.LocalMissing)
+            {
+                // Local embedded cover absent/unreadable: prevent repeated re-probing of the same sourceKey.
+                RecordCoverDeterministicMissing(op.SourceKey);
+                EnsureArtworkCatalogCacheNonBlocking();
+                foreach (var target in op.Targets.Values.ToArray())
                 {
-                    if (!closed)
+                    if (target.Song.ListCover is not null || !IsTargetRelevant(target)) continue;
+                    if (TryGetNormalizedThumbnailKey(target.Song, out string fallbackKey, out Uri? fbRemote, out string? fbLocal)
+                        && !string.Equals(fallbackKey, op.SourceKey, StringComparison.Ordinal))
                     {
-                        foreach (var target in op.Targets.Values.ToArray())
-                        {
-                            if (target.Song.ListCover is not null || !IsTargetRelevant(target)) continue;
-                            if (TryGetNormalizedThumbnailKey(target.Song, out string fallbackKey, out _, out _)
-                                && !string.Equals(fallbackKey, op.SourceKey, StringComparison.Ordinal))
-                            {
-                                _ = LoadListCoverAsync(target.Song, target.AllowOffscreenPrefetch, target.AllowQueue);
-                            }
-                            else if (target.Song.MetadataLoaded && IsSongVisible(target.Song))
-                            {
-                                QueueViewportForegroundLookup(target.Song);
-                            }
-                        }
+                        if (fbRemote is not null || allowSiblingFallback)
+                            _ = LoadListCoverResolvedAsync(target.Song, fallbackKey, fbRemote, fbLocal, target.AllowOffscreenPrefetch, target.AllowQueue, allowSiblingFallback: false);
                     }
-                    return;
+                    else if (!overviewScrolling && target.Song.MetadataLoaded && IsSongVisible(target.Song))
+                    {
+                        QueueViewportForegroundLookup(target.Song);
+                    }
                 }
-                if (!HasValidTarget()) return;
-                bytes = await File.ReadAllBytesAsync(thumbPath, decodeToken);
+                return;
             }
 
+            byte[]? bytes = hydration.Bytes;
             if (bytes is null || bytes.Length == 0 || !HasValidTarget()) return;
 
             await localThumbDecodeSlots.WaitAsync(decodeToken);
@@ -544,7 +836,7 @@ public sealed partial class MainWindow
                 bool visibleRow = IsSongVisible(target.Song);
                 target.Song.Thumbnail = image;
                 if (visibleRow) AnimateAsyncCoverArrival(target.Song);
-                if (songToAlbumIdCache.TryGetValue(target.Song.Song.Id, out string? albumId))
+                if (artworkCatalogIndex is { } index && index.SongToAlbumId.TryGetValue(target.Song.Song.Id, out string? albumId))
                     wokenAlbums.Add(albumId);
             }
             foreach (string albumId in wokenAlbums)
@@ -718,11 +1010,15 @@ public sealed partial class MainWindow
             var op = pair.Value;
             if (graceWindowKeys.Contains(pair.Key)) continue;
             if (op.Targets.Values.Any(target => target.AllowQueue && IsSongInActiveQueue(target.Song))) continue;
-            // Cancel UI bitmap decode/assignment for far-offscreen rows, but let already-started
-            // disk downloads/thumbnails finish writing to disk instead of discarding near-complete work.
+            // Cancel UI bitmap decode/assignment for far-offscreen rows.
+            // If disk hydration has NOT started yet (still queued behind other rows), cancel it immediately
+            // so rapid scrolling never piles up unbounded background tasks. Only let active in-flight
+            // disk writes finish cleanly and track them to prevent duplicate concurrent reads.
             op.DecodeCts.Cancel();
             if (!op.DiskHydrationStarted)
                 op.HydrationCts.Cancel();
+            else
+                detachedHydrations.Add(pair.Key);
             if (listCoverLoads.GetValueOrDefault(pair.Key) == op) listCoverLoads.Remove(pair.Key);
         }
     }
@@ -761,6 +1057,8 @@ public sealed partial class MainWindow
             op.HydrationCts.Cancel();
         }
         listCoverLoads.Clear();
+        detachedHydrations.Clear();
+        albumSharedSummaryCache.Clear();
         listCoverRetries.Clear();
         foreach (var node in sharedThumbnailLru)
         {
@@ -796,6 +1094,8 @@ public sealed partial class MainWindow
     {
         artworkResolutionGeneration++;
         localEmbeddedProbeCache.Clear();
+        knownDiskThumbCache.Clear();
+        albumSharedSummaryCache.Clear();
         listCoverRetries.Clear();
         artistImageRetries.Clear();
         sharedThumbnailLru.Clear();
@@ -818,13 +1118,45 @@ public sealed partial class MainWindow
         return queueRows.Any(row => ReferenceEquals(row.Song, song));
     }
 
-    private void TrimListCoverCache()
+    private void TrimListCoverCache(HashSet<LibrarySongItem>? activeWindowSongs = null)
     {
+        if (sharedThumbnailLru.Count <= ListCoverCacheCapacity) return;
+
+        HashSet<LibrarySongItem>? protectedSongs = null;
+        if (activeWindowSongs is not null)
+        {
+            protectedSongs = activeWindowSongs;
+        }
+        else if (ActiveOverviewSongList() is { } list && TryGetViewportBounds(list, out _, out _, out int windowStart, out int windowEnd))
+        {
+            protectedSongs = new HashSet<LibrarySongItem>();
+            for (int i = windowStart; i <= windowEnd; i++)
+            {
+                var item = list.Items[i] switch
+                {
+                    LibrarySongItem s => s,
+                    EntitySongRow row => row.Song,
+                    SearchResultRow searchRow => searchRow.Song,
+                    _ => null
+                };
+                if (item is not null) protectedSongs.Add(item);
+            }
+        }
+
+        if (queuePanelOpen || (ContentFrame.Content as ShellPage)?.PageKey == "首页")
+        {
+            protectedSongs ??= new HashSet<LibrarySongItem>();
+            if (currentQueueRow?.Song is { } cur) protectedSongs.Add(cur);
+            foreach (var row in queueRows)
+                if (row.Song is { } qSong) protectedSongs.Add(qSong);
+        }
+
         var node = sharedThumbnailLru.First;
         while (sharedThumbnailLru.Count > ListCoverCacheCapacity && node is not null)
         {
             var next = node.Next;
-            if (!node.Value.Holders.Any(IsSongInActiveWindowOrQueue))
+            bool inUse = protectedSongs is not null && node.Value.Holders.Any(protectedSongs.Contains);
+            if (!inUse)
             {
                 foreach (var holder in node.Value.Holders)
                 {
@@ -849,6 +1181,7 @@ public sealed partial class MainWindow
     {
         if (startupWarmupStarted || closed || IsIsolatedUiCheck()) return;
         startupWarmupStarted = true;
+        RequestArtworkCatalogCacheRefresh();
         var candidates = new List<LibrarySongItem>();
         var seen = new HashSet<LibrarySongItem>();
         void AddCandidate(LibrarySongItem? song)
@@ -1040,6 +1373,8 @@ public sealed partial class MainWindow
             op.HydrationCts.Cancel();
         }
         listCoverLoads.Clear();
+        detachedHydrations.Clear();
+        albumSharedSummaryCache.Clear();
         foreach (var sb in activeCoverFadeIns.Values.ToArray()) sb.Stop();
         activeCoverFadeIns.Clear();
         foreach (var row in artworkRows.Keys.ToArray()) ForgetSongRowArtwork(row);

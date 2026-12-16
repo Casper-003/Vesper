@@ -34,6 +34,8 @@ public sealed partial class MainWindow
     private readonly SemaphoreSlim localShellSlots = new(2, 2);
     private readonly SemaphoreSlim highResArtworkSlots = new(2, 2);
     private readonly ConcurrentDictionary<string, (long Length, long ModifiedUtcTicks, bool HasEmbedded)> localEmbeddedProbeCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, bool> knownDiskThumbCache = new(StringComparer.Ordinal);
+    private int localEmbeddedProbeGeneration;
     private static readonly HttpClient artworkHttp = new(new SocketsHttpHandler
     {
         AllowAutoRedirect = false,
@@ -63,9 +65,24 @@ public sealed partial class MainWindow
 
     private void RecordLocalEmbeddedProbe(string audioPath, long length, long ticks, bool hasEmbedded)
     {
-        if (!string.IsNullOrWhiteSpace(audioPath))
-            localEmbeddedProbeCache[audioPath] = (length, ticks, hasEmbedded);
+        if (string.IsNullOrWhiteSpace(audioPath)) return;
+        bool changed = !localEmbeddedProbeCache.TryGetValue(audioPath, out var existing)
+            || existing.HasEmbedded != hasEmbedded
+            || existing.Length != length
+            || existing.ModifiedUtcTicks != ticks;
+        localEmbeddedProbeCache[audioPath] = (length, ticks, hasEmbedded);
+        if (changed) Interlocked.Increment(ref localEmbeddedProbeGeneration);
     }
+
+    private void MarkKnownDiskThumbnail(string sourceKey)
+    {
+        if (string.IsNullOrWhiteSpace(sourceKey)) return;
+        if (knownDiskThumbCache.Count >= 4096) knownDiskThumbCache.Clear();
+        knownDiskThumbCache[sourceKey] = true;
+    }
+
+    private bool HasKnownDiskThumbnailKey(string sourceKey) =>
+        !string.IsNullOrWhiteSpace(sourceKey) && knownDiskThumbCache.ContainsKey(sourceKey);
 
     private async Task LoadCoverAsync(LibrarySongItem song, CancellationToken token = default)
     {
@@ -275,7 +292,7 @@ public sealed partial class MainWindow
     }
 
     private async Task<(byte[]? Bytes, long Length, long ModifiedUtcTicks, bool FileExists)> TryReadLocalEmbeddedArtworkBytesAsync(
-        string audioPath, uint shellMaxDimension, CancellationToken token)
+        string audioPath, uint shellMaxDimension, CancellationToken token, Action? onWorkStarted = null)
     {
         if (string.IsNullOrWhiteSpace(audioPath) || IsVideoFile(audioPath))
             return (null, 0L, 0L, false);
@@ -292,6 +309,12 @@ public sealed partial class MainWindow
         }, token).ConfigureAwait(false);
         if (!exists) return (null, 0L, 0L, false);
 
+        return await TryReadLocalEmbeddedArtworkBytesCoreAsync(audioPath, length, ticks, shellMaxDimension, token, onWorkStarted).ConfigureAwait(false);
+    }
+
+    private async Task<(byte[]? Bytes, long Length, long ModifiedUtcTicks, bool FileExists)> TryReadLocalEmbeddedArtworkBytesCoreAsync(
+        string audioPath, long length, long ticks, uint shellMaxDimension, CancellationToken token, Action? onWorkStarted = null)
+    {
         if (artworkCache.HasLocalThumbnailMissingMarker(audioPath, length, ticks))
         {
             RecordLocalEmbeddedProbe(audioPath, length, ticks, hasEmbedded: false);
@@ -306,6 +329,8 @@ public sealed partial class MainWindow
             {
                 await localEmbeddedReadSlots.WaitAsync(token).ConfigureAwait(false);
                 managedEntered = true;
+                token.ThrowIfCancellationRequested();
+                onWorkStarted?.Invoke();
                 if (artworkCache.HasLocalThumbnailMissingMarker(audioPath, length, ticks))
                 {
                     RecordLocalEmbeddedProbe(audioPath, length, ticks, hasEmbedded: false);
@@ -324,36 +349,54 @@ public sealed partial class MainWindow
             finally { if (managedEntered) localEmbeddedReadSlots.Release(); }
         }
 
-        // Fallback safely to Windows Shell thumbnail only for unsupported audio container formats.
+        // Fallback safely to Windows Shell thumbnail only for unsupported audio container formats (bounded timeout).
         bool shellEntered = false;
         try
         {
             await localShellSlots.WaitAsync(token).ConfigureAwait(false);
             shellEntered = true;
+            token.ThrowIfCancellationRequested();
+            onWorkStarted?.Invoke();
             if (artworkCache.HasLocalThumbnailMissingMarker(audioPath, length, ticks))
             {
                 RecordLocalEmbeddedProbe(audioPath, length, ticks, hasEmbedded: false);
                 return (null, length, ticks, true);
             }
-            var file = await StorageFile.GetFileFromPathAsync(audioPath).AsTask(token).ConfigureAwait(false);
-            var options = shellMaxDimension <= ListCoverDecodeWidth
-                ? ThumbnailOptions.ResizeThumbnail
-                : ThumbnailOptions.UseCurrentScale;
-            using var thumbnail = await file.GetThumbnailAsync(ThumbnailMode.MusicView, shellMaxDimension, options)
-                .AsTask(token).ConfigureAwait(false);
-            if (thumbnail is null || thumbnail.Type != ThumbnailType.Image)
+            using var shellTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            shellTimeout.CancelAfter(TimeSpan.FromSeconds(3));
+            var shellToken = shellTimeout.Token;
+            try
+            {
+                var file = await StorageFile.GetFileFromPathAsync(audioPath).AsTask(shellToken).WaitAsync(TimeSpan.FromSeconds(3), token).ConfigureAwait(false);
+                var options = shellMaxDimension <= ListCoverDecodeWidth
+                    ? ThumbnailOptions.ResizeThumbnail
+                    : ThumbnailOptions.UseCurrentScale;
+                using var thumbnail = await file.GetThumbnailAsync(ThumbnailMode.MusicView, shellMaxDimension, options)
+                    .AsTask(shellToken).WaitAsync(TimeSpan.FromSeconds(3), token).ConfigureAwait(false);
+                if (thumbnail is null || thumbnail.Type != ThumbnailType.Image)
+                {
+                    RecordLocalEmbeddedProbe(audioPath, length, ticks, hasEmbedded: false);
+                    await artworkCache.WriteLocalThumbnailMissingMarkerAsync(audioPath, length, ticks, token).ConfigureAwait(false);
+                    return (null, length, ticks, true);
+                }
+                using var source = thumbnail.AsStreamForRead();
+                byte[] bytes = await ReadCoverBytesAsync(source, shellToken).ConfigureAwait(false);
+                bool hasBytes = bytes.Length > 0;
+                RecordLocalEmbeddedProbe(audioPath, length, ticks, hasBytes);
+                if (!hasBytes)
+                    await artworkCache.WriteLocalThumbnailMissingMarkerAsync(audioPath, length, ticks, token).ConfigureAwait(false);
+                return (hasBytes ? bytes : null, length, ticks, true);
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
                 RecordLocalEmbeddedProbe(audioPath, length, ticks, hasEmbedded: false);
-                await artworkCache.WriteLocalThumbnailMissingMarkerAsync(audioPath, length, ticks, token).ConfigureAwait(false);
                 return (null, length, ticks, true);
             }
-            using var source = thumbnail.AsStreamForRead();
-            byte[] bytes = await ReadCoverBytesAsync(source, token).ConfigureAwait(false);
-            bool hasBytes = bytes.Length > 0;
-            RecordLocalEmbeddedProbe(audioPath, length, ticks, hasBytes);
-            if (!hasBytes)
-                await artworkCache.WriteLocalThumbnailMissingMarkerAsync(audioPath, length, ticks, token).ConfigureAwait(false);
-            return (hasBytes ? bytes : null, length, ticks, true);
+            catch (TimeoutException)
+            {
+                RecordLocalEmbeddedProbe(audioPath, length, ticks, hasEmbedded: false);
+                return (null, length, ticks, true);
+            }
         }
         finally { if (shellEntered) localShellSlots.Release(); }
     }
@@ -406,7 +449,7 @@ public sealed partial class MainWindow
         catch (Exception) when (!token.IsCancellationRequested) { /* Best-effort disk thumbnail generation. */ }
     }
 
-    private async Task<string?> EnsureLocalEmbeddedThumbnailAsync(string audioPath, CancellationToken token)
+    private async Task<string?> EnsureLocalEmbeddedThumbnailAsync(string audioPath, CancellationToken token, Action? onWorkStarted = null)
     {
         if (string.IsNullOrWhiteSpace(audioPath) || IsVideoFile(audioPath)) return null;
         var (exists, length, ticks) = await Task.Run(() =>
@@ -430,11 +473,16 @@ public sealed partial class MainWindow
             RecordLocalEmbeddedProbe(audioPath, length, ticks, hasEmbedded: false);
             return null;
         }
-        var (bytes, _, _, _) = await TryReadLocalEmbeddedArtworkBytesAsync(audioPath, ListCoverDecodeWidth, token).ConfigureAwait(false);
+        var (bytes, _, _, _) = await TryReadLocalEmbeddedArtworkBytesCoreAsync(audioPath, length, ticks, ListCoverDecodeWidth, token, onWorkStarted).ConfigureAwait(false);
         if (bytes is null || bytes.Length == 0) return null;
         string targetPath = artworkCache.GetLocalThumbnailCachePath(audioPath, length, ticks);
         await EnsureDiskThumbnailFromBytesAsync(targetPath, bytes, token).ConfigureAwait(false);
-        return ArtworkDiskCache.IsCachedPath(targetPath) ? targetPath : null;
+        if (ArtworkDiskCache.IsCachedPath(targetPath))
+            return targetPath;
+        // Embedded bytes were present but unencodable/corrupted; prevent infinite retry loops.
+        RecordLocalEmbeddedProbe(audioPath, length, ticks, hasEmbedded: false);
+        await artworkCache.WriteLocalThumbnailMissingMarkerAsync(audioPath, length, ticks, token).ConfigureAwait(false);
+        return null;
     }
 
     private static async Task<byte[]> ReadCoverBytesAsync(Stream stream, CancellationToken token)
