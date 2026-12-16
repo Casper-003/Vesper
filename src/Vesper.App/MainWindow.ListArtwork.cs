@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -26,13 +27,108 @@ public sealed partial class MainWindow
 
     private sealed class ListCoverOperation(string sourceKey)
     {
+        private readonly object ctsGate = new();
+        private readonly CancellationTokenSource decodeCts = new();
+        private readonly CancellationTokenSource hydrationCts = new();
+        private bool decodeCanceled;
+        private bool hydrationCanceled;
+        private bool workCompleted;
+        private int activeCancels;
+        private bool disposed;
+
         internal string SourceKey { get; } = sourceKey;
-        internal CancellationTokenSource DecodeCts { get; } = new();
-        internal CancellationTokenSource HydrationCts { get; } = new();
         internal Dictionary<LibrarySongItem, ListCoverTarget> Targets { get; } = [];
         internal Task Work { get; set; } = Task.CompletedTask;
         internal volatile bool DiskHydrationStarted;
         internal volatile bool IsRemoteNetworkFetch;
+        internal volatile bool RemovedFromMap;
+        internal volatile bool WasDetached;
+
+        internal bool IsDecodeCanceled => Volatile.Read(ref decodeCanceled);
+
+        internal bool TryCreateLinkedTokens(
+            CancellationToken parent,
+            out CancellationTokenSource? decodeLinked,
+            out CancellationTokenSource? hydrationLinked)
+        {
+            lock (ctsGate)
+            {
+                if (disposed || decodeCanceled)
+                {
+                    decodeLinked = null;
+                    hydrationLinked = null;
+                    return false;
+                }
+                decodeLinked = CancellationTokenSource.CreateLinkedTokenSource(parent, decodeCts.Token);
+                hydrationLinked = CancellationTokenSource.CreateLinkedTokenSource(parent, hydrationCts.Token);
+                return true;
+            }
+        }
+
+        internal void Cancel(bool cancelHydration)
+        {
+            CancellationTokenSource? decodeToCancel = null;
+            CancellationTokenSource? hydrationToCancel = null;
+            lock (ctsGate)
+            {
+                if (disposed) return;
+                activeCancels++;
+                if (!decodeCanceled)
+                {
+                    decodeCanceled = true;
+                    decodeToCancel = decodeCts;
+                }
+                if (cancelHydration && !hydrationCanceled)
+                {
+                    hydrationCanceled = true;
+                    hydrationToCancel = hydrationCts;
+                }
+            }
+            try
+            {
+                try { decodeToCancel?.Cancel(); }
+                catch (ObjectDisposedException) { }
+                try { hydrationToCancel?.Cancel(); }
+                catch (ObjectDisposedException) { }
+            }
+            finally
+            {
+                bool shouldDispose = false;
+                lock (ctsGate)
+                {
+                    activeCancels--;
+                    if (activeCancels == 0 && workCompleted && !disposed)
+                    {
+                        disposed = true;
+                        shouldDispose = true;
+                    }
+                }
+                if (shouldDispose)
+                {
+                    decodeCts.Dispose();
+                    hydrationCts.Dispose();
+                }
+            }
+        }
+
+        internal void MarkWorkCompletedAndDispose()
+        {
+            bool shouldDispose = false;
+            lock (ctsGate)
+            {
+                workCompleted = true;
+                if (activeCancels == 0 && !disposed)
+                {
+                    disposed = true;
+                    shouldDispose = true;
+                }
+            }
+            if (shouldDispose)
+            {
+                decodeCts.Dispose();
+                hydrationCts.Dispose();
+            }
+        }
     }
 
     private sealed record CoverRetryState(DateTimeOffset RetryAt, int TransientFailures, bool DeterministicMissing);
@@ -64,7 +160,8 @@ public sealed partial class MainWindow
 
     private readonly Dictionary<FrameworkElement, (LibrarySongItem Song, PropertyChangedEventHandler Handler)> artworkRows = [];
     private readonly Dictionary<string, ListCoverOperation> listCoverLoads = [];
-    private readonly HashSet<string> detachedHydrations = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> detachedHydrations = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim listCoverHydrationSlots = new(6, 6);
     private readonly Dictionary<string, CoverRetryState> listCoverRetries = [];
     private readonly LinkedList<ThumbnailCacheEntry> sharedThumbnailLru = new();
     private readonly Dictionary<string, LinkedListNode<ThumbnailCacheEntry>> sharedThumbnailMap = [];
@@ -81,6 +178,8 @@ public sealed partial class MainWindow
     private long cachedSummaryCatalogRevision = -1;
     private readonly Dictionary<string, AlbumSharedSummary> albumSharedSummaryCache = new(StringComparer.Ordinal);
     private const int ListCoverCacheCapacity = 512;
+    private const int ListCoverRetryCapacity = 4096;
+    private const int MaxDetachedRemoteHydrations = 4;
     private const int ListCoverDecodeWidth = 128;
 
     private void RequestArtworkCatalogCacheRefresh()
@@ -514,7 +613,7 @@ public sealed partial class MainWindow
                     && !(localPath is not null && TryGetKnownLocalEmbeddedState(localPath) == true);
                 if (blockedByMissing) continue;
                 listCoverRetries.Remove(k);
-                if (!TryAssignCachedThumbnailByKey(rowSong, k))
+                if (!TryAssignCachedThumbnailByKey(rowSong, k) && !listCoverLoads.ContainsKey(k))
                     needSweep = true;
             }
         }
@@ -619,6 +718,7 @@ public sealed partial class MainWindow
         bool allowSiblingFallback = true)
     {
         if (closed || song.ListCover is not null || sourceKey.Length == 0) return Task.CompletedTask;
+        if (TryAssignCachedThumbnailByKey(song, sourceKey)) return Task.CompletedTask;
 
         if (listCoverRetries.TryGetValue(sourceKey, out var retry))
         {
@@ -635,7 +735,7 @@ public sealed partial class MainWindow
         }
 
         string identity = song.ArtworkIdentity;
-        if (listCoverLoads.TryGetValue(sourceKey, out var pending) && !pending.DecodeCts.IsCancellationRequested)
+        if (listCoverLoads.TryGetValue(sourceKey, out var pending) && !pending.IsDecodeCanceled)
         {
             if (pending.Targets.TryGetValue(song, out var target))
             {
@@ -656,9 +756,9 @@ public sealed partial class MainWindow
             return token.CanBeCanceled ? pending.Work.WaitAsync(token) : pending.Work;
         }
 
-        // If a near-complete detached hydration for this exact key is already writing to disk,
-        // wait briefly via next sweep instead of spawning duplicate concurrent file reads.
-        if (detachedHydrations.Contains(sourceKey))
+        // If a near-complete detached remote hydration for this exact key is already writing to disk,
+        // wait briefly via next sweep instead of spawning duplicate concurrent downloads.
+        if (detachedHydrations.ContainsKey(sourceKey))
             return Task.CompletedTask;
 
         var op = new ListCoverOperation(sourceKey);
@@ -671,14 +771,30 @@ public sealed partial class MainWindow
 
     private async Task ForgetListCoverLoadAsync(string sourceKey, ListCoverOperation op)
     {
-        try { await op.Work; }
+        try { await op.Work.ConfigureAwait(false); }
         catch (Exception) { }
         finally
         {
-            if (listCoverLoads.GetValueOrDefault(sourceKey) == op) listCoverLoads.Remove(sourceKey);
-            detachedHydrations.Remove(sourceKey);
-            op.DecodeCts.Dispose();
-            op.HydrationCts.Dispose();
+            detachedHydrations.TryRemove(sourceKey, out _);
+            op.MarkWorkCompletedAndDispose();
+            if (!op.RemovedFromMap)
+            {
+                if (DispatcherQueue.HasThreadAccess)
+                {
+                    if (listCoverLoads.GetValueOrDefault(sourceKey) == op)
+                        listCoverLoads.Remove(sourceKey);
+                    op.RemovedFromMap = true;
+                }
+                else
+                {
+                    DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                    {
+                        if (listCoverLoads.GetValueOrDefault(sourceKey) == op)
+                            listCoverLoads.Remove(sourceKey);
+                        op.RemovedFromMap = true;
+                    });
+                }
+            }
         }
     }
 
@@ -692,39 +808,57 @@ public sealed partial class MainWindow
         if (remoteUri is not null)
         {
             string thumbPath = artworkCache.GetThumbnailCachePath(remoteUri);
-            if (ArtworkDiskCache.IsCachedPath(thumbPath))
-            {
-                MarkKnownDiskThumbnail(op.SourceKey);
-                decodeToken.ThrowIfCancellationRequested();
-                return new(await File.ReadAllBytesAsync(thumbPath, decodeToken).ConfigureAwait(false));
-            }
-
             string rawPath = artworkCache.GetCachePath(remoteUri);
-            string? existingRaw = ArtworkDiskCache.IsCachedPath(rawPath) ? rawPath : null;
-            if (existingRaw is null && remoteUri.AbsoluteUri.EndsWith("/front-500", StringComparison.Ordinal))
+            string? existingRaw = null;
+            bool enteredLocal = false;
+            try
             {
-                string largePath = artworkCache.GetCachePath(new Uri(remoteUri.AbsoluteUri[..^3] + "1200"));
-                if (ArtworkDiskCache.IsCachedPath(largePath)) existingRaw = largePath;
-            }
-            if (existingRaw is not null)
-            {
-                op.DiskHydrationStarted = true;
-                await EnsureDiskThumbnailFromFileAsync(existingRaw, thumbPath, hydrationToken).ConfigureAwait(false);
-            }
-            else
-            {
-                if (IsOfflineMode)
-                    return new(null, OfflineBlocked: true);
-                if (artworkCache.IsKnownMissing(remoteUri))
-                    return new(null, DeterministicMissing: true);
+                await listCoverHydrationSlots.WaitAsync(hydrationToken).ConfigureAwait(false);
+                enteredLocal = true;
+                if (ArtworkDiskCache.IsCachedPath(thumbPath))
+                {
+                    MarkKnownDiskThumbnail(op.SourceKey);
+                    if (decodeToken.IsCancellationRequested) return new(null);
+                    return new(await File.ReadAllBytesAsync(thumbPath, decodeToken).ConfigureAwait(false));
+                }
 
-                op.IsRemoteNetworkFetch = true;
-                using var onlineLink = CreateOnlineLinkedCancellation(hydrationToken);
-                using var fg = foregroundPriorityGate.EnterForeground();
-                op.DiskHydrationStarted = true;
-                string downloadedPath = await artworkCache.GetAsync(remoteUri, ArtworkDownloadPriority.Foreground, onlineLink.Token).ConfigureAwait(false);
-                await EnsureDiskThumbnailFromFileAsync(downloadedPath, thumbPath, onlineLink.Token).ConfigureAwait(false);
+                existingRaw = ArtworkDiskCache.IsCachedPath(rawPath) ? rawPath : null;
+                if (existingRaw is null && remoteUri.AbsoluteUri.EndsWith("/front-500", StringComparison.Ordinal))
+                {
+                    string largePath = artworkCache.GetCachePath(new Uri(remoteUri.AbsoluteUri[..^3] + "1200"));
+                    if (ArtworkDiskCache.IsCachedPath(largePath)) existingRaw = largePath;
+                }
+                if (existingRaw is not null)
+                {
+                    await EnsureDiskThumbnailFromFileAsync(existingRaw, thumbPath, hydrationToken).ConfigureAwait(false);
+                    if (ArtworkDiskCache.IsCachedPath(thumbPath))
+                    {
+                        MarkKnownDiskThumbnail(op.SourceKey);
+                        if (decodeToken.IsCancellationRequested) return new(null);
+                        return new(await File.ReadAllBytesAsync(thumbPath, decodeToken).ConfigureAwait(false));
+                    }
+                    if (ArtworkDiskCache.IsCachedPath(rawPath))
+                    {
+                        MarkKnownDiskThumbnail(op.SourceKey);
+                        if (decodeToken.IsCancellationRequested) return new(null);
+                        return new(await File.ReadAllBytesAsync(rawPath, decodeToken).ConfigureAwait(false));
+                    }
+                    return new(null, TransientFailure: true);
+                }
             }
+            finally { if (enteredLocal) listCoverHydrationSlots.Release(); }
+
+            if (IsOfflineMode)
+                return new(null, OfflineBlocked: true);
+            if (artworkCache.IsKnownMissing(remoteUri))
+                return new(null, DeterministicMissing: true);
+
+            op.IsRemoteNetworkFetch = true;
+            using var onlineLink = CreateOnlineLinkedCancellation(hydrationToken);
+            using var fg = foregroundPriorityGate.EnterForeground();
+            op.DiskHydrationStarted = true;
+            string downloadedPath = await artworkCache.GetAsync(remoteUri, ArtworkDownloadPriority.Foreground, onlineLink.Token).ConfigureAwait(false);
+            await EnsureDiskThumbnailFromFileAsync(downloadedPath, thumbPath, onlineLink.Token).ConfigureAwait(false);
 
             if (ArtworkDiskCache.IsCachedPath(thumbPath))
             {
@@ -743,53 +877,167 @@ public sealed partial class MainWindow
 
         if (localAudioPath is not null)
         {
-            string? thumbPath = await EnsureLocalEmbeddedThumbnailAsync(
-                localAudioPath,
-                hydrationToken,
-                onWorkStarted: () => op.DiskHydrationStarted = true).ConfigureAwait(false);
-            if (thumbPath is null)
-                return new(null, LocalMissing: true);
+            bool enteredLocal = false;
+            try
+            {
+                await listCoverHydrationSlots.WaitAsync(hydrationToken).ConfigureAwait(false);
+                enteredLocal = true;
+                string? thumbPath = await EnsureLocalEmbeddedThumbnailAsync(
+                    localAudioPath,
+                    hydrationToken).ConfigureAwait(false);
+                if (thumbPath is null)
+                    return new(null, LocalMissing: true);
 
-            MarkKnownDiskThumbnail(op.SourceKey);
-            if (decodeToken.IsCancellationRequested) return new(null);
-            return new(await File.ReadAllBytesAsync(thumbPath, decodeToken).ConfigureAwait(false));
+                MarkKnownDiskThumbnail(op.SourceKey);
+                if (decodeToken.IsCancellationRequested) return new(null);
+                return new(await File.ReadAllBytesAsync(thumbPath, decodeToken).ConfigureAwait(false));
+            }
+            finally { if (enteredLocal) listCoverHydrationSlots.Release(); }
         }
 
         return new(null);
     }
 
+    private Task RunOnUiForListCoverAsync(Func<Task> action)
+    {
+        if (closed) return Task.CompletedTask;
+        if (DispatcherQueue.HasThreadAccess) return action();
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, async () =>
+        {
+            try
+            {
+                if (!closed) await action();
+                tcs.TrySetResult();
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetException(ex);
+            }
+        }))
+        {
+            tcs.TrySetResult();
+        }
+        return tcs.Task;
+    }
+
     private async Task ReadListCoverOperationAsync(ListCoverOperation op, Uri? remoteUri, string? localAudioPath, bool allowSiblingFallback)
     {
-        using var decodeLinked = CancellationTokenSource.CreateLinkedTokenSource(metadataCancellation.Token, op.DecodeCts.Token);
-        using var hydrationLinked = CancellationTokenSource.CreateLinkedTokenSource(metadataCancellation.Token, op.HydrationCts.Token);
-        var decodeToken = decodeLinked.Token;
-        var hydrationToken = hydrationLinked.Token;
+        if (closed || !op.TryCreateLinkedTokens(metadataCancellation.Token, out var decodeLinked, out var hydrationLinked)
+            || decodeLinked is null || hydrationLinked is null)
+        {
+            if (DispatcherQueue.HasThreadAccess && listCoverLoads.GetValueOrDefault(op.SourceKey) == op)
+            {
+                listCoverLoads.Remove(op.SourceKey);
+                op.RemovedFromMap = true;
+            }
+            return;
+        }
+        using var decodeScope = decodeLinked;
+        using var hydrationScope = hydrationLinked;
+        var decodeToken = decodeScope.Token;
+        var hydrationToken = hydrationScope.Token;
+
+        bool HasValidTargetOnUi() => !closed && !decodeToken.IsCancellationRequested
+            && op.Targets.Values.Any(target => target.Song.ArtworkIdentity == target.Identity && IsTargetRelevant(target));
+
+        try
+        {
+            if (!HasValidTargetOnUi())
+            {
+                if (listCoverLoads.GetValueOrDefault(op.SourceKey) == op)
+                {
+                    listCoverLoads.Remove(op.SourceKey);
+                    op.RemovedFromMap = true;
+                }
+                return;
+            }
+
+            var hydration = await Task.Run(
+                () => HydrateListCoverBytesOffUiAsync(op, remoteUri, localAudioPath, decodeToken, hydrationToken),
+                hydrationToken).ConfigureAwait(false);
+
+            if (closed) return;
+
+            // Offscreen-canceled loads exit strictly on the worker thread without posting to the UI queue.
+            if (decodeToken.IsCancellationRequested)
+            {
+                if (detachedHydrations.TryRemove(op.SourceKey, out _) && HasKnownDiskThumbnailKey(op.SourceKey))
+                {
+                    DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                    {
+                        if (!closed && !overviewScrolling) ScheduleViewportArtworkSweep();
+                    });
+                }
+                return;
+            }
+
+            await RunOnUiForListCoverAsync(() => ApplyListCoverHydrationOnUiAsync(op, hydration, allowSiblingFallback, decodeToken)).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { }
+        catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Gone)
+        {
+            if (!closed)
+            {
+                await RunOnUiForListCoverAsync(() =>
+                {
+                    RecordCoverDeterministicMissing(op.SourceKey);
+                    if (!decodeToken.IsCancellationRequested) TryFallbackTargetsToLocalEmbedded(op.Targets.Values);
+                    if (listCoverLoads.GetValueOrDefault(op.SourceKey) == op)
+                    {
+                        listCoverLoads.Remove(op.SourceKey);
+                        op.RemovedFromMap = true;
+                    }
+                    return Task.CompletedTask;
+                }).ConfigureAwait(false);
+            }
+        }
+        catch (Exception)
+        {
+            if (!closed && !decodeToken.IsCancellationRequested && !IsOfflineMode)
+            {
+                await RunOnUiForListCoverAsync(() =>
+                {
+                    if (!decodeToken.IsCancellationRequested && !IsOfflineMode)
+                        RecordCoverTransientFailure(op.SourceKey);
+                    if (listCoverLoads.GetValueOrDefault(op.SourceKey) == op)
+                    {
+                        listCoverLoads.Remove(op.SourceKey);
+                        op.RemovedFromMap = true;
+                    }
+                    return Task.CompletedTask;
+                }).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task ApplyListCoverHydrationOnUiAsync(
+        ListCoverOperation op,
+        ListCoverHydrationResult hydration,
+        bool allowSiblingFallback,
+        CancellationToken decodeToken)
+    {
         bool HasValidTarget() => !closed && !decodeToken.IsCancellationRequested
             && op.Targets.Values.Any(target => target.Song.ArtworkIdentity == target.Identity && IsTargetRelevant(target));
         bool enteredDecode = false;
         try
         {
-            if (!HasValidTarget()) return;
-
-            var hydration = await Task.Run(
-                () => HydrateListCoverBytesOffUiAsync(op, remoteUri, localAudioPath, decodeToken, hydrationToken),
-                hydrationToken);
-
             if (closed) return;
 
-            // If this detached hydration completed writing to disk after scrolling away, wake any matching visible row if scrolled back.
-            if (detachedHydrations.Remove(op.SourceKey) && HasKnownDiskThumbnailKey(op.SourceKey))
+            if (detachedHydrations.TryRemove(op.SourceKey, out _) && HasKnownDiskThumbnailKey(op.SourceKey) && !overviewScrolling)
                 ScheduleViewportArtworkSweep();
 
             if (hydration.OfflineBlocked)
             {
-                TryFallbackTargetsToLocalEmbedded(op.Targets.Values);
+                if (!decodeToken.IsCancellationRequested)
+                    TryFallbackTargetsToLocalEmbedded(op.Targets.Values);
                 return;
             }
             if (hydration.DeterministicMissing)
             {
                 RecordCoverDeterministicMissing(op.SourceKey);
-                TryFallbackTargetsToLocalEmbedded(op.Targets.Values);
+                if (!decodeToken.IsCancellationRequested)
+                    TryFallbackTargetsToLocalEmbedded(op.Targets.Values);
                 return;
             }
             if (hydration.TransientFailure)
@@ -801,6 +1049,7 @@ public sealed partial class MainWindow
             {
                 // Local embedded cover absent/unreadable: prevent repeated re-probing of the same sourceKey.
                 RecordCoverDeterministicMissing(op.SourceKey);
+                if (decodeToken.IsCancellationRequested) return;
                 EnsureArtworkCatalogCacheNonBlocking();
                 foreach (var target in op.Targets.Values.ToArray())
                 {
@@ -808,7 +1057,7 @@ public sealed partial class MainWindow
                     if (TryGetNormalizedThumbnailKey(target.Song, out string fallbackKey, out Uri? fbRemote, out string? fbLocal)
                         && !string.Equals(fallbackKey, op.SourceKey, StringComparison.Ordinal))
                     {
-                        if (fbRemote is not null || allowSiblingFallback)
+                        if (!TryAssignCachedThumbnailByKey(target.Song, fallbackKey) && (fbRemote is not null || allowSiblingFallback))
                             _ = LoadListCoverResolvedAsync(target.Song, fallbackKey, fbRemote, fbLocal, target.AllowOffscreenPrefetch, target.AllowQueue, allowSiblingFallback: false);
                     }
                     else if (!overviewScrolling && target.Song.MetadataLoaded && IsSongVisible(target.Song))
@@ -839,32 +1088,39 @@ public sealed partial class MainWindow
             RememberSharedThumbnail(op.SourceKey, image, validTargets.Select(target => target.Song));
             listCoverRetries.Remove(op.SourceKey);
 
-            var wokenAlbums = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string>? wokenAlbums = null;
             foreach (var target in validTargets)
             {
                 if (target.Song.ListCover is not null) continue;
                 bool visibleRow = IsSongVisible(target.Song);
                 target.Song.Thumbnail = image;
-                if (visibleRow) AnimateAsyncCoverArrival(target.Song);
-                if (artworkCatalogIndex is { } index && index.SongToAlbumId.TryGetValue(target.Song.Song.Id, out string? albumId))
-                    wokenAlbums.Add(albumId);
+                if (visibleRow && !overviewFastScrolling) AnimateAsyncCoverArrival(target.Song);
+                if (!overviewScrolling && artworkCatalogIndex is { } index
+                    && index.SongToAlbumId.TryGetValue(target.Song.Song.Id, out string? albumId))
+                {
+                    (wokenAlbums ??= new HashSet<string>(StringComparer.Ordinal)).Add(albumId);
+                }
             }
-            foreach (string albumId in wokenAlbums)
-                QueueVisibleArtworkForAlbum(albumId);
+            if (wokenAlbums is not null)
+            {
+                foreach (string albumId in wokenAlbums)
+                    QueueVisibleArtworkForAlbum(albumId);
+            }
         }
         catch (OperationCanceledException) { }
-        catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Gone)
+        catch (Exception)
         {
-            RecordCoverDeterministicMissing(op.SourceKey);
-            if (!closed) TryFallbackTargetsToLocalEmbedded(op.Targets.Values);
-        }
-        catch (Exception) when (!decodeToken.IsCancellationRequested && !IsOfflineMode)
-        {
-            RecordCoverTransientFailure(op.SourceKey);
+            if (!decodeToken.IsCancellationRequested && !closed && !IsOfflineMode)
+                RecordCoverTransientFailure(op.SourceKey);
         }
         finally
         {
             if (enteredDecode) localThumbDecodeSlots.Release();
+            if (listCoverLoads.GetValueOrDefault(op.SourceKey) == op)
+            {
+                listCoverLoads.Remove(op.SourceKey);
+                op.RemovedFromMap = true;
+            }
         }
     }
 
@@ -928,13 +1184,14 @@ public sealed partial class MainWindow
 
     private void RecordCoverDeterministicMissing(string sourceKey)
     {
-        if (listCoverRetries.Count >= ListCoverCacheCapacity) listCoverRetries.Remove(listCoverRetries.Keys.First());
+        if (listCoverRetries.Count >= ListCoverRetryCapacity && !listCoverRetries.ContainsKey(sourceKey))
+            listCoverRetries.Remove(listCoverRetries.Keys.First());
         listCoverRetries[sourceKey] = new(DateTimeOffset.UtcNow + EnrichmentRetryPolicy.DeterministicMissingCooldown, 0, DeterministicMissing: true);
     }
 
     private void RecordCoverTransientFailure(string sourceKey)
     {
-        if (listCoverRetries.Count >= ListCoverCacheCapacity && !listCoverRetries.ContainsKey(sourceKey))
+        if (listCoverRetries.Count >= ListCoverRetryCapacity && !listCoverRetries.ContainsKey(sourceKey))
             listCoverRetries.Remove(listCoverRetries.Keys.First());
         int failures = listCoverRetries.TryGetValue(sourceKey, out var previous) ? previous.TransientFailures + 1 : 1;
         TimeSpan delay = failures switch
@@ -1015,34 +1272,46 @@ public sealed partial class MainWindow
 
     private void CancelOffscreenListCoverLoads(HashSet<string> graceWindowKeys)
     {
+        if (listCoverLoads.Count == 0) return;
         foreach (var pair in listCoverLoads.ToArray())
         {
             var op = pair.Value;
             if (graceWindowKeys.Contains(pair.Key)) continue;
             if (op.Targets.Values.Any(target => target.AllowQueue && IsSongInActiveQueue(target.Song))) continue;
-            // Cancel UI bitmap decode/assignment for far-offscreen rows.
-            // If disk hydration has NOT started yet (still queued behind other rows), cancel it immediately
-            // so rapid scrolling never piles up unbounded background tasks. Only let active in-flight
-            // disk writes finish cleanly and track them to prevent duplicate concurrent reads.
-            op.DecodeCts.Cancel();
-            if (!op.DiskHydrationStarted)
-                op.HydrationCts.Cancel();
-            else
-                detachedHydrations.Add(pair.Key);
-            if (listCoverLoads.GetValueOrDefault(pair.Key) == op) listCoverLoads.Remove(pair.Key);
+            // Remove from active map BEFORE canceling so any synchronous completion never races.
+            if (listCoverLoads.GetValueOrDefault(pair.Key) == op)
+            {
+                listCoverLoads.Remove(pair.Key);
+                op.RemovedFromMap = true;
+            }
+            // Only keep up to a small bounded number of in-flight remote network downloads finishing to disk.
+            // Local file reads/encodes and queued work cancel immediately so fast scrolling never piles up.
+            bool detachRemote = op.IsRemoteNetworkFetch
+                && op.DiskHydrationStarted
+                && detachedHydrations.Count < MaxDetachedRemoteHydrations;
+            if (detachRemote)
+            {
+                op.WasDetached = true;
+                detachedHydrations[pair.Key] = 0;
+            }
+            op.Cancel(cancelHydration: !detachRemote);
         }
     }
 
     private void CancelOnlineListCoverLoads()
     {
         listCoverRetryTimer.Stop();
+        if (listCoverLoads.Count == 0) return;
         foreach (var pair in listCoverLoads.ToArray())
         {
             var op = pair.Value;
             if (!op.IsRemoteNetworkFetch) continue;
-            op.DecodeCts.Cancel();
-            op.HydrationCts.Cancel();
-            if (listCoverLoads.GetValueOrDefault(pair.Key) == op) listCoverLoads.Remove(pair.Key);
+            if (listCoverLoads.GetValueOrDefault(pair.Key) == op)
+            {
+                listCoverLoads.Remove(pair.Key);
+                op.RemovedFromMap = true;
+            }
+            op.Cancel(cancelHydration: true);
         }
     }
 
@@ -1061,12 +1330,13 @@ public sealed partial class MainWindow
     {
         artworkResolutionGeneration++;
         listCoverRetryTimer.Stop();
-        foreach (var op in listCoverLoads.Values.ToArray())
-        {
-            op.DecodeCts.Cancel();
-            op.HydrationCts.Cancel();
-        }
+        var activeOps = listCoverLoads.Values.ToArray();
         listCoverLoads.Clear();
+        foreach (var op in activeOps)
+        {
+            op.RemovedFromMap = true;
+            op.Cancel(cancelHydration: true);
+        }
         detachedHydrations.Clear();
         albumSharedSummaryCache.Clear();
         listCoverRetries.Clear();
@@ -1326,6 +1596,7 @@ public sealed partial class MainWindow
 
     private void ClearCoverOpacityForSong(LibrarySongItem song)
     {
+        if (activeCoverFadeIns.Count == 0) return;
         foreach (var pair in artworkRows)
         {
             if (!ReferenceEquals(pair.Value.Song, song)) continue;
@@ -1371,20 +1642,27 @@ public sealed partial class MainWindow
 
     private void ResetRowCoverAnimation(FrameworkElement row)
     {
+        if (activeCoverFadeIns.Count == 0) return;
         if (FindRowCoverImage(row) is { } image) StopCoverFadeIn(image);
     }
 
-    private static Image? FindRowCoverImage(FrameworkElement row) => FindChild<Image>(row);
+    private static Image? FindRowCoverImage(FrameworkElement row)
+    {
+        if (row is SongRowSurface surface)
+            return surface.CoverImageCache ??= FindChild<Image>(surface);
+        return FindChild<Image>(row);
+    }
 
     private void CloseListArtwork()
     {
         listCoverRetryTimer.Stop();
-        foreach (var op in listCoverLoads.Values.ToArray())
-        {
-            op.DecodeCts.Cancel();
-            op.HydrationCts.Cancel();
-        }
+        var activeOps = listCoverLoads.Values.ToArray();
         listCoverLoads.Clear();
+        foreach (var op in activeOps)
+        {
+            op.RemovedFromMap = true;
+            op.Cancel(cancelHydration: true);
+        }
         detachedHydrations.Clear();
         albumSharedSummaryCache.Clear();
         foreach (var sb in activeCoverFadeIns.Values.ToArray()) sb.Stop();

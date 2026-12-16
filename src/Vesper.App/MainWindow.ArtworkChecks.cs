@@ -272,6 +272,151 @@ public sealed partial class MainWindow
             Check(viewModel.Results.All(song => song.Cover is null) && automaticLookup is null && libraryEnrichment is null
                 && videoLookups.Count == 0 && pageContent.Values.All(page => page is not SongDetailsView),
                 "The cover checks opened no song-details page, online lookup, background enrichment or full-size cover path.");
+
+            // Regression guard for P0 rapid-scroll ObjectDisposedException crash & thumb-drag lag
+            // (both offline mode ON and OFF, covering pre-cached .thumb128.jpg and local MP3 files).
+            SetQueueOpen(false);
+            viewModel.Queue.Pending.Clear();
+            var distinctUrls = new Uri[24];
+            for (int u = 0; u < distinctUrls.Length; u++)
+            {
+                distinctUrls[u] = new Uri($"https://cdn-images.dzcdn.net/vesper-rapid-scroll-{u:D2}.png");
+                await WritePng(distinctUrls[u], (byte)(40 + u * 8), (byte)(180 - u * 4), (byte)(90 + u * 5));
+                string rawP = artworkCache.GetCachePath(distinctUrls[u]);
+                string thumbP = artworkCache.GetThumbnailCachePath(distinctUrls[u]);
+                await EnsureDiskThumbnailFromFileAsync(rawP, thumbP, CancellationToken.None);
+            }
+
+            // Build minimal valid ID3v2.3 APIC MP3 bytes using the already-written green PNG so local-first extraction runs too.
+            byte[] embeddedPng = await File.ReadAllBytesAsync(artworkCache.GetCachePath(green));
+            static byte[] BuildId3v2Mp3(byte[]? imageBytes)
+            {
+                if (imageBytes is null) return [0xFF, 0xFB, 0x90, 0x00, 0x00, 0x00, 0x00, 0x00];
+                byte[] mime = System.Text.Encoding.ASCII.GetBytes("image/png");
+                int payloadLen = 1 + mime.Length + 1 + 1 + 1 + imageBytes.Length;
+                int tagBodyLen = 10 + payloadLen;
+                byte[] buf = new byte[10 + tagBodyLen + 8];
+                buf[0] = (byte)'I'; buf[1] = (byte)'D'; buf[2] = (byte)'3';
+                buf[3] = 3; buf[4] = 0; buf[5] = 0;
+                buf[6] = (byte)((tagBodyLen >> 21) & 0x7F);
+                buf[7] = (byte)((tagBodyLen >> 14) & 0x7F);
+                buf[8] = (byte)((tagBodyLen >> 7) & 0x7F);
+                buf[9] = (byte)(tagBodyLen & 0x7F);
+                int p = 10;
+                buf[p++] = (byte)'A'; buf[p++] = (byte)'P'; buf[p++] = (byte)'I'; buf[p++] = (byte)'C';
+                buf[p++] = (byte)((payloadLen >> 24) & 0xFF);
+                buf[p++] = (byte)((payloadLen >> 16) & 0xFF);
+                buf[p++] = (byte)((payloadLen >> 8) & 0xFF);
+                buf[p++] = (byte)(payloadLen & 0xFF);
+                buf[p++] = 0; buf[p++] = 0;
+                buf[p++] = 0; // ISO-8859-1
+                System.Buffer.BlockCopy(mime, 0, buf, p, mime.Length); p += mime.Length;
+                buf[p++] = 0; // mime terminator
+                buf[p++] = 3; // Front Cover
+                buf[p++] = 0; // empty description
+                System.Buffer.BlockCopy(imageBytes, 0, buf, p, imageBytes.Length);
+                return buf;
+            }
+            byte[] embeddedMp3Bytes = BuildId3v2Mp3(embeddedPng);
+            byte[] coverlessMp3Bytes = BuildId3v2Mp3(null);
+
+            for (int i = 10; i < 90; i++)
+            {
+                var song = viewModel.Results[i];
+                if (i < 50)
+                {
+                    await PublishCover(song, distinctUrls[(i - 10) % distinctUrls.Length]);
+                }
+                else
+                {
+                    string mp3Path = Path.Combine(mediaDirectory, $"rapid-local-{i:D3}.mp3");
+                    await File.WriteAllBytesAsync(mp3Path, (i % 2 == 0) ? embeddedMp3Bytes : coverlessMp3Bytes);
+                    song.Update(song.Song with { Sources = [mp3Path] }, song.IsFavorite, available: true);
+                    song.MetadataLoaded = true;
+                }
+            }
+
+            // 1. Direct pre-cached thumbnail synchronous cancellation while waiting on localThumbDecodeSlots
+            // (exact trigger of the prior ObjectDisposedException at CancelOffscreenListCoverLoads).
+            scroll.ChangeView(null, 0, null, true);
+            await WaitFor(() => IsSongVisible(viewModel.Results[0]), "Failed to scroll back to top before rapid-scroll guard.");
+            var thumbCancelSong = viewModel.Results[1];
+            held = 0;
+            try
+            {
+                for (int i = 0; i < 6; i++) { await localThumbDecodeSlots.WaitAsync(); held++; }
+                await PublishCover(thumbCancelSong, distinctUrls[0]);
+                var pendingThumb = LoadListCoverAsync(thumbCancelSong);
+                await Task.Delay(40);
+                CancelOffscreenListCoverLoads(new HashSet<string>(StringComparer.Ordinal));
+                localThumbDecodeSlots.Release(held); held = 0;
+                await pendingThumb.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            finally { if (held > 0) localThumbDecodeSlots.Release(held); }
+
+            // 2. Rapid downward scrollbar thumb dragging in Offline Mode ON, then Offline Mode OFF,
+            // plus verifying local embedded MP3 covers hydrate cleanly in offline mode after stopping mid-list.
+            bool observedDraggingKeepsScrolling = false;
+            int maxActiveLoadsDuringDrag = 0;
+            bool localEmbeddedBoundOffline = false;
+            foreach (bool offlineFlag in new[] { true, false })
+            {
+                SetOfflineMode(offlineFlag);
+                scroll.ChangeView(null, 0, null, true);
+                await Task.Delay(60);
+                Root.UpdateLayout();
+
+                if (overviewScrollbars.TryGetValue(LibrarySongs, out var barState))
+                {
+                    double maxScroll = Math.Max(1, scroll.ScrollableHeight);
+                    for (int step = 1; step <= 24; step++)
+                    {
+                        double offset = maxScroll * step / 24.0;
+                        ApplyOverviewBarScroll(barState,
+                            Microsoft.UI.Xaml.Controls.Primitives.ScrollEventType.ThumbTrack, offset);
+                        Root.UpdateLayout();
+                        if (overviewScrolling) observedDraggingKeepsScrolling = true;
+                        maxActiveLoadsDuringDrag = Math.Max(maxActiveLoadsDuringDrag, listCoverLoads.Count);
+                        await Task.Delay(16);
+                    }
+                    ApplyOverviewBarScroll(barState,
+                        Microsoft.UI.Xaml.Controls.Primitives.ScrollEventType.EndScroll, maxScroll);
+                }
+                else
+                {
+                    double maxScroll = Math.Max(1, scroll.ScrollableHeight);
+                    for (int step = 1; step <= 24; step++)
+                    {
+                        scroll.ChangeView(null, maxScroll * step / 24.0, null, true);
+                        Root.UpdateLayout();
+                        maxActiveLoadsDuringDrag = Math.Max(maxActiveLoadsDuringDrag, listCoverLoads.Count);
+                        await Task.Delay(16);
+                    }
+                }
+                await WaitFor(() => !overviewScrolling && Bound(viewModel.Results[^1]),
+                    $"Rapid downward drag (offline={offlineFlag}) failed to settle and bind visible bottom cover.");
+
+                if (offlineFlag)
+                {
+                    // Jump into the local MP3 range (index 60 has ID3v2 APIC cover, index 61 is coverless) while offline.
+                    var embeddedMp3Song = viewModel.Results[60];
+                    LibrarySongs.ScrollIntoView(embeddedMp3Song, ScrollIntoViewAlignment.Leading);
+                    await WaitFor(() => IsSongVisible(embeddedMp3Song) && Bound(embeddedMp3Song),
+                        "Local embedded MP3 cover did not hydrate while offline after scrolling.");
+                    localEmbeddedBoundOffline = Bound(embeddedMp3Song);
+                }
+            }
+            SetOfflineMode(false);
+            Check(observedDraggingKeepsScrolling,
+                "Dragging the overview scrollbar thumb keeps overviewScrolling active instead of running unsettled sweeps on every pixel.");
+            Check(maxActiveLoadsDuringDrag <= ScrollingMaxActiveListCoverLoads + 6,
+                $"Rapid downward drag keeps concurrent listCoverLoads bounded (observed peak: {maxActiveLoadsDuringDrag}).");
+            Check(localEmbeddedBoundOffline,
+                "Local embedded MP3 cover hydrates cleanly in offline mode after rapid scrolling.");
+            Check(automaticLookup is null && libraryEnrichment is null && videoLookups.Count == 0
+                && pageContent.Values.All(page => page is not SongDetailsView),
+                "Rapid scroll regression triggered no online lookup, background enrichment, or song-details page.");
+            diagnostics.Add(new { Label = "RapidScrollGuard", observedDraggingKeepsScrolling, maxActiveLoadsDuringDrag, localEmbeddedBoundOffline });
             diagnostics.Add(new { RealizedArtworkRows = artworkRows.Count, DecodedListCovers = viewModel.Results.Count(song => song.ListCover is not null),
                 CachedThumbnails = sharedThumbnailLru.Count, ReusedSurfaces = reusedSurfaces });
         }

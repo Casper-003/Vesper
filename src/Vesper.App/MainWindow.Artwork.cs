@@ -31,6 +31,7 @@ public sealed partial class MainWindow
     private readonly Dictionary<string, CoverRead> coverLoads = [];
     private readonly SemaphoreSlim localThumbDecodeSlots = new(6, 6);
     private readonly SemaphoreSlim localEmbeddedReadSlots = new(4, 4);
+    private readonly SemaphoreSlim diskThumbEncodeSlots = new(2, 2);
     private readonly SemaphoreSlim localShellSlots = new(2, 2);
     private readonly SemaphoreSlim highResArtworkSlots = new(2, 2);
     private readonly ConcurrentDictionary<string, (long Length, long ModifiedUtcTicks, bool HasEmbedded)> localEmbeddedProbeCache = new(StringComparer.OrdinalIgnoreCase);
@@ -291,22 +292,26 @@ public sealed partial class MainWindow
         return await File.ReadAllBytesAsync(path, token).ConfigureAwait(false);
     }
 
+    private static (bool Exists, long Length, long ModifiedUtcTicks) ProbeFileMetadata(string audioPath)
+    {
+        try
+        {
+            var info = new FileInfo(audioPath);
+            return info.Exists ? (true, info.Length, info.LastWriteTimeUtc.Ticks) : (false, 0L, 0L);
+        }
+        catch (IOException) { return (false, 0L, 0L); }
+        catch (UnauthorizedAccessException) { return (false, 0L, 0L); }
+    }
+
     private async Task<(byte[]? Bytes, long Length, long ModifiedUtcTicks, bool FileExists)> TryReadLocalEmbeddedArtworkBytesAsync(
         string audioPath, uint shellMaxDimension, CancellationToken token, Action? onWorkStarted = null)
     {
         if (string.IsNullOrWhiteSpace(audioPath) || IsVideoFile(audioPath))
             return (null, 0L, 0L, false);
 
-        var (exists, length, ticks) = await Task.Run(() =>
-        {
-            try
-            {
-                var info = new FileInfo(audioPath);
-                return info.Exists ? (true, info.Length, info.LastWriteTimeUtc.Ticks) : (false, 0L, 0L);
-            }
-            catch (IOException) { return (false, 0L, 0L); }
-            catch (UnauthorizedAccessException) { return (false, 0L, 0L); }
-        }, token).ConfigureAwait(false);
+        var (exists, length, ticks) = DispatcherQueue.HasThreadAccess
+            ? await Task.Run(() => ProbeFileMetadata(audioPath), token).ConfigureAwait(false)
+            : ProbeFileMetadata(audioPath);
         if (!exists) return (null, 0L, 0L, false);
 
         return await TryReadLocalEmbeddedArtworkBytesCoreAsync(audioPath, length, ticks, shellMaxDimension, token, onWorkStarted).ConfigureAwait(false);
@@ -336,7 +341,10 @@ public sealed partial class MainWindow
                     RecordLocalEmbeddedProbe(audioPath, length, ticks, hasEmbedded: false);
                     return (null, length, ticks, true);
                 }
-                var embedded = await EmbeddedAudioArtwork.TryReadFromFileAsync(audioPath, token).ConfigureAwait(false);
+                var embedded = DispatcherQueue.HasThreadAccess
+                    ? await EmbeddedAudioArtwork.TryReadFromFileAsync(audioPath, token).ConfigureAwait(false)
+                    : EmbeddedAudioArtwork.TryReadFromFile(audioPath);
+                token.ThrowIfCancellationRequested();
                 if (embedded is { Bytes.Length: > 0 })
                 {
                     RecordLocalEmbeddedProbe(audioPath, length, ticks, hasEmbedded: true);
@@ -411,12 +419,19 @@ public sealed partial class MainWindow
     private async Task EnsureDiskThumbnailFromBytesAsync(string thumbPath, byte[] sourceBytes, CancellationToken token)
     {
         if (ArtworkDiskCache.IsCachedPath(thumbPath) || sourceBytes.Length == 0) return;
+        token.ThrowIfCancellationRequested();
+        bool entered = false;
         try
         {
-            byte[] encoded = await Task.Run(async () =>
+            await diskThumbEncodeSlots.WaitAsync(token).ConfigureAwait(false);
+            entered = true;
+            token.ThrowIfCancellationRequested();
+            if (ArtworkDiskCache.IsCachedPath(thumbPath)) return;
+
+            static async Task<byte[]> EncodeAsync(byte[] bytes, CancellationToken ct)
             {
-                using var input = new MemoryStream(sourceBytes).AsRandomAccessStream();
-                var decoder = await BitmapDecoder.CreateAsync(input).AsTask(token);
+                using var input = new MemoryStream(bytes).AsRandomAccessStream();
+                var decoder = await BitmapDecoder.CreateAsync(input).AsTask(ct).ConfigureAwait(false);
                 int srcW = Math.Max(1, (int)decoder.OrientedPixelWidth);
                 int srcH = Math.Max(1, (int)decoder.OrientedPixelHeight);
                 double scale = Math.Min(1.0, (double)ListCoverDecodeWidth / Math.Max(srcW, srcH));
@@ -427,42 +442,43 @@ public sealed partial class MainWindow
                     BitmapAlphaMode.Ignore,
                     ScaledOrientedTransform(decoder, dstW, dstH),
                     ExifOrientationMode.RespectExifOrientation,
-                    ColorManagementMode.DoNotColorManage).AsTask(token);
+                    ColorManagementMode.DoNotColorManage).AsTask(ct).ConfigureAwait(false);
                 byte[] bgra = pixels.DetachPixelData();
                 using var output = new InMemoryRandomAccessStream();
                 var props = new BitmapPropertySet
                 {
                     ["ImageQuality"] = new BitmapTypedValue(0.88f, Windows.Foundation.PropertyType.Single)
                 };
-                var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, output, props).AsTask(token);
+                var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, output, props).AsTask(ct).ConfigureAwait(false);
                 encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, (uint)dstW, (uint)dstH, 96, 96, bgra);
-                await encoder.FlushAsync().AsTask(token);
+                await encoder.FlushAsync().AsTask(ct).ConfigureAwait(false);
                 byte[] result = new byte[output.Size];
                 output.Seek(0);
                 using var reader = output.AsStreamForRead();
-                await reader.ReadExactlyAsync(result, token).ConfigureAwait(false);
+                await reader.ReadExactlyAsync(result, ct).ConfigureAwait(false);
                 return result;
-            }, token).ConfigureAwait(false);
+            }
+
+            byte[] encoded = DispatcherQueue.HasThreadAccess
+                ? await Task.Run(() => EncodeAsync(sourceBytes, token), token).ConfigureAwait(false)
+                : await EncodeAsync(sourceBytes, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
             if (!ArtworkDiskCache.IsCachedPath(thumbPath))
                 await artworkCache.WriteFileAtomicallyAsync(thumbPath, encoded, token).ConfigureAwait(false);
         }
         catch (Exception) when (!token.IsCancellationRequested) { /* Best-effort disk thumbnail generation. */ }
+        finally { if (entered) diskThumbEncodeSlots.Release(); }
     }
 
     private async Task<string?> EnsureLocalEmbeddedThumbnailAsync(string audioPath, CancellationToken token, Action? onWorkStarted = null)
     {
         if (string.IsNullOrWhiteSpace(audioPath) || IsVideoFile(audioPath)) return null;
-        var (exists, length, ticks) = await Task.Run(() =>
-        {
-            try
-            {
-                var info = new FileInfo(audioPath);
-                return info.Exists ? (true, info.Length, info.LastWriteTimeUtc.Ticks) : (false, 0L, 0L);
-            }
-            catch (IOException) { return (false, 0L, 0L); }
-            catch (UnauthorizedAccessException) { return (false, 0L, 0L); }
-        }, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        var (exists, length, ticks) = DispatcherQueue.HasThreadAccess
+            ? await Task.Run(() => ProbeFileMetadata(audioPath), token).ConfigureAwait(false)
+            : ProbeFileMetadata(audioPath);
         if (!exists) return null;
+        token.ThrowIfCancellationRequested();
         if (artworkCache.TryGetCachedLocalThumbnailPath(audioPath, length, ticks, out string existing))
         {
             RecordLocalEmbeddedProbe(audioPath, length, ticks, hasEmbedded: true);

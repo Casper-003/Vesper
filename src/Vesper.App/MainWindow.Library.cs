@@ -210,6 +210,7 @@ public sealed partial class MainWindow
 
     private void OnSongRowContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
     {
+        if (ReferenceEquals(sender, preparingOverviewSurface)) return;
         ObserveSongRowArtwork(sender);
         if (args.NewValue is LibrarySongItem) QueueVisibleRowMetadata(sender);
     }
@@ -219,7 +220,17 @@ public sealed partial class MainWindow
         if (closed || song.MetadataLoaded || song.MetadataRetryAfter > DateTimeOffset.UtcNow) return Task.CompletedTask;
         if (!visibleOnly) explicitMetadataRequests.Add(song.Song.Id);
         if (metadataTasks.TryGetValue(song.Song.Id, out var pending) && !pending.IsCompleted) return pending;
-        return metadataTasks[song.Song.Id] = ReadSongMetadataAsync(song);
+        var task = ReadSongMetadataAsync(song);
+        metadataTasks[song.Song.Id] = task;
+        _ = ForgetSongMetadataTaskAsync(song.Song.Id, task);
+        return task;
+    }
+
+    private async Task ForgetSongMetadataTaskAsync(string songId, Task task)
+    {
+        try { await task; }
+        catch (Exception) { }
+        finally { if (metadataTasks.GetValueOrDefault(songId) == task) metadataTasks.Remove(songId); }
     }
 
     private sealed record FileMetadataResult(string? Path, string Resolution, SongMetadata? Metadata);

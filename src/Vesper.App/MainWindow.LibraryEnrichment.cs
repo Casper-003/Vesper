@@ -21,11 +21,13 @@ public sealed partial class MainWindow
 
     private CancellationTokenSource CreateOnlineLinkedCancellation(CancellationToken token = default)
     {
-        CancellationToken onlineToken;
-        lock (onlineCancellationGate) onlineToken = onlineNetworkCancellation.Token;
-        return token.CanBeCanceled && token != metadataCancellation.Token
-            ? CancellationTokenSource.CreateLinkedTokenSource(metadataCancellation.Token, onlineToken, token)
-            : CancellationTokenSource.CreateLinkedTokenSource(metadataCancellation.Token, onlineToken);
+        lock (onlineCancellationGate)
+        {
+            CancellationToken onlineToken = onlineNetworkCancellation.Token;
+            return token.CanBeCanceled && token != metadataCancellation.Token
+                ? CancellationTokenSource.CreateLinkedTokenSource(metadataCancellation.Token, onlineToken, token)
+                : CancellationTokenSource.CreateLinkedTokenSource(metadataCancellation.Token, onlineToken);
+        }
     }
 
     private void InitializeB1Preferences(ShellPreferences preferences)
@@ -36,7 +38,9 @@ public sealed partial class MainWindow
         PreferOnlineArtworkSwitch.IsOn = preferOnlineArtworkOverLocal;
         if (offlineMode)
         {
-            lock (onlineCancellationGate) onlineNetworkCancellation.Cancel();
+            CancellationTokenSource toCancel;
+            lock (onlineCancellationGate) toCancel = onlineNetworkCancellation;
+            toCancel.Cancel();
         }
     }
 
@@ -52,20 +56,21 @@ public sealed partial class MainWindow
         if (offlineMode == offline) return;
         offlineMode = offline;
 
-        CancellationTokenSource? toDispose = null;
+        CancellationTokenSource? toCancel = null;
         lock (onlineCancellationGate)
         {
             if (offline)
             {
-                onlineNetworkCancellation.Cancel();
+                toCancel = onlineNetworkCancellation;
             }
             else
             {
-                toDispose = onlineNetworkCancellation;
+                // Replace with a fresh plain CTS; leave the old timer-less CTS undisposed so any
+                // in-flight CreateLinkedTokenSource or callback can never hit ObjectDisposedException.
                 onlineNetworkCancellation = new CancellationTokenSource();
             }
         }
-        toDispose?.Dispose();
+        toCancel?.Cancel();
 
         if (offline)
         {
@@ -104,16 +109,11 @@ public sealed partial class MainWindow
         if (closed || libraryEnrichment is not null || viewModel.ReadOnly) return;
         if (!offlineMode)
         {
-            CancellationTokenSource? stale = null;
             lock (onlineCancellationGate)
             {
                 if (onlineNetworkCancellation.IsCancellationRequested)
-                {
-                    stale = onlineNetworkCancellation;
                     onlineNetworkCancellation = new CancellationTokenSource();
-                }
             }
-            stale?.Dispose();
         }
         _ = AutomaticLookup;
         artistProfileClient = new(lookupHttp, SongLookup);
@@ -223,7 +223,9 @@ public sealed partial class MainWindow
 
     private void CloseLibraryEnrichment()
     {
-        lock (onlineCancellationGate) onlineNetworkCancellation.Cancel();
+        CancellationTokenSource toCancel;
+        lock (onlineCancellationGate) toCancel = onlineNetworkCancellation;
+        toCancel.Cancel();
         if (libraryEnrichment is null) return;
         libraryEnrichment.StateChanged -= OnLibraryEnrichmentStateChanged;
         libraryEnrichment.Dispose();
