@@ -2,13 +2,90 @@ using Vesper.Core;
 
 namespace Vesper.App;
 
+public sealed class ForegroundPriorityGate
+{
+    private readonly object gate = new();
+    private int activeForeground;
+    private TaskCompletionSource idle = CreateCompletedIdle();
+
+    public bool IsForegroundBusy { get { lock (gate) return activeForeground > 0; } }
+
+    public IDisposable EnterForeground()
+    {
+        lock (gate)
+        {
+            activeForeground++;
+            if (idle.Task.IsCompleted)
+                idle = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+        return new Lease(this);
+    }
+
+    public async Task WaitForForegroundIdleAsync(CancellationToken token, TimeSpan? settleDelay = null)
+    {
+        bool waited = false;
+        while (true)
+        {
+            Task waitTask;
+            lock (gate)
+            {
+                if (activeForeground == 0) break;
+                waitTask = idle.Task;
+            }
+            waited = true;
+            await (token.CanBeCanceled ? waitTask.WaitAsync(token) : waitTask).ConfigureAwait(false);
+        }
+        if (waited && settleDelay is { } delay && delay > TimeSpan.Zero)
+        {
+            await Task.Delay(delay, token).ConfigureAwait(false);
+            if (IsForegroundBusy)
+                await WaitForForegroundIdleAsync(token, settleDelay).ConfigureAwait(false);
+        }
+    }
+
+    private void ExitForeground()
+    {
+        TaskCompletionSource? toComplete = null;
+        lock (gate)
+        {
+            if (activeForeground > 0) activeForeground--;
+            if (activeForeground == 0 && !idle.Task.IsCompleted)
+                toComplete = idle;
+        }
+        toComplete?.TrySetResult();
+    }
+
+    private static TaskCompletionSource CreateCompletedIdle()
+    {
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        tcs.TrySetResult();
+        return tcs;
+    }
+
+    private sealed class Lease(ForegroundPriorityGate owner) : IDisposable
+    {
+        private int disposed;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) == 0)
+                owner.ExitForeground();
+        }
+    }
+}
+
 public sealed record LibraryMetadataRead(string Path, SongMetadata Metadata, string Resolution = "");
 
 public sealed record LibraryEnrichmentControllerState(LibraryEnrichmentState Local, LibraryEnrichmentState Online)
 {
     public LibraryEnrichmentState Video { get; init; } = new(0, 0, 0, 0);
     public bool IsBusy => Local.IsBusy || Online.IsBusy || Video.IsBusy;
+    public bool IsExplicitLocalBusy => Local.IsBusy;
+    public bool IsSilentOnlineBusy => Online.IsBusy || Video.IsBusy;
     public string Label => Local.IsBusy ? "读取本地歌曲资料" : Online.IsBusy ? "补全歌曲资料" : Video.IsBusy ? "匹配歌曲 MV" : "就绪";
+    public string LocalLabel => Local.IsBusy ? "读取本地歌曲资料" : "就绪";
+    public string LocalTooltip => Local.IsBusy
+        ? $"正在批量读取本地文件标签：{Local.ActiveCount} 首处理中，{Local.PendingCount} 首等待。可继续浏览、点歌和管理目录。"
+        : "就绪";
     public string Tooltip => $"本地资料：{Local.ActiveCount} 首读取中，{Local.PendingCount} 首等待；"
         + $"联网资料：{Online.ActiveCount} 首处理中，{Online.PendingCount} 首等待。"
         + $"MV 匹配：{Video.ActiveCount} 首处理中，{Video.PendingCount} 首等待。"
@@ -37,6 +114,7 @@ public sealed class LibraryEnrichmentController : IDisposable
     private readonly object gate = new();
     private Task synchronization = Task.CompletedTask;
     private bool started, disposed, synchronizationRequested, synchronizing;
+    private volatile bool offlineMode;
     private string[] prioritySongIds = [];
 
     public LibraryEnrichmentController(MainViewModel model,
@@ -45,7 +123,8 @@ public sealed class LibraryEnrichmentController : IDisposable
         Func<Func<Task>, Task>? dispatch = null, TimeProvider? clock = null,
         Func<LibraryEnrichmentTicket, string, Task<LibraryEnrichmentOutcome>>? synchronizeAssets = null,
         int onlineConcurrency = 1,
-        Func<LibraryEnrichmentTicket, string, Task<LibraryEnrichmentOutcome>>? synchronizeVideo = null)
+        Func<LibraryEnrichmentTicket, string, Task<LibraryEnrichmentOutcome>>? synchronizeVideo = null,
+        bool initialOfflineMode = false)
     {
         this.model = model;
         this.readLocal = readLocal;
@@ -54,6 +133,7 @@ public sealed class LibraryEnrichmentController : IDisposable
         this.synchronizeVideo = synchronizeVideo;
         this.dispatch = dispatch ?? (action => action());
         this.clock = clock ?? TimeProvider.System;
+        offlineMode = initialOfflineMode;
         queue = new(onlineConcurrency: onlineConcurrency, timeProvider: this.clock);
         queue.StateChanged += OnQueueStateChanged;
         if (synchronizeVideo is not null)
@@ -61,11 +141,43 @@ public sealed class LibraryEnrichmentController : IDisposable
             videoQueue = new(localConcurrency: 1, onlineConcurrency: 1, timeProvider: this.clock);
             videoQueue.StateChanged += OnQueueStateChanged;
         }
+        if (initialOfflineMode)
+        {
+            queue.SetLanePaused(LibraryEnrichmentKind.Online, true, cancelActive: false);
+            videoQueue?.SetLanePaused(LibraryEnrichmentKind.Online, true, cancelActive: false);
+        }
     }
 
     public event EventHandler? StateChanged;
+    public bool IsOfflineMode => offlineMode;
     public LibraryEnrichmentControllerState State => new(queue.State(LibraryEnrichmentKind.Local), queue.State(LibraryEnrichmentKind.Online))
         { Video = videoQueue?.State(LibraryEnrichmentKind.Online) ?? new(0, 0, 0, 0) };
+
+    public void SetOfflineMode(bool offline)
+    {
+        bool shouldRequest;
+        lock (gate)
+        {
+            if (disposed || offlineMode == offline) return;
+            offlineMode = offline;
+            shouldRequest = started;
+        }
+        queue.SetLanePaused(LibraryEnrichmentKind.Online, offline, cancelActive: offline);
+        videoQueue?.SetLanePaused(LibraryEnrichmentKind.Online, offline, cancelActive: offline);
+        if (offline)
+        {
+            queue.Synchronize(LibraryEnrichmentKind.Online, []);
+            videoQueue?.Synchronize(LibraryEnrichmentKind.Online, []);
+        }
+        else
+        {
+            queue.ResetPaused(LibraryEnrichmentKind.Online);
+            videoQueue?.ResetPaused(LibraryEnrichmentKind.Online);
+        }
+        if (shouldRequest) RequestSynchronization();
+    }
+
+    public void RequestRefresh() => RequestSynchronization();
 
     public void Start()
     {
@@ -92,7 +204,23 @@ public sealed class LibraryEnrichmentController : IDisposable
             prioritySongIds = list;
         }
         queue.Prioritize(LibraryEnrichmentKind.Local, list);
-        queue.Prioritize(LibraryEnrichmentKind.Online, list);
+        if (!offlineMode) queue.Prioritize(LibraryEnrichmentKind.Online, list);
+    }
+
+    public void BoostPrioritySongs(IReadOnlyList<string> urgentSongIds)
+    {
+        if (urgentSongIds is null || urgentSongIds.Count == 0) return;
+        var urgent = urgentSongIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToArray();
+        if (urgent.Length == 0) return;
+        string[] combined;
+        lock (gate)
+        {
+            if (disposed) return;
+            combined = urgent.Concat(prioritySongIds).Distinct(StringComparer.Ordinal).Take(64).ToArray();
+            prioritySongIds = combined;
+        }
+        queue.Prioritize(LibraryEnrichmentKind.Local, combined);
+        if (!offlineMode) queue.Prioritize(LibraryEnrichmentKind.Online, combined);
     }
 
     private void RequestSynchronization()
@@ -126,6 +254,7 @@ public sealed class LibraryEnrichmentController : IDisposable
                 var local = new List<LibraryEnrichmentWork>();
                 var online = new List<LibraryEnrichmentWork>();
                 var videos = new List<LibraryEnrichmentWork>();
+                bool offline = offlineMode;
                 foreach (var candidate in candidates)
                 {
                     lifetime.Token.ThrowIfCancellationRequested();
@@ -137,6 +266,7 @@ public sealed class LibraryEnrichmentController : IDisposable
                         // A changed source must finish its own tag read before its online identity is selected.
                         continue;
                     }
+                    if (offline) continue;
                     string path = candidate.Song.Sources.Concat(candidate.Song.KnownSources ?? []).FirstOrDefault() ?? candidate.Song.Title;
                     var input = new SongLookupInput(Path.GetFileName(path), candidate.Details);
                     if (synchronizeVideo is not null && SongVideoLookupState.CanSearch(input, path))
@@ -200,11 +330,12 @@ public sealed class LibraryEnrichmentController : IDisposable
 
     private async Task<LibraryEnrichmentOutcome> SynchronizeVideoAsync(LibraryEnrichmentTicket ticket, string sourceKey, string videoKey)
     {
+        if (offlineMode) return LibraryEnrichmentOutcome.Completed;
         bool current = await ReadOnDispatcherAsync(() => CanPublish(ticket, sourceKey)
             && model.Library.Details.GetValueOrDefault(ticket.SongId)?.LocalReadKey == sourceKey
             && model.GetLookupInput(ticket.SongId) is { } input
             && sourceKey + "\n" + input.Key + "\n" + SongVideoLookupState.Identity(input, sourceKey) == videoKey).ConfigureAwait(false);
-        if (!current) return LibraryEnrichmentOutcome.Completed;
+        if (!current || offlineMode) return LibraryEnrichmentOutcome.Completed;
         return await synchronizeVideo!(ticket, sourceKey).ConfigureAwait(false);
     }
 
@@ -227,20 +358,23 @@ public sealed class LibraryEnrichmentController : IDisposable
 
     private async Task<LibraryEnrichmentOutcome> LookupAsync(LibraryEnrichmentTicket ticket, string sourceKey, string lookupKey)
     {
+        if (offlineMode) return LibraryEnrichmentOutcome.Completed;
         var input = await ReadOnDispatcherAsync(() =>
         {
             if (!CanPublish(ticket, sourceKey) || model.Library.Details.GetValueOrDefault(ticket.SongId)?.LocalReadKey != sourceKey) return null;
             var current = model.GetLookupInput(ticket.SongId);
             return current?.Key == lookupKey ? current : null;
         }).ConfigureAwait(false);
-        if (input is null) return LibraryEnrichmentOutcome.Completed;
+        if (input is null || offlineMode) return LibraryEnrichmentOutcome.Completed;
         if (NeedsOnlineLookup(input, "") && input.ShouldLookup(clock.GetUtcNow()))
         {
+            if (offlineMode) return LibraryEnrichmentOutcome.Completed;
             SongLookupResult result;
             try { result = await lookup(input, ticket.CancellationToken).ConfigureAwait(false); }
             catch (OperationCanceledException) when (ticket.CancellationToken.IsCancellationRequested) { throw; }
             catch (Exception) { result = new(null, null, LookupOutcome.Unavailable, LookupOutcome.Unavailable); }
             ticket.CancellationToken.ThrowIfCancellationRequested();
+            if (offlineMode) return LibraryEnrichmentOutcome.Completed;
             bool saved = await RunOnDispatcherAsync(() => model.SaveBackgroundAutomaticLookupAsync(ticket.SongId, input, result,
                 () => CanPublish(ticket, sourceKey))).ConfigureAwait(false);
             RequestSynchronization();
@@ -250,6 +384,7 @@ public sealed class LibraryEnrichmentController : IDisposable
                 return current ? LibraryEnrichmentOutcome.Retry : LibraryEnrichmentOutcome.Completed;
             }
         }
+        if (offlineMode) return LibraryEnrichmentOutcome.Completed;
         if (synchronizeAssets is not null && !await ReadOnDispatcherAsync(() =>
             model.GetLookupInput(ticket.SongId) is { } current && ticket.Key == sourceKey + "\n" + current.Key
                 + "\n" + SongAssetState.Identity(current)).ConfigureAwait(false))
@@ -259,15 +394,20 @@ public sealed class LibraryEnrichmentController : IDisposable
             RequestSynchronization();
             return LibraryEnrichmentOutcome.Completed;
         }
+        if (offlineMode) return LibraryEnrichmentOutcome.Completed;
         // Artwork and author information have their own durable retry state. A lyric
         // provider cooling down must not stop an already-known album or author image.
         var assets = synchronizeAssets is not null && await ReadOnDispatcherAsync(() => CanPublish(ticket, sourceKey)).ConfigureAwait(false)
             ? await synchronizeAssets(ticket, sourceKey).ConfigureAwait(false) : LibraryEnrichmentOutcome.Completed;
         ticket.CancellationToken.ThrowIfCancellationRequested();
+        if (offlineMode) return LibraryEnrichmentOutcome.Completed;
         bool remaining = await ReadOnDispatcherAsync(() => CanPublish(ticket, sourceKey)
             && model.GetLookupInput(ticket.SongId) is { } current
             && NeedsOnlineLookup(current, model.FindSong(ticket.SongId)?.Song.Title ?? "")).ConfigureAwait(false);
-        return remaining || assets == LibraryEnrichmentOutcome.Retry ? LibraryEnrichmentOutcome.Retry : LibraryEnrichmentOutcome.Completed;
+        if (remaining || assets == LibraryEnrichmentOutcome.Retry) return LibraryEnrichmentOutcome.Retry;
+        return assets == LibraryEnrichmentOutcome.DeterministicMissing
+            ? LibraryEnrichmentOutcome.DeterministicMissing
+            : LibraryEnrichmentOutcome.Completed;
     }
 
     private bool NeedsOnlineLookup(SongLookupInput input, string fallbackTitle) => NeedsOnlineMetadata(input, fallbackTitle)

@@ -140,11 +140,15 @@ public sealed class ActivityTaskRowModel : INotifyPropertyChanged
     public string KindTag => entry.Kind switch
     {
         BackgroundTaskKind.ModelDownload => "模型下载",
+        BackgroundTaskKind.AppUpdateDownload => "应用更新",
         BackgroundTaskKind.ManualSeparation => "AI 分离",
         BackgroundTaskKind.PreSeparation => "后台预分离",
         BackgroundTaskKind.CacheMigration => "缓存迁移",
+        BackgroundTaskKind.ExplicitRefresh => "刷新资料",
+        BackgroundTaskKind.LocalTagRead => "本地标签",
         BackgroundTaskKind.MetadataEnrichment => "资料补全",
         BackgroundTaskKind.LibraryScan => "曲库扫描",
+        BackgroundTaskKind.SilentPrewarm => "后台预热",
         _ => "后台任务"
     };
 
@@ -156,10 +160,12 @@ public sealed class ActivityTaskRowModel : INotifyPropertyChanged
         BackgroundTaskStatus.Queued => "\uE823",
         _ => entry.Kind switch
         {
-            BackgroundTaskKind.ModelDownload => "\uE896",
+            BackgroundTaskKind.ModelDownload or BackgroundTaskKind.AppUpdateDownload => "\uE896",
             BackgroundTaskKind.ManualSeparation or BackgroundTaskKind.PreSeparation => "\uE9F5",
             BackgroundTaskKind.CacheMigration => "\uE8DE",
-            BackgroundTaskKind.MetadataEnrichment => "\uE774",
+            BackgroundTaskKind.ExplicitRefresh => "\uE72C",
+            BackgroundTaskKind.LocalTagRead => "\uE8F1",
+            BackgroundTaskKind.MetadataEnrichment or BackgroundTaskKind.SilentPrewarm => "\uE774",
             _ => "\uE72C"
         }
     };

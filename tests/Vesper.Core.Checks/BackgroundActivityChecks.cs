@@ -132,5 +132,54 @@ internal static class BackgroundActivityChecks
         flyoutVm.ApplySnapshot([], history.Snapshot(), null);
         check(flyoutVm.ShowEmptyState && !flyoutVm.ShowHeader && !flyoutVm.HasActiveTasks && !flyoutVm.HasRecentTasks,
             "清空历史且无活动任务后浮层正确切换至无标题极简空态");
+
+        // Batch B: AppUpdateDownload (determinate, cancellable, important history) + silent background prewarm hidden from indicator
+        var updateDl = new BackgroundTaskEntry(
+            "app-update:v0.1.4", BackgroundTaskKind.AppUpdateDownload, BackgroundTaskStatus.Running,
+            "更新下载", "下载 Vesper v0.1.4", "18.2 / 28.0 MB", Progress01: 0.65, CanCancel: true)
+        { UpdateVersion = "0.1.4" };
+        var explicitRefresh = new BackgroundTaskEntry(
+            "refresh:song-1", BackgroundTaskKind.ExplicitRefresh, BackgroundTaskStatus.Running,
+            "刷新资料", "手动刷新歌曲资料", "正在检索…");
+        var localTagRead = new BackgroundTaskEntry(
+            "local-tags", BackgroundTaskKind.LocalTagRead, BackgroundTaskStatus.Running,
+            "读取标签", "批量读取本地标签", "12 / 40 首");
+        var silentPrewarm = new BackgroundTaskEntry(
+            "silent-prewarm", BackgroundTaskKind.SilentPrewarm, BackgroundTaskStatus.Running,
+            "静默预热", "后台静默预热曲库", "低并发补全中");
+        var silentFlagged = new BackgroundTaskEntry(
+            "silent-enrich", BackgroundTaskKind.MetadataEnrichment, BackgroundTaskStatus.Running,
+            "补全资料", "后台自动补图", "静默补全中")
+        { IsSilent = true };
+
+        var silentOnlySlot = BackgroundActivityPlanner.BuildMainSlot([silentPrewarm, silentFlagged], [], false, "");
+        check(!silentOnlySlot.IsBusy && silentOnlySlot.Label == "就绪"
+            && BackgroundActivityPlanner.SortActiveTasks([silentPrewarm, silentFlagged]).Count == 0
+            && BackgroundActivityPlanner.SortAllActiveTasks([silentPrewarm, silentFlagged]).Count == 2,
+            "常态静默预热与标记静默的任务完全隐藏于左下角圆环与任务浮层，保持就绪态");
+
+        var mixedVisible = BackgroundActivityPlanner.SortActiveTasks([scan, silentPrewarm, localTagRead, explicitRefresh, manual, updateDl, download, silentFlagged]);
+        check(mixedVisible.Select(t => t.Id).SequenceEqual([
+                "model-dl:mdx23c",
+                "app-update:v0.1.4",
+                "sep:song-manual",
+                "refresh:song-1",
+                "local-tags",
+                "library-scan"
+            ]),
+            "显性任务严格按 模型下载 > 应用更新下载 > AI 分离 > 显式刷新 > 本地标签读取 > 曲库扫描 排序并剔除静默任务");
+
+        var updateSlot = BackgroundActivityPlanner.BuildMainSlot([updateDl, silentPrewarm], [], false, "");
+        check(updateSlot.IsBusy && !updateSlot.IsIndeterminate
+            && Math.Abs(updateSlot.ProgressPercent - 65.0) < 0.01
+            && updateSlot.Label == "更新下载 · 65%"
+            && !updateSlot.Label.Contains('+'),
+            "应用更新下载以确定百分比圆环呈现且可取消，静默预热不计入额外任务数 +N");
+
+        var updateHistory = new BackgroundActivityHistory();
+        check(!updateHistory.Record(silentPrewarm with { Status = BackgroundTaskStatus.Completed })
+            && updateHistory.Record(updateDl with { Status = BackgroundTaskStatus.Completed, Detail = "下载完成，准备更新" })
+            && updateHistory.Snapshot().Single().Kind == BackgroundTaskKind.AppUpdateDownload,
+            "应用更新下载纳入重要最近任务历史，静默预热结果不写入历史");
     }
 }

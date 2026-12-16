@@ -57,6 +57,8 @@ public sealed partial class MainWindow
         ReferenceEquals(element, state.Viewer) || ReferenceEquals(element, state.Bar)
         || ReferenceEquals(element, state.Rail) || ReferenceEquals(element, state.HideTimer));
 
+    private bool IsAnyOverviewScrollbarDragging() => overviewScrollbars.Values.Any(state => state.Dragging);
+
     private void SyncOverviewScrollbar(OverviewScrollbarState state)
     {
         if (closed || state.Syncing) return;
@@ -67,13 +69,22 @@ public sealed partial class MainWindow
         try
         {
             state.CanScroll = canScroll;
-            state.Viewer.VerticalScrollMode = canScroll ? ScrollMode.Enabled : ScrollMode.Disabled;
-            state.Bar.ViewportSize = Math.Max(0, state.Viewer.ViewportHeight);
-            state.Bar.LargeChange = Math.Max(1, state.Viewer.ViewportHeight * .9);
-            state.Bar.SmallChange = 48;
-            state.Bar.Maximum = canScroll ? maximum : 0;
-            if (!state.Dragging) state.Bar.Value = canScroll ? Math.Clamp(state.Viewer.VerticalOffset, 0, maximum) : 0;
-            state.Rail.Visibility = canScroll ? Visibility.Visible : Visibility.Collapsed;
+            var desiredMode = canScroll ? ScrollMode.Enabled : ScrollMode.Disabled;
+            if (state.Viewer.VerticalScrollMode != desiredMode) state.Viewer.VerticalScrollMode = desiredMode;
+            double viewportSize = Math.Max(0, state.Viewer.ViewportHeight);
+            if (Math.Abs(state.Bar.ViewportSize - viewportSize) > .01) state.Bar.ViewportSize = viewportSize;
+            double largeChange = Math.Max(1, state.Viewer.ViewportHeight * .9);
+            if (Math.Abs(state.Bar.LargeChange - largeChange) > .01) state.Bar.LargeChange = largeChange;
+            if (state.Bar.SmallChange != 48) state.Bar.SmallChange = 48;
+            double desiredMax = canScroll ? maximum : 0;
+            if (Math.Abs(state.Bar.Maximum - desiredMax) > .01) state.Bar.Maximum = desiredMax;
+            if (!state.Dragging)
+            {
+                double desiredVal = canScroll ? Math.Clamp(state.Viewer.VerticalOffset, 0, maximum) : 0;
+                if (Math.Abs(state.Bar.Value - desiredVal) > .01) state.Bar.Value = desiredVal;
+            }
+            var desiredVisibility = canScroll ? Visibility.Visible : Visibility.Collapsed;
+            if (state.Rail.Visibility != desiredVisibility) state.Rail.Visibility = desiredVisibility;
             if (!canScroll)
             {
                 state.HideTimer.Stop();
@@ -95,16 +106,16 @@ public sealed partial class MainWindow
         SyncOverviewScrollbar(state);
         bool moved = Math.Abs(state.LastOffset - state.Viewer.VerticalOffset) > .01;
         state.LastOffset = state.Viewer.VerticalOffset;
-        state.Scrolling = args.IsIntermediate;
-        if (moved || args.IsIntermediate) ShowOverviewScrollbar(state);
-        if (!args.IsIntermediate) ScheduleOverviewScrollbarHide(state);
+        state.Scrolling = args.IsIntermediate || state.Dragging;
+        if (moved || state.Scrolling) ShowOverviewScrollbar(state);
+        if (!state.Scrolling) ScheduleOverviewScrollbarHide(state);
     }
 
     private void OnOverviewScrollbarIdle()
     {
         foreach (var state in overviewScrollbars.Values)
         {
-            if (!state.Scrolling) continue;
+            if (!state.Scrolling || state.Dragging) continue;
             state.Scrolling = false;
             ScheduleOverviewScrollbarHide(state);
         }
@@ -113,11 +124,21 @@ public sealed partial class MainWindow
     private void OnOverviewBarScroll(object sender, ScrollEventArgs args)
     {
         if (OverviewScrollbarFor(sender) is not { CanScroll: true, Syncing: false } state) return;
-        state.Dragging = args.ScrollEventType == ScrollEventType.ThumbTrack;
-        if (args.ScrollEventType == ScrollEventType.EndScroll) state.Pressed = false;
+        ApplyOverviewBarScroll(state, args.ScrollEventType, args.NewValue);
+    }
+
+    private void ApplyOverviewBarScroll(OverviewScrollbarState state, ScrollEventType scrollEventType, double newValue)
+    {
+        if (!state.CanScroll || state.Syncing) return;
+        bool wasDragging = state.Dragging;
+        state.Dragging = scrollEventType == ScrollEventType.ThumbTrack;
+        if (scrollEventType is ScrollEventType.EndScroll or ScrollEventType.ThumbPosition) state.Pressed = false;
         ShowOverviewScrollbar(state);
-        state.Viewer.ChangeView(null, Math.Clamp(args.NewValue, 0, state.Viewer.ScrollableHeight), null, true);
-        ScheduleOverviewScrollbarHide(state);
+        double target = Math.Clamp(newValue, 0, state.Viewer.ScrollableHeight);
+        if (Math.Abs(target - state.Viewer.VerticalOffset) > .01)
+            state.Viewer.ChangeView(null, target, null, true);
+        if (!state.Dragging) ScheduleOverviewScrollbarHide(state);
+        if (wasDragging && !state.Dragging) SettleOverviewScrolling(state.List);
     }
 
     private void OnOverviewScrollRailEntered(object sender, PointerRoutedEventArgs args)
@@ -146,8 +167,10 @@ public sealed partial class MainWindow
     private void OnOverviewScrollRailReleased(object sender, PointerRoutedEventArgs args)
     {
         if (OverviewScrollbarFor(sender) is not { } state) return;
+        bool wasDragging = state.Dragging;
         state.Pressed = state.Dragging = false;
         ScheduleOverviewScrollbarHide(state);
+        if (wasDragging) SettleOverviewScrolling(state.List);
     }
 
     private static void ShowOverviewScrollbar(OverviewScrollbarState state)

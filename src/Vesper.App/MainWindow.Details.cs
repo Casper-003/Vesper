@@ -15,13 +15,26 @@ public sealed partial class MainWindow
     internal MusicBrainzClient SongLookup { get; } = new(lookupHttp);
     private readonly BilibiliVideoClient videoLookup = new(lookupHttp);
     private readonly LrcLibClient lyricsLookup = new(lookupHttp);
-    private readonly SemaphoreSlim automaticLookupSlots = new(2, 2);
+    private readonly SemaphoreSlim foregroundLookupSlots = new(3, 3);
+    private readonly SemaphoreSlim backgroundLookupSlots = new(2, 2);
+    private readonly ForegroundPriorityGate foregroundPriorityGate = new();
     private readonly Dictionary<string, Task> automaticLookups = [];
+    private readonly HashSet<string> foregroundQueuePrefetches = new(StringComparer.Ordinal);
+    private readonly HashSet<string> foregroundViewportLookups = new(StringComparer.Ordinal);
+    private string? lastPrefetchedStageSongId;
     private AutomaticSongLookup? automaticLookup;
     private AdditionalSongSources? additionalSources;
     private AdditionalSongSources Sources => additionalSources ??= new(lookupHttp, SongLookup, lyricsLookup);
-    internal Task<IReadOnlyList<SongMatch>> SearchSongSourcesAsync(string title, CancellationToken token) => Sources.SearchMetadata(title, token);
-    internal Task<SongMetadata> GetSongSourceMetadataAsync(SongMatch match, CancellationToken token) => Sources.GetMetadata(match, token);
+    internal Task<IReadOnlyList<SongMatch>> SearchSongSourcesAsync(string title, CancellationToken token)
+    {
+        if (IsOfflineMode) throw new InvalidOperationException(OfflineModeBlockedMessage);
+        return Sources.SearchMetadata(title, token);
+    }
+    internal Task<SongMetadata> GetSongSourceMetadataAsync(SongMatch match, CancellationToken token)
+    {
+        if (IsOfflineMode) throw new InvalidOperationException(OfflineModeBlockedMessage);
+        return Sources.GetMetadata(match, token);
+    }
 
     internal async Task<bool> AssociateLocalInstrumentalAsync(string songId)
     {
@@ -65,8 +78,7 @@ public sealed partial class MainWindow
         OnSongAudioPreferencesMutated(songId, enableAccompaniment: false, null);
         return true;
     }
-    private AutomaticSongLookup AutomaticLookup => automaticLookup ??= new(Sources.SearchMetadata, Sources.GetMetadata,
-        (title, token) => Sources.SearchLyrics(title, token), Sources.SearchLyricsWithArtist);
+    private AutomaticSongLookup AutomaticLookup => automaticLookup ??= new(Sources);
     private readonly HashSet<string> videoLookups = [];
     private readonly Dictionary<string, DateTimeOffset> videoCheckedAt = [];
 
@@ -80,61 +92,164 @@ public sealed partial class MainWindow
 
     internal async Task LoadDetailsAsync(LibrarySongItem song)
     {
+        libraryEnrichment?.BoostPrioritySongs([song.Song.Id]);
         await LoadSongMetadataAsync(song);
         if (closed) return;
         song = viewModel.FindSong(song.Song.Id) ?? song;
         await LoadCoverAsync(song);
+        if (IsOfflineMode || closed) return;
         await EnsureAutomaticLookupAsync(song);
-        if (closed) return;
+        if (closed || IsOfflineMode) return;
         song = viewModel.FindSong(song.Song.Id) ?? song;
         await LoadCoverAsync(song);
         await MatchVideoAsync(song);
     }
 
-    private Task EnsureAutomaticLookupAsync(LibrarySongItem song)
+    private Task EnsureAutomaticLookupAsync(LibrarySongItem song, bool useCoalescedBackgroundSave = false)
     {
+        if (closed || viewModel.ReadOnly || IsOfflineMode) return Task.CompletedTask;
         string id = song.Song.Id;
         if (automaticLookups.TryGetValue(id, out var pending) && !pending.IsCompleted) return pending;
-        return automaticLookups[id] = RunAutomaticLookupAsync(song);
+        var work = RunAutomaticLookupAsync(song, useCoalescedBackgroundSave);
+        automaticLookups[id] = work;
+        _ = ForgetAutomaticLookupAsync(id, work);
+        return work;
     }
 
-    private async Task RunAutomaticLookupAsync(LibrarySongItem song)
+    private async Task ForgetAutomaticLookupAsync(string id, Task work)
+    {
+        try { await work; }
+        catch (Exception) { }
+        finally { if (automaticLookups.GetValueOrDefault(id) == work) automaticLookups.Remove(id); }
+    }
+
+    private async Task RunAutomaticLookupAsync(LibrarySongItem song, bool useCoalescedBackgroundSave)
     {
         SongLookupInput? input = viewModel.GetLookupInput(song.Song.Id);
-        if (closed || viewModel.ReadOnly || input is null
+        if (closed || viewModel.ReadOnly || IsOfflineMode || input is null
             || !input.ShouldLookup(DateTimeOffset.UtcNow)) return;
+        using var onlineLink = CreateOnlineLinkedCancellation(metadataCancellation.Token);
+        var token = onlineLink.Token;
         bool entered = false;
         song.LookupPending = true;
-        viewModel.BeginMetadataRead();
+        using var fg = foregroundPriorityGate.EnterForeground();
         try
         {
-            await automaticLookupSlots.WaitAsync(metadataCancellation.Token);
+            await foregroundLookupSlots.WaitAsync(token);
             entered = true;
-            for (int attempt = 0; attempt < 3 && !closed; attempt++)
+            for (int attempt = 0; attempt < 3 && !closed && !IsOfflineMode; attempt++)
             {
                 input = viewModel.GetLookupInput(song.Song.Id);
                 if (input is null || !input.ShouldLookup(DateTimeOffset.UtcNow)) break;
-                var result = await AutomaticLookup.LookupAsync(input, metadataCancellation.Token);
-                if (closed) break;
+                var result = await Task.Run(() => AutomaticLookup.LookupAsync(input, token), token);
+                if (closed || IsOfflineMode) break;
                 if (viewModel.GetLookupInput(song.Song.Id)?.Key != input.Key) continue;
-                await viewModel.SaveAutomaticLookupAsync(song.Song.Id, input, result);
+                if (useCoalescedBackgroundSave)
+                    await viewModel.SaveBackgroundAutomaticLookupAsync(song.Song.Id, input, result);
+                else
+                    await viewModel.SaveAutomaticLookupAsync(song.Song.Id, input, result);
+                if (result.Metadata is not null)
+                    QueueVisibleArtworkForSong(song.Song.Id);
                 break;
             }
         }
-        catch (OperationCanceledException) when (metadataCancellation.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested || IsOfflineMode) { }
         catch (Exception)
         {
-            if (!closed && input is not null)
-                await viewModel.SaveAutomaticLookupAsync(song.Song.Id, input,
-                    new(null, null, LookupOutcome.Unavailable, LookupOutcome.Unavailable));
+            if (!closed && !IsOfflineMode && input is not null)
+            {
+                var unavailable = new SongLookupResult(null, null, LookupOutcome.Unavailable, LookupOutcome.Unavailable);
+                if (useCoalescedBackgroundSave)
+                    await viewModel.SaveBackgroundAutomaticLookupAsync(song.Song.Id, input, unavailable);
+                else
+                    await viewModel.SaveAutomaticLookupAsync(song.Song.Id, input, unavailable);
+            }
         }
         finally
         {
-            if (entered) automaticLookupSlots.Release();
+            if (entered) foregroundLookupSlots.Release();
             song.LookupPending = false;
             if (viewModel.FindSong(song.Song.Id) is { } canonical) canonical.LookupPending = false;
-            viewModel.EndMetadataRead();
         }
+    }
+
+    private bool CanQueueViewportForegroundLookup(LibrarySongItem song, bool allowInIsolatedCheck = false)
+    {
+        if (closed || viewModel.ReadOnly || IsOfflineMode || overviewScrolling)
+            return false;
+        if (!allowInIsolatedCheck && (IsIsolatedUiCheck() || libraryEnrichment is null))
+            return false;
+        if (song.ListCover is not null)
+            return false;
+        string songId = song.Song.Id;
+        if (foregroundViewportLookups.Count >= 3 || foregroundViewportLookups.Contains(songId))
+            return false;
+        if (automaticLookups.TryGetValue(songId, out var active) && !active.IsCompleted)
+            return false;
+        return viewModel.GetLookupInput(songId) is { } input && input.ShouldLookup(DateTimeOffset.UtcNow);
+    }
+
+    private void QueueViewportForegroundLookup(LibrarySongItem song)
+    {
+        if (!CanQueueViewportForegroundLookup(song))
+            return;
+        string songId = song.Song.Id;
+        if (!foregroundViewportLookups.Add(songId))
+            return;
+        _ = RunViewportForegroundLookupAsync(song);
+    }
+
+    private async Task RunViewportForegroundLookupAsync(LibrarySongItem song)
+    {
+        string songId = song.Song.Id;
+        try
+        {
+            if (closed || IsOfflineMode || overviewScrolling || !IsSongVisible(song)) return;
+            string previousCoverUrl = song.CoverUrl;
+            await EnsureAutomaticLookupAsync(song, useCoalescedBackgroundSave: true);
+            if (closed || IsOfflineMode) return;
+            var current = viewModel.FindSong(songId) ?? song;
+            if (current.ListCover is null
+                && current.CoverUrl.Length > 0
+                && !string.Equals(current.CoverUrl, previousCoverUrl, StringComparison.Ordinal)
+                && IsSongInActiveWindowOrQueue(current))
+            {
+                QueueVisibleArtworkForSong(songId);
+            }
+        }
+        catch (Exception) { }
+        finally { foregroundViewportLookups.Remove(songId); }
+    }
+
+    internal async Task PrefetchQueuedSongForegroundAsync(LibrarySongItem song, bool preloadFullCover = false)
+    {
+        if (closed || IsIsolatedUiCheck()) return;
+        string songId = song.Song.Id;
+        libraryEnrichment?.BoostPrioritySongs([songId]);
+        if (!foregroundQueuePrefetches.Add(songId)) return;
+        try
+        {
+            if (!song.MetadataLoaded)
+                await LoadSongMetadataAsync(song);
+            if (closed) return;
+            song = viewModel.FindSong(songId) ?? song;
+            LoadQueueRowThumbnail(song);
+            if (preloadFullCover && song.Cover is null)
+                _ = LoadCoverAsync(song);
+            if (IsOfflineMode || viewModel.ReadOnly || libraryEnrichment is null)
+                return;
+            await EnsureAutomaticLookupAsync(song);
+            if (closed || IsOfflineMode) return;
+            song = viewModel.FindSong(songId) ?? song;
+            LoadQueueRowThumbnail(song);
+            if (preloadFullCover && song.Cover is null)
+                _ = LoadCoverAsync(song);
+            using var onlineLink = CreateOnlineLinkedCancellation(metadataCancellation.Token);
+            await EnsurePlaybackLyricsAsync(song.Song, onlineLink.Token);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception) { }
+        finally { foregroundQueuePrefetches.Remove(songId); }
     }
 
     internal async Task EnsurePlaybackLyricsAsync(Song song, CancellationToken token)
@@ -143,6 +258,7 @@ public sealed partial class MainWindow
         var item = viewModel.FindSong(song.Id);
         if (item is not null && !item.MetadataLoaded)
             await LoadSongMetadataAsync(item);
+        if (closed || IsOfflineMode) return;
 
         SongDetails details = viewModel.GetSongDetails(song.Id);
         if (details.LyricsManualOverride) return;
@@ -156,9 +272,11 @@ public sealed partial class MainWindow
         string searchTitle = queries.FirstOrDefault()?.Title ?? meta.Title;
         if (string.IsNullOrWhiteSpace(searchTitle)) return;
 
+        using var onlineLink = CreateOnlineLinkedCancellation(token);
+        using var fg = foregroundPriorityGate.EnterForeground();
         var candidates = await LyricifyService.SearchCandidatesAsync(
-            searchTitle, meta.Artist, meta.Album, meta.DurationSeconds, Sources, token);
-        if (closed || candidates.Count == 0) return;
+            searchTitle, meta.Artist, meta.Album, meta.DurationSeconds, Sources, onlineLink.Token);
+        if (closed || IsOfflineMode || candidates.Count == 0) return;
 
         var chosen = LrcLibClient.Choose(candidates, queries, meta.Artist, meta.Album, meta.DurationSeconds);
         if (chosen is null) return;
@@ -305,20 +423,30 @@ public sealed partial class MainWindow
         };
 
         bool busy = false;
-        async Task RunSearchAsync()
+        async Task RunSearchAsync(bool userInitiated)
         {
             if (busy || string.IsNullOrWhiteSpace(titleBox.Text)) return;
+            if (IsOfflineMode)
+            {
+                statusText.Text = userInitiated
+                    ? OfflineModeBlockedMessage
+                    : OfflineModeBlockedMessage + "；仍可在下方手动编辑歌词或调整时间轴偏移。";
+                if (userInitiated) ReportOfflineModeBlocked();
+                return;
+            }
             busy = true;
             searchButton.IsEnabled = titleBox.IsEnabled = artistBox.IsEnabled = false;
             progress.Visibility = Visibility.Visible; progress.IsActive = true;
             statusText.Text = "正在检索 QQ 音乐 / 网易云 / 酷狗 / LRCLIB…";
             results.ItemsSource = null;
             viewModel.BeginMetadataRead();
+            using var onlineLink = CreateOnlineLinkedCancellation(cancellation.Token);
+            using var fg = foregroundPriorityGate.EnterForeground();
             try
             {
                 var found = await LyricifyService.SearchCandidatesAsync(
-                    titleBox.Text.Trim(), artistBox.Text.Trim(), meta.Album, meta.DurationSeconds, Sources, cancellation.Token);
-                if (cancellation.IsCancellationRequested) return;
+                    titleBox.Text.Trim(), artistBox.Text.Trim(), meta.Album, meta.DurationSeconds, Sources, onlineLink.Token);
+                if (cancellation.IsCancellationRequested || IsOfflineMode) return;
 
                 var rows = found.Select(c => new LyricsCandidateOption(c)).ToArray();
                 results.ItemsSource = rows;
@@ -326,11 +454,17 @@ public sealed partial class MainWindow
                     ? "未找到在线候选，可修改关键词重试，或在下方直接粘贴／修改歌词。"
                     : $"找到 {rows.Length} 个候选（点击可选中替换，直接点应用也会保存偏移）。";
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException)
+            {
+                if (!cancellation.IsCancellationRequested && IsOfflineMode)
+                    statusText.Text = OfflineModeBlockedMessage;
+            }
             catch
             {
                 if (!cancellation.IsCancellationRequested)
-                    statusText.Text = "在线检索暂不可用，请在下方手动修改歌词或仅调整偏移。";
+                    statusText.Text = IsOfflineMode
+                        ? OfflineModeBlockedMessage
+                        : "在线检索暂不可用，请在下方手动修改歌词或仅调整偏移。";
             }
             finally
             {
@@ -341,7 +475,7 @@ public sealed partial class MainWindow
             }
         }
 
-        searchButton.Click += async (_, _) => await RunSearchAsync();
+        searchButton.Click += async (_, _) => await RunSearchAsync(userInitiated: true);
 
         dialog.PrimaryButtonClick += async (_, args) =>
         {
@@ -378,7 +512,7 @@ public sealed partial class MainWindow
         };
 
         dialog.Closing += (_, _) => cancellation.Cancel();
-        dialog.Opened += (_, _) => _ = RunSearchAsync();
+        dialog.Opened += (_, _) => _ = RunSearchAsync(userInitiated: false);
 
         try { await dialog.ShowAsync(); }
         finally
@@ -422,24 +556,24 @@ public sealed partial class MainWindow
     private async Task MatchVideoAsync(LibrarySongItem song)
     {
         string? path = song.Song.AvailablePath;
-        if (closed || path is null || IsVideoFile(path) || song.HasMatchedVideo || !song.HasArtist || song.DurationSeconds <= 0) return;
+        if (closed || IsOfflineMode || path is null || IsVideoFile(path) || song.HasMatchedVideo || !song.HasArtist || song.DurationSeconds <= 0) return;
         string id = song.Song.Id, title = song.Title, artist = song.ArtistDetail;
         string identity = $"{id}\n{title}\n{artist}\n{song.DurationSeconds}";
         if (videoLookups.Contains(identity) || videoCheckedAt.TryGetValue(identity, out var checkedAt)
             && DateTimeOffset.UtcNow - checkedAt < TimeSpan.FromMinutes(5)) return;
         videoLookups.Add(identity);
-        viewModel.BeginMetadataRead();
+        using var onlineLink = CreateOnlineLinkedCancellation(metadataCancellation.Token);
         try
         {
-            var candidates = await videoLookup.SearchAsync(title, artist, metadataCancellation.Token);
+            var candidates = await videoLookup.SearchAsync(title, artist, onlineLink.Token);
             var match = BilibiliVideoClient.ChooseReliable(candidates, title, artist, song.DurationSeconds,
                 Path.GetFileNameWithoutExtension(path));
             videoCheckedAt[identity] = DateTimeOffset.UtcNow;
             var current = viewModel.FindSong(id);
-            if (!closed && match is not null && current?.Title == title && current.ArtistDetail == artist)
+            if (!closed && !IsOfflineMode && match is not null && current?.Title == title && current.ArtistDetail == artist)
                 await viewModel.SaveVideoMatchAsync(id, match, title, artist);
         }
         catch (Exception) { /* 检索失败不打断本地浏览；不要求用户检查候选。 */ }
-        finally { videoLookups.Remove(identity); viewModel.EndMetadataRead(); }
+        finally { videoLookups.Remove(identity); }
     }
 }

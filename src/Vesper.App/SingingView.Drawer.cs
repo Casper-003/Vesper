@@ -2005,6 +2005,15 @@ internal sealed partial class SingingView
             }
         }
         catch (OperationCanceledException) { }
+        catch (InvalidOperationException ex) when (ex.Message == MainWindow.OfflineModeBlockedMessage)
+        {
+            if (!cts.IsCancellationRequested)
+            {
+                lyricsSearchStatusText.Text = MainWindow.OfflineModeBlockedMessage;
+                lyricsResultsPlaceholderText.Text = MainWindow.OfflineModeBlockedMessage;
+                lyricsResultsEmptyOverlay.Visibility = Visibility.Visible;
+            }
+        }
         catch
         {
             if (!cts.IsCancellationRequested)

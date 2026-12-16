@@ -467,6 +467,10 @@
           <TextBlock Text="曲库" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
           <ToggleSwitch x:Name="HideUnavailableSwitch" Header="隐藏不可用歌曲" OnContent="" OffContent="" IsOn="{Binding HideUnavailable, Mode=TwoWay}" Toggled="OnLibraryPreferenceChanged"/>
           <TextBlock Text="隐藏后仍保留歌曲记录与收藏；重新连接歌曲目录并刷新后即可恢复。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
+          <ToggleSwitch x:Name="OfflineModeSwitch" Header="离线模式" OnContent="已开启（仅使用本地文件与已缓存资料）" OffContent="关闭（允许联网补全资料与封面）" IsOn="False" Toggled="OnOfflineModeChanged"/>
+          <TextBlock Text="开启后立即停止后台联网预热并禁止一切自动联网，仅展示本地文件、内嵌封面与已缓存资源；手动联网检索、刷新艺人照片与检查更新也将被拦截。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
+          <ToggleSwitch x:Name="PreferOnlineArtworkSwitch" Header="有本地封面时仍优先获取在线高清封面" OnContent="优先在线高清封面" OffContent="优先本地内嵌封面（默认）" IsOn="False" Toggled="OnPreferOnlineArtworkChanged"/>
+          <TextBlock Text="默认关闭：音频文件自带内嵌封面时直接使用本地封面，不联网拉取或覆盖；开启后将优先联网获取在线高清封面替换本地封面。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"/>
           <TextBlock Text="演唱" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
           <ToggleSwitch x:Name="SeekDuringSingingSwitch" Header="允许拖动演唱进度" OnContent="可拖动定位" OffContent="仅显示进度" IsOn="True" Toggled="OnSingingSeekPreferenceChanged"/>
           <ToggleSwitch x:Name="LinkRightPanelsSwitch" Header="右侧演唱入口与待播队列联动" OnContent="同时展开" OffContent="单独展开" IsOn="False" Toggled="OnRightPanelModeChanged"/>
@@ -639,6 +643,28 @@
               </StackPanel>
             </Border>
           </Grid>
+          <TextBlock Text="应用更新" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
+          <Grid HorizontalAlignment="Stretch">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="560"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Border Style="{StaticResource ShellCardStyle}" Padding="16,14" HorizontalAlignment="Stretch">
+              <StackPanel Spacing="10">
+                <TextBlock x:Name="SettingsUpdateVersionText" Text="当前版本：读取中…" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                <ToggleSwitch x:Name="SettingsAutoCheckUpdatesSwitch" Header="启动时自动检查更新" OnContent="已开启" OffContent="已关闭" IsOn="True" Toggled="OnSettingsAutoCheckUpdatesToggled"/>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button x:Name="SettingsCheckUpdatesButton" Content="检查更新" Click="OnSettingsCheckUpdatesClicked"/>
+                  <Button x:Name="SettingsInstallUpdateButton" Content="立即更新" Style="{StaticResource AccentButtonStyle}" Visibility="Collapsed" Click="OnAppUpdatePrimaryClicked"/>
+                  <Button x:Name="SettingsCancelUpdateButton" Content="取消下载" Visibility="Collapsed" Click="OnAppUpdateCancelClicked"/>
+                  <Button x:Name="SettingsOpenReleasePageButton" Content="查看更新日志" Visibility="Collapsed" Click="OnAppUpdateChangelogClicked"/>
+                </StackPanel>
+                <StackPanel x:Name="SettingsUpdateProgressPanel" Visibility="Collapsed" Spacing="6">
+                  <TextBlock x:Name="SettingsUpdateProgressText" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                  <ProgressBar x:Name="SettingsUpdateProgressBar" Minimum="0" Maximum="100" Value="0"/>
+                </StackPanel>
+                <TextBlock x:Name="SettingsUpdateStatusText" Text="点击「检查更新」可立即获取最新正式版信息。" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <InfoBar x:Name="SettingsUpdateNoticeBar" IsOpen="False" IsClosable="True" Severity="Informational" CloseButtonClick="OnSettingsUpdateNoticeClosed"/>
+              </StackPanel>
+            </Border>
+          </Grid>
           <TextBlock Text="开源与许可" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,20,0,0"/>
           <TextBlock x:Name="AppVersionText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12.5" HorizontalAlignment="Left"/>
           <TextBlock Text="Vesper 依据 GNU AGPL-3.0 开源许可证发布，按“现状”提供且不附带任何担保。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="560" HorizontalAlignment="Left"/>
@@ -660,6 +686,18 @@
               CloseButtonClick="OnProblemNoticeClosed" Severity="Warning" Message="{Binding Problem}"/>
         </StackPanel>
         <InfoBar x:Name="PreferenceNotice" VerticalAlignment="Bottom" Margin="24,0,24,12" Severity="Warning" IsOpen="False" Message="界面偏好未能保存，下次启动可能恢复默认。"/>
+        <InfoBar x:Name="AppUpdateInfoBar" VerticalAlignment="Top" HorizontalAlignment="Center" MaxWidth="720"
+            Margin="24,12,24,0" Canvas.ZIndex="15" Severity="Informational" IsOpen="False" IsClosable="True"
+            CloseButtonClick="OnAppUpdateBannerClosed">
+          <InfoBar.Content>
+            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,12">
+              <Button x:Name="AppUpdatePrimaryButton" Content="立即更新" Style="{StaticResource AccentButtonStyle}" Click="OnAppUpdatePrimaryClicked"/>
+              <Button x:Name="AppUpdateCancelButton" Content="取消下载" Visibility="Collapsed" Click="OnAppUpdateCancelClicked"/>
+              <Button x:Name="AppUpdateChangelogButton" Content="查看更新日志" Click="OnAppUpdateChangelogClicked"/>
+              <Button x:Name="AppUpdateIgnoreButton" Content="忽略此版本" Style="{StaticResource SubtleButtonStyle}" Click="OnAppUpdateIgnoreClicked"/>
+            </StackPanel>
+          </InfoBar.Content>
+        </InfoBar>
       </Grid>
       </Grid>
       </Grid>

@@ -196,6 +196,27 @@ foreach ($target in $targets) {
         }
     }
 
+    $manifestName = '.vesper-update-manifest.json'
+    $manifestPath = Join-Path $stageDir $manifestName
+    if (Test-Path -LiteralPath $manifestPath) { Remove-Item -LiteralPath $manifestPath -Force }
+    $stagePrefix = if ($stageDir.EndsWith([System.IO.Path]::DirectorySeparatorChar)) { $stageDir } else { $stageDir + [System.IO.Path]::DirectorySeparatorChar }
+    $manifestFiles = [System.Collections.Generic.List[string]]::new()
+    foreach ($absFile in [System.IO.Directory]::EnumerateFiles($stageDir, '*', [System.IO.SearchOption]::AllDirectories)) {
+        $rel = $absFile.Substring($stagePrefix.Length).Replace('\', '/')
+        if (-not $rel.Equals($manifestName, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $manifestFiles.Add($rel)
+        }
+    }
+    $manifestFiles.Sort([System.StringComparer]::OrdinalIgnoreCase)
+    $manifestObj = [ordered]@{
+        schemaVersion = 1
+        version       = "v$Version"
+        architecture  = $target.Rid
+        generatedUtc  = [DateTimeOffset]::UtcNow.ToString('o')
+        files         = @($manifestFiles)
+    }
+    [System.IO.File]::WriteAllText($manifestPath, ($manifestObj | ConvertTo-Json -Depth 4), $utf8NoBom)
+
     [System.IO.Compression.ZipFile]::CreateFromDirectory(
         $stageDir,
         $zipPath,

@@ -78,6 +78,11 @@ public sealed partial class MainWindow
     {
         if (closed || viewModel.ReadOnly || !entityIdentities.TryGetValue(view, out var identity) || identity.Album)
             return;
+        if (IsOfflineMode)
+        {
+            ReportOfflineModeBlocked();
+            return;
+        }
         var catalog = viewModel.GetCatalogSnapshot();
         var artist = catalog.Artists.FirstOrDefault(value => value.Id == identity.Id);
         if (artist is null)
@@ -103,25 +108,20 @@ public sealed partial class MainWindow
         var now = DateTimeOffset.UtcNow;
         bool downloadedNew = false;
 
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
-        var orderedIds = artist.ExternalIds
-            .OrderBy(id => id.Provider.ToLowerInvariant() switch
-            {
-                "musicbrainz" => 0,
-                "netease" => 1,
-                "vocadb" => 2,
-                "deezer" => 3,
-                _ => 4
-            })
-            .ToArray();
+        viewModel.BeginMetadataRead();
+        using var fg = foregroundPriorityGate.EnterForeground();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        using var onlineLink = CreateOnlineLinkedCancellation(timeout.Token);
+        var orderedIds = ArtistProfileClient.OrderIdentitiesFastFirst(artist.ExternalIds).ToArray();
 
         async Task<bool> TryFetchProfileAsync(MusicExternalId targetId, ArtistProfile? profile)
         {
-            if (profile is not { ImageUrl.Length: > 0 }
+            if (IsOfflineMode || profile is not { ImageUrl.Length: > 0 }
                 || !Uri.TryCreate(profile.ImageUrl, UriKind.Absolute, out var uri)
                 || !ArtworkDiskCache.IsAllowed(uri))
                 return false;
-            await artworkCache.GetAsync(uri, deadline.Token);
+            artworkCache.ClearMissingMarker(uri);
+            await artworkCache.GetAsync(uri, ArtworkDownloadPriority.Foreground, onlineLink.Token);
             string cachePath = artworkCache.GetCachePath(uri);
             RemoveArtistImage(cachePath);
             artistImageRetries.Remove(cachePath);
@@ -136,33 +136,47 @@ public sealed partial class MainWindow
         {
             foreach (var id in orderedIds)
             {
-                if (closed) return false;
+                if (closed || IsOfflineMode) return false;
                 try
                 {
-                    var profile = await artistProfileClient.GetAsync(id, passExcluded, deadline.Token);
+                    var profile = await artistProfileClient.GetAsync(id, passExcluded, onlineLink.Token);
                     if (await TryFetchProfileAsync(id, profile)) return true;
                 }
-                catch (Exception) when (!closed) { }
+                catch (OperationCanceledException) when (IsOfflineMode || closed) { return false; }
+                catch (Exception) when (!closed && !IsOfflineMode) { }
             }
-            if (closed) return false;
+            if (closed || IsOfflineMode) return false;
             try
             {
-                var discovered = await artistProfileClient.DiscoverByNameAsync(artist.Name, passExcluded, deadline.Token);
+                var discovered = await artistProfileClient.DiscoverByNameAsync(artist.Name, passExcluded, onlineLink.Token);
                 if (discovered is { } found && await TryFetchProfileAsync(DiscoveredArtistKey(artist.Id), found.Profile))
                     return true;
             }
-            catch (Exception) when (!closed) { }
+            catch (OperationCanceledException) when (IsOfflineMode || closed) { return false; }
+            catch (Exception) when (!closed && !IsOfflineMode) { }
             return false;
         }
 
-        downloadedNew = await TryPassAsync(excluded);
-        if (!downloadedNew && !closed)
+        try
         {
-            excluded.Clear();
-            downloadedNew = await TryPassAsync(null);
+            downloadedNew = await TryPassAsync(excluded);
+            if (!downloadedNew && !closed && !IsOfflineMode)
+            {
+                excluded.Clear();
+                downloadedNew = await TryPassAsync(null);
+            }
+        }
+        finally
+        {
+            viewModel.EndMetadataRead();
         }
 
         if (closed) return;
+        if (IsOfflineMode)
+        {
+            ReportOfflineModeBlocked();
+            return;
+        }
         if (updatedProfiles.Count > 0)
         {
             await viewModel.SaveArtistProfilesAsync(updatedProfiles);
@@ -243,24 +257,15 @@ public sealed partial class MainWindow
 
     private void EnsureCurrentArtistProfileRefresh(CatalogArtist artist)
     {
-        if (closed || viewModel.ReadOnly || libraryEnrichment is null)
+        if (closed || viewModel.ReadOnly || libraryEnrichment is null || IsOfflineMode)
             return;
         var now = DateTimeOffset.UtcNow;
-        var staleIds = artist.ExternalIds
-            .Where(id =>
+        var staleIds = ArtistProfileClient.OrderIdentitiesFastFirst(
+            artist.ExternalIds.Where(id =>
             {
                 var saved = viewModel.GetCachedArtistProfile(id);
                 return saved is null || saved.ShouldRefresh(now);
-            })
-            .OrderBy(id => id.Provider.ToLowerInvariant() switch
-            {
-                "musicbrainz" => 0,
-                "netease" => 1,
-                "vocadb" => 2,
-                "deezer" => 3,
-                _ => 4
-            })
-            .ToArray();
+            })).ToArray();
         bool hasAnyImage = GetAllCachedArtistProfiles(artist)
             .Any(cached => cached.Profile?.ImageUrl is { Length: > 0 });
         var discoveredKey = DiscoveredArtistKey(artist.Id);
@@ -273,80 +278,89 @@ public sealed partial class MainWindow
 
     private async Task SyncArtistProfileOnDemandAsync(string artistId, string artistName, MusicExternalId[] staleIds, bool needsDiscovery)
     {
+        using var fg = foregroundPriorityGate.EnterForeground();
         try
         {
+            if (closed || IsOfflineMode) return;
             artistProfileClient ??= new(lookupHttp, SongLookup);
             var updatedProfiles = new List<CachedArtistProfile>();
             var now = DateTimeOffset.UtcNow;
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            using var onlineLink = CreateOnlineLinkedCancellation(timeout.Token);
             bool gotImage = false;
             foreach (var id in staleIds)
             {
-                if (closed) return;
+                if (closed || IsOfflineMode) return;
                 var previous = viewModel.GetCachedArtistProfile(id);
                 try
                 {
-                    var profile = await artistProfileClient.GetAsync(id, deadline.Token);
+                    var profile = await artistProfileClient.GetAsync(id, onlineLink.Token);
                     if (profile is { ImageUrl.Length: > 0 }
                         && Uri.TryCreate(profile.ImageUrl, UriKind.Absolute, out var uri)
-                        && ArtworkDiskCache.IsAllowed(uri))
+                        && ArtworkDiskCache.IsAllowed(uri)
+                        && !IsOfflineMode)
                     {
                         try
                         {
-                            await artworkCache.GetAsync(uri, deadline.Token);
+                            await artworkCache.GetAsync(uri, ArtworkDownloadPriority.Foreground, onlineLink.Token);
                             string cachePath = artworkCache.GetCachePath(uri);
                             artistImageRetries.Remove(cachePath);
                             gotImage = true;
                         }
-                        catch (Exception) when (!closed) { }
+                        catch (OperationCanceledException) when (IsOfflineMode || closed) { return; }
+                        catch (Exception) when (!closed && !IsOfflineMode) { }
                     }
                     updatedProfiles.Add(new(id, profile, now)
                     {
                         ImageLookupVersion = CachedArtistProfile.CurrentImageLookupVersion
                     });
+                    if (gotImage && profile is { ArtistType.Length: > 0 })
+                        break;
                 }
-                catch (Exception) when (!closed)
+                catch (OperationCanceledException) when (IsOfflineMode || closed) { return; }
+                catch (Exception) when (!closed && !IsOfflineMode)
                 {
-                    updatedProfiles.Add(new(id, previous?.Profile, now, Unavailable: true)
-                    {
-                        ImageLookupVersion = CachedArtistProfile.CurrentImageLookupVersion
-                    });
+                    updatedProfiles.Add(previous is not null
+                        ? previous.WithNextAttempt(previous.Profile, now, unavailable: true)
+                        : new(id, null, now, Unavailable: true) { ImageLookupVersion = CachedArtistProfile.CurrentImageLookupVersion, FailureCount = 1 });
                 }
             }
-            if (needsDiscovery && !gotImage && !closed && artistName.Trim().Length > 0)
+            if (needsDiscovery && !gotImage && !closed && !IsOfflineMode && artistName.Trim().Length > 0)
             {
                 var discoveredKey = DiscoveredArtistKey(artistId);
                 var previous = viewModel.GetCachedArtistProfile(discoveredKey);
                 try
                 {
-                    var discovered = await artistProfileClient.DiscoverByNameAsync(artistName, null, deadline.Token);
+                    var discovered = await artistProfileClient.DiscoverByNameAsync(artistName, null, onlineLink.Token);
                     var profile = discovered?.Profile;
                     if (profile is { ImageUrl.Length: > 0 }
                         && Uri.TryCreate(profile.ImageUrl, UriKind.Absolute, out var uri)
-                        && ArtworkDiskCache.IsAllowed(uri))
+                        && ArtworkDiskCache.IsAllowed(uri)
+                        && !IsOfflineMode)
                     {
                         try
                         {
-                            await artworkCache.GetAsync(uri, deadline.Token);
+                            await artworkCache.GetAsync(uri, ArtworkDownloadPriority.Foreground, onlineLink.Token);
                             string cachePath = artworkCache.GetCachePath(uri);
                             artistImageRetries.Remove(cachePath);
                         }
-                        catch (Exception) when (!closed) { }
+                        catch (OperationCanceledException) when (IsOfflineMode || closed) { return; }
+                        catch (Exception) when (!closed && !IsOfflineMode) { }
                     }
                     updatedProfiles.Add(new(discoveredKey, profile, now)
                     {
                         ImageLookupVersion = CachedArtistProfile.CurrentImageLookupVersion
                     });
                 }
-                catch (Exception) when (!closed)
+                catch (OperationCanceledException) when (IsOfflineMode || closed) { return; }
+                catch (Exception) when (!closed && !IsOfflineMode)
                 {
-                    updatedProfiles.Add(new(discoveredKey, previous?.Profile, now, Unavailable: true)
-                    {
-                        ImageLookupVersion = CachedArtistProfile.CurrentImageLookupVersion
-                    });
+                    updatedProfiles.Add(previous is not null
+                        ? previous.WithNextAttempt(previous.Profile, now, unavailable: true)
+                        : new(discoveredKey, null, now, Unavailable: true) { ImageLookupVersion = CachedArtistProfile.CurrentImageLookupVersion, FailureCount = 1 });
                 }
             }
-            if (closed || updatedProfiles.Count == 0) return;
+            if (closed || IsOfflineMode || updatedProfiles.Count == 0) return;
             await viewModel.SaveArtistProfilesAsync(updatedProfiles);
             RequestEntityRefresh(artistAssetsChanged: true);
         }

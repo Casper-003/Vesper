@@ -431,6 +431,11 @@ public sealed partial class SongDetailsView : UserControl
     private async void OnSearch(object sender, RoutedEventArgs e)
     {
         if (dialogOpen || Song is not { } song) return;
+        if (host.IsOfflineMode)
+        {
+            host.ReportOfflineModeBlocked();
+            return;
+        }
         dialogOpen = true;
         using var cancellation = new CancellationTokenSource();
         string fileName = Path.GetFileNameWithoutExtension(song.Song.Sources.Concat(song.Song.KnownSources).FirstOrDefault() ?? song.Song.Title);
@@ -467,6 +472,12 @@ public sealed partial class SongDetailsView : UserControl
         search.Click += async (_, _) =>
         {
             if (busy || string.IsNullOrWhiteSpace(title.Text)) return;
+            if (host.IsOfflineMode)
+            {
+                status.Text = MainWindow.OfflineModeBlockedMessage;
+                host.ReportOfflineModeBlocked();
+                return;
+            }
             busy = true; search.IsEnabled = title.IsEnabled = artist.IsEnabled = false;
             dialog.IsPrimaryButtonEnabled = false; results.ItemsSource = null;
             progress.Visibility = Visibility.Visible; progress.IsActive = true;
@@ -481,6 +492,14 @@ public sealed partial class SongDetailsView : UserControl
                 status.Text = matches.Count == 0 ? "无匹配。可调整歌名或艺人后重试。" : "选择对应的歌曲和专辑。手动修正的字段会继续保留。";
             }
             catch (OperationCanceledException) { }
+            catch (InvalidOperationException ex) when (ex.Message == MainWindow.OfflineModeBlockedMessage)
+            {
+                if (!cancellation.IsCancellationRequested)
+                {
+                    status.Text = MainWindow.OfflineModeBlockedMessage;
+                    host.ReportOfflineModeBlocked();
+                }
+            }
             catch (Exception) { if (!cancellation.IsCancellationRequested) status.Text = "暂时无法检索，请检查网络或稍后重试。本地资料仍可使用。"; }
             finally
             {
@@ -492,6 +511,13 @@ public sealed partial class SongDetailsView : UserControl
         dialog.PrimaryButtonClick += async (_, args) =>
         {
             if (results.SelectedItem is not SongMatch match) { args.Cancel = true; return; }
+            if (host.IsOfflineMode)
+            {
+                args.Cancel = true;
+                status.Text = MainWindow.OfflineModeBlockedMessage;
+                host.ReportOfflineModeBlocked();
+                return;
+            }
             var deferral = args.GetDeferral();
             busy = true; search.IsEnabled = title.IsEnabled = artist.IsEnabled = results.IsEnabled = false;
             host.Model.BeginMetadataRead();

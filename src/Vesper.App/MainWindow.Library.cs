@@ -197,6 +197,7 @@ public sealed partial class MainWindow
         if (viewModel.Queue.Pending.Count > previousCount)
         {
             ShowQueueAdded(song, origin);
+            _ = PrefetchQueuedSongForegroundAsync(song, preloadFullCover: viewModel.Queue.Current is null && viewModel.Queue.Pending.Count == 1);
             MaybeScheduleQueuePreSeparation();
         }
     }
@@ -209,6 +210,7 @@ public sealed partial class MainWindow
 
     private void OnSongRowContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
     {
+        if (ReferenceEquals(sender, preparingOverviewSurface)) return;
         ObserveSongRowArtwork(sender);
         if (args.NewValue is LibrarySongItem) QueueVisibleRowMetadata(sender);
     }
@@ -218,7 +220,17 @@ public sealed partial class MainWindow
         if (closed || song.MetadataLoaded || song.MetadataRetryAfter > DateTimeOffset.UtcNow) return Task.CompletedTask;
         if (!visibleOnly) explicitMetadataRequests.Add(song.Song.Id);
         if (metadataTasks.TryGetValue(song.Song.Id, out var pending) && !pending.IsCompleted) return pending;
-        return metadataTasks[song.Song.Id] = ReadSongMetadataAsync(song);
+        var task = ReadSongMetadataAsync(song);
+        metadataTasks[song.Song.Id] = task;
+        _ = ForgetSongMetadataTaskAsync(song.Song.Id, task);
+        return task;
+    }
+
+    private async Task ForgetSongMetadataTaskAsync(string songId, Task task)
+    {
+        try { await task; }
+        catch (Exception) { }
+        finally { if (metadataTasks.GetValueOrDefault(songId) == task) metadataTasks.Remove(songId); }
     }
 
     private sealed record FileMetadataResult(string? Path, string Resolution, SongMetadata? Metadata);
@@ -226,7 +238,6 @@ public sealed partial class MainWindow
     {
         if (closed || song.MetadataLoaded || song.MetadataLoading || !song.IsAvailable) return;
         song.MetadataLoading = true;
-        viewModel.BeginMetadataRead();
         bool entered = false;
         string? path = null;
         try
@@ -253,7 +264,6 @@ public sealed partial class MainWindow
             if (entered) metadataSlots.Release();
             song.MetadataLoading = false;
             explicitMetadataRequests.Remove(song.Song.Id);
-            viewModel.EndMetadataRead();
             if (!closed && path is not null && !song.MetadataLoaded && song.IsAvailable && !song.Song.Sources.Contains(path, StringComparer.OrdinalIgnoreCase))
             {
                 song.MetadataRetryAfter = default;
@@ -310,6 +320,9 @@ public sealed partial class MainWindow
         try { return await operation.AsTask(timeout.Token).WaitAsync(TimeSpan.FromSeconds(2), token).ConfigureAwait(false); }
         finally { timeout.Cancel(); } // Cancel the WinRT request too, rather than only abandoning the await.
     }
-    private static bool IsVideoFile(string path) => new[] { ".mp4", ".m4v", ".mkv", ".avi", ".wmv", ".mov" }
-        .Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> VideoFileExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".m4v", ".mkv", ".avi", ".wmv", ".mov"
+    };
+    private static bool IsVideoFile(string path) => VideoFileExtensions.Contains(Path.GetExtension(path));
 }

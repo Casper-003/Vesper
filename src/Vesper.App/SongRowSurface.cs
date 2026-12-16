@@ -52,6 +52,7 @@ public sealed class SongRowSurface : Grid
     private bool accompanimentDark = true;
 
     internal SongRowHoverGroup? HoverGroup { get; set; }
+    internal Image? CoverImageCache { get; set; }
     public int RowIndex { get; private set; } = -1;
     public bool IsHovered { get; private set; }
     internal Brush? ActiveBrush => IsHovered ? hoverBrush : normalBrush;

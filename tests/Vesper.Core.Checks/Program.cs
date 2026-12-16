@@ -170,13 +170,14 @@ try
         && await File.ReadAllTextAsync(uiStore) == originalRecord,
         "无可用备份时结构损坏的曲库进入只读状态，拒绝导入且保留原记录");
     var legacyPreferences = System.Text.Json.JsonSerializer.Deserialize<ShellPreferences>("{\"PaneOpen\":false,\"SystemAccent\":true}");
-    Check(legacyPreferences is { PaneOpen: false, SystemAccent: true, HideUnavailable: true, SingingExitKey: "Escape", SingingReturnKey: "Back", SingingPreviousKey: "PageUp", SingingNextKey: "PageDown", SingingPauseKey: "Space" },
-        "旧偏好记录保留主题和导航选择，新增隐藏不可用与默认演唱快捷键均正确补全");
+    Check(legacyPreferences is { PaneOpen: false, SystemAccent: true, HideUnavailable: true, OfflineMode: false, PreferOnlineArtworkOverLocal: false, AutoCheckUpdates: true, IgnoredUpdateVersion: "", SingingExitKey: "Escape", SingingReturnKey: "Back", SingingPreviousKey: "PageUp", SingingNextKey: "PageDown", SingingPauseKey: "Space" },
+        "旧偏好记录保留主题和导航选择，新增隐藏不可用、离线/封面/自动检查更新与默认演唱快捷键均正确补全");
     string preferenceJson = System.Text.Json.JsonSerializer.Serialize(new ShellPreferences(false, true, false,
-        SingingExitKey: "F10", SingingReturnKey: "B", SingingPreviousKey: "Left", SingingNextKey: "Right", SingingPauseKey: "P"));
+        SingingExitKey: "F10", SingingReturnKey: "B", SingingPreviousKey: "Left", SingingNextKey: "Right", SingingPauseKey: "P",
+        OfflineMode: true, PreferOnlineArtworkOverLocal: true, AutoCheckUpdates: false, IgnoredUpdateVersion: "v0.1.4"));
     var roundTripPrefs = System.Text.Json.JsonSerializer.Deserialize<ShellPreferences>(preferenceJson);
-    Check(roundTripPrefs is { HideUnavailable: false, SingingExitKey: "F10", SingingReturnKey: "B", SingingPreviousKey: "Left", SingingNextKey: "Right", SingingPauseKey: "P" },
-        "设置中的隐藏不可用选项与自定义演唱快捷键均可保存并恢复");
+    Check(roundTripPrefs is { HideUnavailable: false, OfflineMode: true, PreferOnlineArtworkOverLocal: true, AutoCheckUpdates: false, IgnoredUpdateVersion: "v0.1.4", SingingExitKey: "F10", SingingReturnKey: "B", SingingPreviousKey: "Left", SingingNextKey: "Right", SingingPauseKey: "P" },
+        "设置中的隐藏不可用选项、离线/封面/更新偏好与自定义演唱快捷键均可保存并恢复");
     await LibraryScanChecks.RunAsync(root, Check);
     await LocalInstrumentalMatcherChecks.RunAsync(root, Check);
     AudioEngineCoreChecks.Run(Check);
@@ -192,6 +193,7 @@ try
     await BackgroundVideoChecks.RunAsync(root, Check);
     await BackgroundVideoQueueChecks.RunAsync(root, Check);
     await AlbumArtworkChecks.RunAsync(root, Check);
+    await EmbeddedAudioArtworkChecks.RunAsync(root, Check);
     await LibraryEnrichmentChecks.RunAsync(Check);
     await EnrichmentModelChecks.RunAsync(root, Check);
     await SongAssetStateChecks.RunAsync(root, Check);
@@ -261,6 +263,7 @@ try
         "新路径已存在曲库时不回退或覆盖为旧 Prototype 记录");
 
     Vesper.Core.Checks.SingingSeparationWaitChecks.Run(Check);
+    await Vesper.Core.Checks.AppUpdateChecks.RunAsync(root, Check);
 
     Console.WriteLine($"{count} checks passed.");
 }

@@ -176,6 +176,22 @@ public sealed partial class MainWindow
             }
         }
 
+        if (GetActiveAppUpdateDownload() is { } updateDl)
+        {
+            bool verifying = updateDl.Stage == AppUpdateDownloadStage.Verifying;
+            tasks.Add(new BackgroundTaskEntry(
+                Id: AppUpdateDownloadTaskId,
+                Kind: BackgroundTaskKind.AppUpdateDownload,
+                Status: BackgroundTaskStatus.Running,
+                ShortLabel: verifying ? "校验更新" : "下载更新",
+                Title: $"应用更新 {updateDl.VersionTag}",
+                Detail: string.IsNullOrWhiteSpace(updateDl.StatusText) ? "正在下载更新…" : updateDl.StatusText,
+                Progress01: updateDl.Progress01,
+                CanCancel: !verifying,
+                CanOpenModelManager: false,
+                CanRetry: false));
+        }
+
         if (cacheMigrationBusy)
         {
             var mig = cacheMigrationProgress;
@@ -200,52 +216,38 @@ public sealed partial class MainWindow
 
         if (viewModel.IsEnrichmentBusy)
         {
+            // M01 B1: 仅批量本地文件标签读取显式展示；常态后台联网预热与静默补图保持静默不转圈。
             string label = string.IsNullOrWhiteSpace(viewModel.EnrichmentActivityLabel)
-                ? "补全歌曲资料"
+                ? "读取本地歌曲资料"
                 : viewModel.EnrichmentActivityLabel;
-            string shortLabel = label.Contains("本地", StringComparison.Ordinal) ? "读取资料"
-                : label.Contains("MV", StringComparison.OrdinalIgnoreCase) ? "匹配 MV"
-                : "补全资料";
 
             tasks.Add(new BackgroundTaskEntry(
-                Id: "enrichment",
-                Kind: BackgroundTaskKind.MetadataEnrichment,
+                Id: "local-tag-read",
+                Kind: BackgroundTaskKind.LocalTagRead,
                 Status: BackgroundTaskStatus.Running,
-                ShortLabel: shortLabel,
+                ShortLabel: "本地标签",
                 Title: label,
                 Detail: string.IsNullOrWhiteSpace(viewModel.EnrichmentActivityTooltip)
-                    ? "正在后台整理歌曲信息…"
+                    ? "正在批量读取本地文件标签…"
                     : viewModel.EnrichmentActivityTooltip,
                 Progress01: null,
                 CanCancel: false,
                 OrderHint: 0));
         }
-        else if (viewModel.ActiveMetadataReadCount > 0)
+
+        if (viewModel.ActiveMetadataReadCount > 0)
         {
+            // M01 B1: 仅用户主动触发的显式刷新／检索操作进入左下角活动指示器。
             tasks.Add(new BackgroundTaskEntry(
-                Id: "metadata-read",
-                Kind: BackgroundTaskKind.MetadataEnrichment,
+                Id: "explicit-refresh",
+                Kind: BackgroundTaskKind.ExplicitRefresh,
                 Status: BackgroundTaskStatus.Running,
-                ShortLabel: "读取资料",
-                Title: "读取歌曲资料",
-                Detail: $"正在读取 {viewModel.ActiveMetadataReadCount} 首歌曲的本地标签与封面…",
+                ShortLabel: "刷新资料",
+                Title: "正在检索歌曲与艺人资料",
+                Detail: "正在处理手动刷新或检索请求…",
                 Progress01: null,
                 CanCancel: false,
                 OrderHint: 1));
-        }
-
-        if (viewModel.IsSearchIndexBuilding)
-        {
-            tasks.Add(new BackgroundTaskEntry(
-                Id: "search-index",
-                Kind: BackgroundTaskKind.MetadataEnrichment,
-                Status: BackgroundTaskStatus.Running,
-                ShortLabel: "搜索索引",
-                Title: "更新本地搜索索引",
-                Detail: "正在整理搜索目录，可继续浏览和点歌。",
-                Progress01: null,
-                CanCancel: false,
-                OrderHint: 10));
         }
 
         if (viewModel.Busy)
@@ -364,6 +366,47 @@ public sealed partial class MainWindow
             UpdatedAt: DateTimeOffset.UtcNow));
     }
 
+    private void RecordAppUpdateDownloadActivity(AppUpdateDownloadProgress progress)
+    {
+        if (progress.IsActive)
+        {
+            activityHistory.RemoveById(AppUpdateDownloadTaskId);
+            return;
+        }
+
+        if (progress.Stage is not (AppUpdateDownloadStage.ReadyToInstall or AppUpdateDownloadStage.Canceled or AppUpdateDownloadStage.Failed))
+            return;
+
+        var status = progress.Stage switch
+        {
+            AppUpdateDownloadStage.ReadyToInstall => BackgroundTaskStatus.Completed,
+            AppUpdateDownloadStage.Canceled => BackgroundTaskStatus.Canceled,
+            _ => BackgroundTaskStatus.Failed
+        };
+
+        string detail = !string.IsNullOrWhiteSpace(progress.StatusText)
+            ? progress.StatusText
+            : status switch
+            {
+                BackgroundTaskStatus.Completed => "安装包已通过 SHA-256 校验",
+                BackgroundTaskStatus.Canceled => "已取消下载更新",
+                _ => string.IsNullOrWhiteSpace(progress.ErrorMessage) ? "更新下载失败" : progress.ErrorMessage
+            };
+
+        activityHistory.Record(new BackgroundTaskEntry(
+            Id: AppUpdateDownloadTaskId,
+            Kind: BackgroundTaskKind.AppUpdateDownload,
+            Status: status,
+            ShortLabel: "应用更新",
+            Title: $"应用更新 {progress.VersionTag}",
+            Detail: detail,
+            Progress01: null,
+            CanCancel: false,
+            CanOpenModelManager: false,
+            CanRetry: status is BackgroundTaskStatus.Canceled or BackgroundTaskStatus.Failed,
+            UpdatedAt: DateTimeOffset.UtcNow));
+    }
+
     private void RecordCacheMigrationActivity(bool succeeded, string detail)
     {
         activityHistory.Record(new BackgroundTaskEntry(
@@ -387,6 +430,8 @@ public sealed partial class MainWindow
 
         if (row.Kind == BackgroundTaskKind.ModelDownload && !string.IsNullOrWhiteSpace(row.ModelId))
             CancelStandaloneModelDownload(row.ModelId);
+        else if (row.Kind == BackgroundTaskKind.AppUpdateDownload)
+            CancelAppUpdateDownload();
         else if (row.Kind is BackgroundTaskKind.ManualSeparation or BackgroundTaskKind.PreSeparation && !string.IsNullOrWhiteSpace(row.SongId))
             CancelSongAiSeparation(row.SongId);
 
@@ -397,6 +442,14 @@ public sealed partial class MainWindow
     {
         if (closed || sender is not FrameworkElement { DataContext: ActivityTaskRowModel row }) return;
         if (!row.CanRetry) return;
+
+        if (row.Kind == BackgroundTaskKind.AppUpdateDownload)
+        {
+            activityHistory.RemoveById(row.Id);
+            RetryAppUpdateDownload();
+            RefreshBackgroundActivity();
+            return;
+        }
 
         if (row.Kind == BackgroundTaskKind.ModelDownload && !string.IsNullOrWhiteSpace(row.ModelId))
         {
@@ -449,4 +502,5 @@ public sealed partial class MainWindow
     private static string ModelDownloadTaskId(string modelId) => $"model-dl:{modelId.Trim().ToLowerInvariant()}";
     private static string SeparationTaskId(string songId) => $"sep:{songId}";
     private const string CacheMigrationTaskId = "cache-migration";
+    private const string AppUpdateDownloadTaskId = "app-update-download";
 }

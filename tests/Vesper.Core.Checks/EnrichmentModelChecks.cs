@@ -175,26 +175,29 @@ internal static class EnrichmentModelChecks
         await controller.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(15));
         check(reads == 1 && requests == 0 && !controller.State.IsBusy && controller.State.Local.WaitingRetryCount == 1,
             "标签读取失败会等待重试，未完成本地读取不提前联网且不持续占用忙碌状态");
-        clock.Advance(TimeSpan.FromSeconds(61));
+        clock.Advance(TimeSpan.FromSeconds(121));
         await controller.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(15));
         check(reads == 2 && requests == 1 && model.Library.Details.Values.Single().Lookup?.Metadata == LookupOutcome.Unavailable,
             "标签重试恢复后进入联网lane，网络失败单独持久记录为可重试状态");
-        clock.Advance(TimeSpan.FromSeconds(59));
+        clock.Advance(TimeSpan.FromSeconds(119));
         await controller.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(15));
-        check(requests == 1, "网络失败未超过一分钟冷却不重复请求");
+        check(requests == 1, "网络失败未满 2 分钟首轮退避不重复请求");
         clock.Advance(TimeSpan.FromSeconds(2));
         await controller.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(15));
         check(requests == 2 && model.Library.Details.Values.Single().Lookup?.Metadata == LookupOutcome.NotFound,
-            "超过一分钟后自动重试，查无匹配不冒充服务失败");
-        clock.Advance(TimeSpan.FromHours(23) + TimeSpan.FromMinutes(59));
+            "满 2 分钟后自动重试，查无匹配不冒充服务失败");
+        clock.Advance(TimeSpan.FromDays(13) + TimeSpan.FromHours(23));
         await controller.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(15));
-        check(requests == 2, "查无匹配的一天冷却保留在完整在线候选快照中，不因同步而热循环");
-        clock.Advance(TimeSpan.FromSeconds(61));
-        await controller.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(15));
+        check(requests == 2 && controller.State.Online.WaitingRetryCount == 0,
+            "查无匹配的 14 天冷却期间不重复联网，超过重试上限后撤出活动队列");
+        clock.Advance(TimeSpan.FromHours(2));
+        using var nextSession = new LibraryEnrichmentController(model, Read, Lookup, ui.Run, clock);
+        nextSession.Start();
+        await nextSession.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(15));
         await ui.Run(model.EnsureSearchIndexAsync);
         check(requests == 3 && model.SearchIndex!.Search("恢复专辑", 2030).Albums.Items.Count == 1
-            && controller.State.Online.WaitingRetryCount == 0,
-            "冷却结束后自动恢复补全并更新专辑搜索，成功结果停止重试");
+            && nextSession.State.Online.WaitingRetryCount == 0,
+            "14 天冷却结束后新会话可自动恢复补全并更新专辑搜索，成功结果停止重试");
     }
 
     private static async Task CheckLyricsAndAssetsAsync(string root, Action<bool, string> check)

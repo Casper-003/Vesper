@@ -28,8 +28,10 @@ public sealed partial class MainViewModel
     }
     private string ResolveSongId(string id)
     {
-        var visited = new HashSet<string>();
-        while (visited.Add(id) && songAliases.TryGetValue(id, out string? canonical)) id = canonical;
+        if (songAliases.Count == 0 || !songAliases.TryGetValue(id, out string? canonical)) return id;
+        var visited = new HashSet<string> { id };
+        id = canonical;
+        while (visited.Add(id) && songAliases.TryGetValue(id, out canonical)) id = canonical;
         return id;
     }
 
@@ -54,7 +56,12 @@ public sealed partial class MainViewModel
                 OnlineLyrics = current.LyricsManualOverride
                     ? current.OnlineLyrics
                     : ShouldReplaceLyrics(current.OnlineLyrics, result.Lyrics) ? result.Lyrics : current.OnlineLyrics,
-                Lookup = new(expected.Key, clock.GetUtcNow(), result.MetadataOutcome, result.LyricsOutcome)
+                Lookup = current.Lookup is { } prevLookup
+                    ? prevLookup.WithNextAttempt(expected.Key, clock.GetUtcNow(), result.MetadataOutcome, result.LyricsOutcome)
+                    : new SongLookupState(expected.Key, clock.GetUtcNow(), result.MetadataOutcome, result.LyricsOutcome)
+                    {
+                        TransientFailureCount = (result.MetadataOutcome == LookupOutcome.Unavailable || result.LyricsOutcome == LookupOutcome.Unavailable) ? 1 : 0
+                    }
             } : current,
         (current, previous, updated) => current with
         {

@@ -1,7 +1,4 @@
 using Microsoft.UI.Xaml.Media.Imaging;
-using Windows.Storage;
-using Windows.Storage.FileProperties;
-using Windows.Storage.Streams;
 using Vesper.Core;
 
 namespace Vesper.App;
@@ -14,6 +11,7 @@ public sealed partial class MainWindow
         internal WeakReference<BitmapImage>? Image;
         internal Task<BitmapImage?>? Pending;
         internal DateTimeOffset RetryAt;
+        internal int TransientFailures;
     }
 
     private readonly Dictionary<string, AlbumArtworkEntry> albumArtworkEntries = [];
@@ -21,9 +19,13 @@ public sealed partial class MainWindow
     private const int AlbumArtworkCacheCapacity = 48;
 
     private AlbumArtworkSource? GetAlbumArtworkSource(CatalogAlbum album, IReadOnlyList<CatalogTrack> tracks) =>
-        AlbumArtwork.Choose(album, tracks.Select(track => viewModel.FindSong(track.SongId)).OfType<LibrarySongItem>()
-            .DistinctBy(song => song.Song.Id).Select(song => new AlbumArtworkCandidate(song.Song.Id, song.ArtworkIdentity,
-                song.Song.Sources.Any(path => !IsVideoFile(path)))));
+        AlbumArtwork.Choose(
+            album,
+            tracks.Select(track => viewModel.FindSong(track.SongId))
+                .OfType<LibrarySongItem>()
+                .DistinctBy(song => song.Song.Id)
+                .Select(BuildAlbumArtworkCandidate),
+            preferOnlineArtworkOverLocal);
 
     private BitmapImage? GetAlbumImage(CatalogAlbum album, IReadOnlyList<CatalogTrack> tracks)
     {
@@ -51,7 +53,7 @@ public sealed partial class MainWindow
         }
         if (entry.Pending is { } active) return token.CanBeCanceled ? active.WaitAsync(token) : active;
         if (entry.RetryAt > DateTimeOffset.UtcNow) return Task.FromResult<BitmapImage?>(null);
-        var task = ReadAlbumArtworkAsync(album.Id, entry);
+        var task = ReadAlbumArtworkAsync(album, tracks, entry);
         entry.Pending = task;
         _ = ForgetAlbumArtworkLoadAsync(entry, task);
         return token.CanBeCanceled ? task.WaitAsync(token) : task;
@@ -69,49 +71,94 @@ public sealed partial class MainWindow
             .Select(pair => pair.Key).ToArray()) albumArtworkEntries.Remove(id);
     }
 
-    private async Task<BitmapImage?> ReadAlbumArtworkAsync(string albumId, AlbumArtworkEntry entry)
+    private async Task<BitmapImage?> ReadAlbumArtworkAsync(CatalogAlbum album, IReadOnlyList<CatalogTrack> tracks, AlbumArtworkEntry entry)
     {
+        string albumId = album.Id;
         bool Current() => !closed && ReferenceEquals(albumArtworkEntries.GetValueOrDefault(albumId), entry);
+        var fallbackLocalPaths = tracks
+            .Select(track => viewModel.FindSong(track.SongId))
+            .OfType<LibrarySongItem>()
+            .DistinctBy(song => song.Song.Id)
+            .Where(song => song.IsAvailable)
+            .Select(song => song.Song.Sources.FirstOrDefault(path => !IsVideoFile(path)))
+            .OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        Uri? fallbackRemoteUri = Uri.TryCreate(album.CoverUrl, UriKind.Absolute, out var albumUri) && ArtworkDiskCache.IsAllowed(albumUri)
+            ? albumUri
+            : tracks.Select(track => viewModel.FindSong(track.SongId)?.CoverUrl)
+                .Where(url => !string.IsNullOrWhiteSpace(url))
+                .Select(url => Uri.TryCreate(url, UriKind.Absolute, out var u) && ArtworkDiskCache.IsAllowed(u) ? u : null)
+                .FirstOrDefault(u => u is not null);
+
+        using var fg = foregroundPriorityGate.EnterForeground();
         try
         {
             if (!Current()) return null;
-            byte[] bytes;
-            if (entry.Source.CoverUrl.Length > 0)
+            byte[]? bytes = null;
+            var triedLocal = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            async Task<byte[]?> TryLocalAsync(string? path)
             {
-                var url = new Uri(entry.Source.CoverUrl);
-                var larger = entry.Source.CoverUrl.EndsWith("/front-500", StringComparison.Ordinal)
-                    ? new Uri(entry.Source.CoverUrl[..^3] + "1200") : url;
-                try { bytes = await DownloadCoverAsync(larger, ArtworkDownloadPriority.Foreground, metadataCancellation.Token); }
-                catch (Exception) when (larger != url && !metadataCancellation.IsCancellationRequested)
-                { bytes = await DownloadCoverAsync(url, ArtworkDownloadPriority.Foreground, metadataCancellation.Token); }
-                await EnsureDiskThumbnailFromBytesAsync(artworkCache.GetThumbnailCachePath(NormalizeThumbnailUri(url)),
-                    bytes, metadataCancellation.Token);
+                if (string.IsNullOrWhiteSpace(path) || !triedLocal.Add(path) || !Current()) return null;
+                var (localBytes, length, ticks, exists) = await TryReadLocalEmbeddedArtworkBytesAsync(path, 600, metadataCancellation.Token);
+                if (!exists || localBytes is not { Length: > 0 }) return null;
+                await EnsureDiskThumbnailFromBytesAsync(
+                    artworkCache.GetLocalThumbnailCachePath(path, length, ticks),
+                    localBytes,
+                    metadataCancellation.Token);
+                return localBytes;
+            }
+
+            if (entry.Source.IsRemote && Uri.TryCreate(entry.Source.CoverUrl, UriKind.Absolute, out var remoteUri) && ArtworkDiskCache.IsAllowed(remoteUri))
+            {
+                bytes = await TryReadCachedOrOnlineRemoteCoverBytesAsync(remoteUri, ArtworkDownloadPriority.Foreground, metadataCancellation.Token);
+                if (bytes is null)
+                {
+                    foreach (string localPath in fallbackLocalPaths)
+                    {
+                        bytes = await TryLocalAsync(localPath);
+                        if (bytes is not null) break;
+                    }
+                    if (bytes is null)
+                    {
+                        // Offline with uncached remote cover and no local cover: keep retry clear so going online immediately loads.
+                        if (!IsOfflineMode)
+                        {
+                            entry.TransientFailures++;
+                            entry.RetryAt = EnrichmentRetryPolicy.GetTransientBackoff(entry.TransientFailures) is { } delay
+                                ? DateTimeOffset.UtcNow + delay
+                                : DateTimeOffset.MaxValue;
+                        }
+                        return null;
+                    }
+                }
             }
             else
             {
-                var song = viewModel.FindSong(entry.Source.SongId);
-                if (song is null || song.ArtworkIdentity != entry.Source.LocalIdentity) return null;
-                var source = song.Song;
-                string? path = await Task.Run(() => source.Sources.FirstOrDefault(path => !IsVideoFile(path) && File.Exists(path)),
-                    metadataCancellation.Token);
-                if (path is null) { entry.RetryAt = DateTimeOffset.UtcNow.AddMinutes(1); return null; }
-                bool shellEntered = false;
-                try
+                string? primaryLocalPath = !string.IsNullOrWhiteSpace(entry.Source.LocalAudioPath)
+                    ? entry.Source.LocalAudioPath
+                    : viewModel.FindSong(entry.Source.SongId)?.Song.Sources.FirstOrDefault(path => !IsVideoFile(path));
+                bytes = await TryLocalAsync(primaryLocalPath);
+                if (bytes is null)
                 {
-                    await localShellSlots.WaitAsync(metadataCancellation.Token); shellEntered = true;
-                    if (!Current()) return null;
-                    var file = await StorageFile.GetFileFromPathAsync(path);
-                    using var thumbnail = await file.GetThumbnailAsync(ThumbnailMode.MusicView, 600,
-                        ThumbnailOptions.ResizeThumbnail).AsTask(metadataCancellation.Token);
-                    if (thumbnail is null || thumbnail.Type != ThumbnailType.Image)
-                    { entry.RetryAt = DateTimeOffset.UtcNow.AddDays(1); return null; }
-                    using var stream = thumbnail.AsStreamForRead();
-                    bytes = await ReadCoverBytesAsync(stream, metadataCancellation.Token);
+                    foreach (string localPath in fallbackLocalPaths)
+                    {
+                        bytes = await TryLocalAsync(localPath);
+                        if (bytes is not null) break;
+                    }
                 }
-                finally { if (shellEntered) localShellSlots.Release(); }
-                if (viewModel.FindSong(entry.Source.SongId)?.ArtworkIdentity != entry.Source.LocalIdentity) return null;
+                if (bytes is null && fallbackRemoteUri is not null)
+                    bytes = await TryReadCachedOrOnlineRemoteCoverBytesAsync(fallbackRemoteUri, ArtworkDownloadPriority.Foreground, metadataCancellation.Token);
+                if (bytes is null)
+                {
+                    if (!IsOfflineMode)
+                        entry.RetryAt = DateTimeOffset.UtcNow + EnrichmentRetryPolicy.DeterministicMissingCooldown;
+                    return null;
+                }
             }
-            if (!Current()) return null;
+
+            if (bytes is null || bytes.Length == 0 || !Current()) return null;
             bool entered = false;
             try
             {
@@ -125,17 +172,25 @@ public sealed partial class MainWindow
                 if (!Current()) return null;
                 RememberArtworkSwatch(image, swatch, pixelWidth, pixelHeight);
                 entry.Image = new(image);
+                entry.TransientFailures = 0;
+                entry.RetryAt = default;
                 RememberAlbumImage(albumId, image);
+                QueueVisibleArtworkForAlbum(albumId);
                 RequestEntityRefresh();
                 return image;
             }
             finally { if (entered) highResArtworkSlots.Release(); }
         }
         catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Gone)
-        { entry.RetryAt = DateTimeOffset.UtcNow.AddDays(1); }
-        catch (Exception) when (!metadataCancellation.IsCancellationRequested)
-        { entry.RetryAt = DateTimeOffset.UtcNow.AddMinutes(1); }
+        { entry.RetryAt = DateTimeOffset.UtcNow + EnrichmentRetryPolicy.DeterministicMissingCooldown; }
         catch (OperationCanceledException) { }
+        catch (Exception) when (!metadataCancellation.IsCancellationRequested && !IsOfflineMode)
+        {
+            entry.TransientFailures++;
+            entry.RetryAt = EnrichmentRetryPolicy.GetTransientBackoff(entry.TransientFailures) is { } delay
+                ? DateTimeOffset.UtcNow + delay
+                : DateTimeOffset.MaxValue;
+        }
         return null;
     }
 

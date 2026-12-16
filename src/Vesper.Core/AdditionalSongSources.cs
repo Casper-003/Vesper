@@ -27,6 +27,7 @@ public sealed partial class AdditionalSongSources(HttpClient http, MusicBrainzCl
     private const int SearchCacheCapacity = 64;
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
     private static readonly TimeSpan searchCacheLifetime = TimeSpan.FromMinutes(15);
+
     private async Task<JsonDocument> GetAsync(string url, CancellationToken token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
@@ -38,6 +39,7 @@ public sealed partial class AdditionalSongSources(HttpClient http, MusicBrainzCl
         response.EnsureSuccessStatusCode();
         return await ArtistProfileClient.ReadJsonAsync(response, timeout.Token).ConfigureAwait(false);
     }
+
     private async Task<List<Entry>> SearchNetease(string title, CancellationToken token)
     {
         using var json = await GetAsync("https://music.163.com/api/cloudsearch/pc?s=" + Uri.EscapeDataString(title) + "&type=1&limit=20", token);
@@ -71,6 +73,7 @@ public sealed partial class AdditionalSongSources(HttpClient http, MusicBrainzCl
         }
         return entries;
     }
+
     private async Task<List<Entry>> Entries(string title, CancellationToken token)
     {
         while (true)
@@ -140,59 +143,155 @@ public sealed partial class AdditionalSongSources(HttpClient http, MusicBrainzCl
             searches.Remove(entry.Key);
     }
 
-    private static async Task<IReadOnlyList<T>> Combine<T>(CancellationToken token, params Func<Task<IReadOnlyList<T>>>[] sources)
+    private static async Task<(IReadOnlyList<T> Rows, Exception? Error)> TrySourceAsync<T>(
+        Func<Task<IReadOnlyList<T>>> source,
+        CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var outcomes = await Task.WhenAll(sources.Select(async source =>
+        try
         {
-            try { return (Rows: await source(), Error: (Exception?)null); }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-            catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidDataException or OperationCanceledException
-                or InvalidOperationException or KeyNotFoundException or FormatException)
-            { return (Rows: (IReadOnlyList<T>)Array.Empty<T>(), Error: ex); }
-        })).WaitAsync(token);
-        token.ThrowIfCancellationRequested();
-        var rows = outcomes.SelectMany(result => result.Rows).ToArray();
-        if (rows.Length == 0 && outcomes.Any(result => result.Error is not null)) throw new HttpRequestException("检索来源暂不可用。");
-        return rows;
+            var rows = await source().ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            return (rows, null);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidDataException or OperationCanceledException
+            or InvalidOperationException or KeyNotFoundException or FormatException)
+        {
+            return (Array.Empty<T>(), ex);
+        }
     }
-    public Task<IReadOnlyList<SongMatch>> SearchMetadata(string title, CancellationToken token) => Combine<SongMatch>(token,
-        () => musicBrainz.SearchAsync(title, "", token), async () => (await Entries(title, token)).Select(entry => entry.Match).ToList(),
-        () => SearchDeezer(title, token));
+
+    private static bool HasConfidentMetadataHit(IReadOnlyList<SongMatch> rows, string artistHint)
+    {
+        if (rows.Count == 0) return false;
+        if (string.IsNullOrWhiteSpace(artistHint)) return true;
+        return rows.Any(match => SongNameMatching.SameArtist(match.Artist, artistHint));
+    }
+
+    private static bool HasSyncedLyricsHit(IReadOnlyList<LyricsCandidate> rows) =>
+        rows.Any(candidate => candidate.HasWordSync || !string.IsNullOrWhiteSpace(candidate.SyncedLyrics));
+
+    /// <summary>Domestic fast metadata source only (Netease).</summary>
+    public async Task<IReadOnlyList<SongMatch>> SearchMetadataDomesticAsync(string title, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var entries = await Entries(title, token).ConfigureAwait(false);
+        return entries.Select(entry => entry.Match).ToArray();
+    }
+
+    /// <summary>Overseas slow fallback metadata sources (Deezer first, MusicBrainz only on miss/failure).</summary>
+    public async Task<IReadOnlyList<SongMatch>> SearchMetadataOverseasAsync(string title, string artistHint, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var deezer = await TrySourceAsync(() => SearchDeezer(title, token), token).ConfigureAwait(false);
+        if (HasConfidentMetadataHit(deezer.Rows, artistHint))
+            return deezer.Rows;
+
+        var mb = await TrySourceAsync(() => musicBrainz.SearchAsync(title, "", token), token).ConfigureAwait(false);
+        var combined = deezer.Rows.Count == 0 ? mb.Rows : mb.Rows.Count == 0 ? deezer.Rows : deezer.Rows.Concat(mb.Rows).ToArray();
+        if (combined.Count == 0 && (deezer.Error is not null || mb.Error is not null))
+            throw new HttpRequestException("检索来源暂不可用。");
+        return combined;
+    }
+
+    /// <summary>Domestic fast-source-first metadata search with hit-and-stop; falls back to overseas sources on miss.</summary>
+    public Task<IReadOnlyList<SongMatch>> SearchMetadata(string title, CancellationToken token) =>
+        SearchMetadataWithArtist(title, "", token);
+
+    public async Task<IReadOnlyList<SongMatch>> SearchMetadataWithArtist(string title, string artistHint, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var domestic = await TrySourceAsync(() => SearchMetadataDomesticAsync(title, token), token).ConfigureAwait(false);
+        if (HasConfidentMetadataHit(domestic.Rows, artistHint))
+            return domestic.Rows;
+
+        var overseas = await TrySourceAsync(() => SearchMetadataOverseasAsync(title, artistHint, token), token).ConfigureAwait(false);
+        var combined = domestic.Rows.Count == 0 ? overseas.Rows
+            : overseas.Rows.Count == 0 ? domestic.Rows
+            : domestic.Rows.Concat(overseas.Rows).ToArray();
+        if (combined.Count == 0 && (domestic.Error is not null || overseas.Error is not null))
+            throw new HttpRequestException("检索来源暂不可用。");
+        return combined;
+    }
+
     public Task<SongMetadata> GetMetadata(SongMatch match, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         return match.RecordingId.StartsWith("deezer:")
-        ? Task.FromResult(new SongMetadata(match.Title, match.Artist, match.Album,
-            SourceUrl: "https://www.deezer.com/track/" + match.RecordingId[7..], CoverUrl: match.CoverUrl)
-            { ArtistCredits = match.ArtistCredits })
-        : match.RecordingId.StartsWith("netease:")
-        ? Task.FromResult(new SongMetadata(match.Title, match.Artist, match.Album, Year: match.Year,
-            SourceUrl: "https://music.163.com/song?id=" + match.RecordingId[8..], CoverUrl: match.CoverUrl)
-            { ArtistCredits = match.ArtistCredits })
-        : musicBrainz.GetMetadataAsync(match, token);
+            ? Task.FromResult(new SongMetadata(match.Title, match.Artist, match.Album,
+                SourceUrl: "https://www.deezer.com/track/" + match.RecordingId[7..], CoverUrl: match.CoverUrl)
+                { ArtistCredits = match.ArtistCredits })
+            : match.RecordingId.StartsWith("netease:")
+            ? Task.FromResult(new SongMetadata(match.Title, match.Artist, match.Album, Year: match.Year,
+                SourceUrl: "https://music.163.com/song?id=" + match.RecordingId[8..], CoverUrl: match.CoverUrl)
+                { ArtistCredits = match.ArtistCredits })
+            : musicBrainz.GetMetadataAsync(match, token);
     }
-    public Task<IReadOnlyList<LyricsCandidate>> SearchLyricsWithArtist(string title, string artist, CancellationToken token) => SearchLyrics(title, token, artist);
-    public Task<IReadOnlyList<LyricsCandidate>> SearchLyrics(string title, CancellationToken token, string artistHint = "") => Combine<LyricsCandidate>(token,
-        () => lrcLib.SearchAsync(title, token), async () =>
+
+    private async Task<IReadOnlyList<LyricsCandidate>> SearchNeteaseLyricsAsync(string title, string artistHint, CancellationToken token)
+    {
+        var entries = await Entries(title, token).ConfigureAwait(false);
+        var lyrics = new List<LyricsCandidate>();
+        foreach (var entry in entries.Where(entry => artistHint.Length == 0 || SongNameMatching.SameArtist(entry.Match.Artist, artistHint)).Take(3))
         {
-            var entries = await Entries(title, token);
-            var lyrics = new List<LyricsCandidate>();
-            foreach (var entry in entries.Where(entry => artistHint.Length == 0 || SongNameMatching.SameArtist(entry.Match.Artist, artistHint)).Take(3))
+            using var json = await GetAsync($"https://music.163.com/api/song/lyric?id={entry.Id}&lv=-1&kv=-1&tv=-1&yv=-1", token).ConfigureAwait(false);
+            string lrcText = json.RootElement.TryGetProperty("lrc", out var lrc) ? MusicBrainzClient.Text(lrc, "lyric") : "";
+            string yrcText = json.RootElement.TryGetProperty("yrc", out var yrc) ? MusicBrainzClient.Text(yrc, "lyric") : "";
+            string transText = json.RootElement.TryGetProperty("tlyric", out var tlyric) ? MusicBrainzClient.Text(tlyric, "lyric") : "";
+            if (lrcText.Length == 0 && yrcText.Length == 0) continue;
+            bool hasYrc = yrcText.Length > 0 && LyricifyService.ContainsWordTimings(yrcText);
+            lyrics.Add(new(entry.Id, entry.Match.Title, entry.Match.Artist, entry.Match.Album,
+                entry.Duration, "", lrcText, hasYrc ? yrcText : "", hasYrc, SourceUrl: "https://music.163.com/song?id=" + entry.Id)
             {
-                using var json = await GetAsync($"https://music.163.com/api/song/lyric?id={entry.Id}&lv=-1&kv=-1&tv=-1&yv=-1", token);
-                string lrcText = json.RootElement.TryGetProperty("lrc", out var lrc) ? MusicBrainzClient.Text(lrc, "lyric") : "";
-                string yrcText = json.RootElement.TryGetProperty("yrc", out var yrc) ? MusicBrainzClient.Text(yrc, "lyric") : "";
-                string transText = json.RootElement.TryGetProperty("tlyric", out var tlyric) ? MusicBrainzClient.Text(tlyric, "lyric") : "";
-                if (lrcText.Length == 0 && yrcText.Length == 0) continue;
-                bool hasYrc = yrcText.Length > 0 && LyricifyService.ContainsWordTimings(yrcText);
-                lyrics.Add(new(entry.Id, entry.Match.Title, entry.Match.Artist, entry.Match.Album,
-                    entry.Duration, "", lrcText, hasYrc ? yrcText : "", hasYrc, SourceUrl: "https://music.163.com/song?id=" + entry.Id)
-                {
-                    TranslationLyrics = transText,
-                    RawFormat = hasYrc ? "Yrc" : "Lrc"
-                });
-            }
-            return lyrics;
-        }, () => SearchKugou(title, artistHint, token));
+                TranslationLyrics = transText,
+                RawFormat = hasYrc ? "Yrc" : "Lrc"
+            });
+        }
+        return lyrics;
+    }
+
+    /// <summary>Domestic fast lyrics sources (Netease first, hit-and-stop on synced hit; Kugou fallback).</summary>
+    public async Task<IReadOnlyList<LyricsCandidate>> SearchLyricsDomesticAsync(string title, string artistHint, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var netease = await TrySourceAsync(() => SearchNeteaseLyricsAsync(title, artistHint, token), token).ConfigureAwait(false);
+        if (HasSyncedLyricsHit(netease.Rows))
+            return netease.Rows;
+
+        var kugou = await TrySourceAsync(() => SearchKugou(title, artistHint, token, useNeteaseHint: netease.Error is null), token).ConfigureAwait(false);
+        var combined = netease.Rows.Count == 0 ? kugou.Rows
+            : kugou.Rows.Count == 0 ? netease.Rows
+            : netease.Rows.Concat(kugou.Rows).ToArray();
+        if (combined.Count == 0 && (netease.Error is not null || kugou.Error is not null))
+            throw new HttpRequestException("检索来源暂不可用。");
+        return combined;
+    }
+
+    /// <summary>Overseas slow fallback lyrics source (LRCLIB).</summary>
+    public Task<IReadOnlyList<LyricsCandidate>> SearchLyricsOverseasAsync(string title, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return lrcLib.SearchAsync(title, token);
+    }
+
+    public Task<IReadOnlyList<LyricsCandidate>> SearchLyricsWithArtist(string title, string artist, CancellationToken token) =>
+        SearchLyrics(title, token, artist);
+
+    /// <summary>Domestic fast-source-first lyrics search (Netease -> Kugou); falls back to LRCLIB only on miss.</summary>
+    public async Task<IReadOnlyList<LyricsCandidate>> SearchLyrics(string title, CancellationToken token, string artistHint = "")
+    {
+        token.ThrowIfCancellationRequested();
+        var domestic = await TrySourceAsync(() => SearchLyricsDomesticAsync(title, artistHint, token), token).ConfigureAwait(false);
+        if (domestic.Rows.Count > 0)
+            return domestic.Rows;
+
+        var overseas = await TrySourceAsync(() => SearchLyricsOverseasAsync(title, token), token).ConfigureAwait(false);
+        if (overseas.Rows.Count > 0)
+            return overseas.Rows;
+
+        if (domestic.Error is not null || overseas.Error is not null)
+            throw new HttpRequestException("检索来源暂不可用。");
+        return [];
+    }
 }

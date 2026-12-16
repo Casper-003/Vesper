@@ -426,6 +426,7 @@ public sealed partial class MainWindow
         Root.UpdateLayout(); singingView.SetActive(true);
         singingView.SetSeparationWaitWindowActive(windowActive && !IsWindowMinimizedOrHidden);
         UpdateSeparationReadyBanner();
+        OnFullscreenSingingVisibilityChangedForUpdates();
         RefreshSinging();
     }
 
@@ -456,6 +457,7 @@ public sealed partial class MainWindow
                 singingView.ResetTransition();
                 singingView.Visibility = Visibility.Collapsed;
                 UpdateSeparationReadyBanner();
+                OnFullscreenSingingVisibilityChangedForUpdates();
                 RefreshSinging();
                 if ((ContentFrame.Content as ShellPage)?.PageKey == "首页") HomeSections.Focus(FocusState.Programmatic);
                 else if (singingPanelOpen) SingingStagePlayButton.Focus(FocusState.Programmatic);
@@ -630,10 +632,13 @@ public sealed partial class MainWindow
     private async Task<IReadOnlyList<LyricsCandidateOption>> SearchSingingLyricsCandidatesAsync(
         string title, string artist, string album, double durationSeconds, CancellationToken token)
     {
+        if (IsOfflineMode) throw new InvalidOperationException(OfflineModeBlockedMessage);
         viewModel.BeginMetadataRead();
+        using var onlineLink = CreateOnlineLinkedCancellation(token);
+        using var fg = foregroundPriorityGate.EnterForeground();
         try
         {
-            var found = await LyricifyService.SearchCandidatesAsync(title, artist, album, durationSeconds, Sources, token);
+            var found = await LyricifyService.SearchCandidatesAsync(title, artist, album, durationSeconds, Sources, onlineLink.Token);
             return found.Select(c => new LyricsCandidateOption(c)).ToArray();
         }
         finally { viewModel.EndMetadataRead(); }
@@ -926,6 +931,11 @@ public sealed partial class MainWindow
 
         if (previewSong is not null && previewSong.Cover is null && stageCoverLoadingId != previewSong.Song.Id)
             _ = EnsureStageSongCoverAsync(previewSong);
+        if (previewSong is not null && !string.Equals(lastPrefetchedStageSongId, previewSong.Song.Id, StringComparison.Ordinal))
+        {
+            lastPrefetchedStageSongId = previewSong.Song.Id;
+            _ = PrefetchQueuedSongForegroundAsync(previewSong, preloadFullCover: true);
+        }
 
         ImageSource? displayImage = null;
         bool isVideo = false;

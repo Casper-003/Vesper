@@ -54,5 +54,55 @@ internal static class AlbumArtworkChecks
         check(restoredAlbum.Id == original.Id && restoredAlbum.CoverUrl == coverA
             && AlbumArtwork.Choose(restoredAlbum, candidates)?.CoverUrl == coverA,
             "重启保留同一专辑的图片选择，不因扫描顺序或较新曲目结果换图");
+
+        // Batch B: local-first priority, PreferOnlineArtworkOverLocal toggle, and same-album shared cover resolution
+        var songWithEmbedded = new AlbumArtworkCandidate("s1", "id-s1", CanReadEmbedded: true)
+        {
+            CoverUrl = coverA,
+            HasConfirmedEmbeddedCover = true,
+            LocalAudioPath = "C:\\Music\\track1.flac"
+        };
+        var untaggedAudio = new AlbumArtworkCandidate("s2", "id-s2", CanReadEmbedded: true)
+        {
+            HasConfirmedEmbeddedCover = false,
+            LocalAudioPath = "C:\\Music\\track2.mp3"
+        };
+        var mvTrack = new AlbumArtworkCandidate("s3", "id-s3", CanReadEmbedded: false);
+        AlbumArtworkCandidate[] albumGroup = [songWithEmbedded, untaggedAudio, mvTrack];
+
+        var localFirstSelf = AlbumArtwork.ResolveForSong(songWithEmbedded, album, albumGroup, preferOnlineOverLocal: false);
+        check(localFirstSelf is { IsLocal: true, SongId: "s1", IsSharedFromAlbum: false, LocalAudioPath: "C:\\Music\\track1.flac" },
+            "默认本地优先模式：歌曲自身含有效内嵌封面时直接使用本地封面，不联网覆盖");
+
+        var onlinePreferredSelf = AlbumArtwork.ResolveForSong(songWithEmbedded, album, albumGroup, preferOnlineOverLocal: true);
+        check(onlinePreferredSelf is { IsRemote: true, CoverUrl: coverA, IsSharedFromAlbum: false },
+            "开启在线高清优先开关后允许使用在线高清封面替换本地内嵌图");
+
+        var sharedForMv = AlbumArtwork.ResolveForSong(mvTrack, album with { CoverUrl = "" }, albumGroup, preferOnlineOverLocal: false);
+        var sharedForUntagged = AlbumArtwork.ResolveForSong(untaggedAudio, album with { CoverUrl = "" }, albumGroup, preferOnlineOverLocal: false);
+        check(sharedForMv is { IsLocal: true, SongId: "s1", IsSharedFromAlbum: true, AlbumId: "album:stable" }
+            && sharedForUntagged is { IsLocal: true, SongId: "s1", IsSharedFromAlbum: true }
+            && AlbumArtwork.GetNormalizedCacheKey(localFirstSelf!) == AlbumArtwork.GetNormalizedCacheKey(sharedForMv!)
+            && AlbumArtwork.GetNormalizedCacheKey(sharedForMv!) == AlbumArtwork.GetNormalizedCacheKey(sharedForUntagged!),
+            "同专辑下 MV 或无图单曲自动共享同专辑曲目的有效本地内嵌封面，并命中同一跨视图规范化缓存键");
+
+        var onlineOnlyGroup = new[]
+        {
+            untaggedAudio with { CoverUrl = "https://coverartarchive.org/release/shared/front-1200" },
+            mvTrack
+        };
+        var sharedOnlineForMv = AlbumArtwork.ResolveForSong(mvTrack, album with { CoverUrl = "" }, onlineOnlyGroup, preferOnlineOverLocal: false);
+        check(sharedOnlineForMv is { IsRemote: true, IsSharedFromAlbum: true }
+            && AlbumArtwork.GetNormalizedCacheKey(sharedOnlineForMv!) == "url\nhttps://coverartarchive.org/release/shared/front-500",
+            "同专辑曲目拥有联网封面时，同专辑无图 MV 可共享该封面并规范化缩略图缓存键");
+
+        var albumLocalFirst = AlbumArtwork.Choose(album, albumGroup, preferOnlineOverLocal: false);
+        var albumOnlineFirst = AlbumArtwork.Choose(album, albumGroup, preferOnlineOverLocal: true);
+        check(albumLocalFirst is { IsLocal: true, SongId: "s1" } && albumOnlineFirst is { IsRemote: true, CoverUrl: coverA },
+            "专辑视图同样遵守本地优先与在线高清优先开关，且自动跳过已确认无封面的音轨");
+
+        var sharedIds = AlbumArtwork.GetSharedAlbumSongIds(state.Catalog, "a");
+        check(sharedIds.Count == 2 && sharedIds.Contains("a") && sharedIds.Contains("b"),
+            "同专辑歌曲 ID 列表可供列表、详情、专辑与搜索视图联动唤醒回补封面");
     }
 }

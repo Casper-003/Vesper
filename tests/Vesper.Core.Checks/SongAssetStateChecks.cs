@@ -29,33 +29,47 @@ internal static class SongAssetStateChecks
         check(SongAssetState.Identity(lyricsOnly) == key && SongAssetState.Identity(changedCover) != key
             && SongAssetState.Identity(changedCredits) != key && SongAssetState.Identity(changedIdentity) != key,
             "图片同步身份随曲目、封面和作者归属变化，单独歌词与请求时间不触发图片重采");
-        var failed = new SongAssetState(key, now, true);
+        var failed1 = new SongAssetState(key, now, true) { FailureCount = 1 };
+        var failed2 = failed1.WithNextAttempt(key, now, unavailable: true, missingArtwork: false);
+        var failedExhausted = failed2.WithNextAttempt(key, now, unavailable: true, missingArtwork: false);
         var completed = new SongAssetState(key, now, false);
         var missing = completed with { MissingArtwork = true, CreditsCheckedAt = now };
-        check(!failed.ShouldRefresh(key, now.AddSeconds(59)) && failed.ShouldRefresh(key, now.AddMinutes(1))
+        check(!failed1.ShouldRefresh(key, now.AddSeconds(119)) && failed1.ShouldRefresh(key, now.AddMinutes(2))
+            && !failed2.ShouldRefresh(key, now.AddMinutes(9)) && failed2.ShouldRefresh(key, now.AddMinutes(10))
+            && failedExhausted.IsSessionRetryExhausted && !failedExhausted.ShouldRefresh(key, now.AddHours(12))
             && !completed.ShouldRefresh(key, now.AddDays(29)) && completed.ShouldRefresh(key, now.AddDays(30))
             && completed.ShouldRefresh(SongAssetState.Identity(changedCover), now),
-            "图片失败至少一分钟重试、成功结果复用三十天，新图片身份可立即同步");
-        check(!missing.ShouldRefresh(key, now.AddHours(23)) && missing.ShouldRefresh(key, now.AddDays(1))
+            "图片瞬时故障按 2m -> 10m 退避且单轮最多重试 2 次后静默暂停，成功结果复用 30 天，新身份立即同步");
+        var deserializedExhausted = System.Text.Json.JsonSerializer.Deserialize<SongAssetState>(
+            System.Text.Json.JsonSerializer.Serialize(failedExhausted))!;
+        check(deserializedExhausted.FailureCount == 0 && deserializedExhausted.ShouldRefresh(key, now.AddMinutes(2)),
+            "单轮会话重试计数不落盘，重启新会话后允许瞬时故障重新尝试");
+        check(missing.IsDeterministicMissing
+            && !missing.ShouldRefresh(key, now.AddDays(13).AddHours(23)) && missing.ShouldRefresh(key, now.AddDays(14))
             && missing.CreditsCheckedAt == now,
-            "已确认缺图保留一天负缓存，作曲资料成功时间独立于缺图重试保留");
+            "已确认缺图（确定性缺失）立即进入 14 天持久长冷却，作曲资料成功时间独立保留");
         var artist = new MusicExternalId("musicbrainz", "artist", "11111111-1111-1111-1111-111111111111");
         var empty = new CachedArtistProfile(artist, null, now);
-        var unavailable = empty with { Unavailable = true };
+        var unavailable1 = empty with { Unavailable = true, FailureCount = 1 };
+        var unavailable2 = unavailable1.WithNextAttempt(null, now, unavailable: true);
+        var unavailableExhausted = unavailable2.WithNextAttempt(null, now, unavailable: true);
         var found = empty with { Profile = new("Artist", "Biography", "", "https://musicbrainz.org/artist/" + artist.Value) { LogoLookupComplete = true, ArtistType = "Person" },
             ImageLookupVersion = CachedArtistProfile.CurrentImageLookupVersion };
-        check(!empty.ShouldRefresh(now.AddHours(23)) && empty.ShouldRefresh(now.AddDays(1))
-            && !unavailable.ShouldRefresh(now.AddSeconds(59)) && unavailable.ShouldRefresh(now.AddMinutes(1))
+        check(empty.IsDeterministicMissing
+            && !empty.ShouldRefresh(now.AddDays(13).AddHours(23)) && empty.ShouldRefresh(now.AddDays(14))
+            && !unavailable1.ShouldRefresh(now.AddSeconds(119)) && unavailable1.ShouldRefresh(now.AddMinutes(2))
+            && !unavailable2.ShouldRefresh(now.AddMinutes(9)) && unavailable2.ShouldRefresh(now.AddMinutes(10))
+            && unavailableExhausted.IsSessionRetryExhausted && !unavailableExhausted.ShouldRefresh(now.AddHours(12))
             && !found.ShouldRefresh(now.AddDays(29)) && found.ShouldRefresh(now.AddDays(30)),
-            "作者查无资料、网络失败和成功结果独立保留一天、一分钟和三十天冷却");
+            "作者确定性缺失保留 14 天、瞬时网络故障 2m -> 10m 限 2 次退避、成功结果保留 30 天冷却");
         check((found with { ImageLookupVersion = 0 }).ShouldRefresh(now)
             && !found.ShouldRefresh(now.AddMinutes(1))
             && (found with { ImageLookupVersion = 1, Profile = found.Profile! with { ImageUrl = "https://thumb.wikimedia.org/portrait.jpg" } }).ShouldRefresh(now)
             && !(found with { ImageLookupVersion = 2, Profile = found.Profile! with { ImageUrl = "https://cdn-images.dzcdn.net/artist/1000x1000.jpg" } }).ShouldRefresh(now)
             && (found with { ImageLookupVersion = 2, Profile = found.Profile! with { ImageUrl = "https://cdn-images.dzcdn.net/artist/1000x1000.jpg", ArtistType = "" } }).ShouldRefresh(now),
             "旧版空图、Wikimedia 缓存及缺少 ArtistType 的 MusicBrainz 缓存升级到 v3 后自动重抓一次，已含类型与新版肖像不反复请求");
-        check(!(found with { ImageLookupVersion = 0, Unavailable = true }).ShouldRefresh(now.AddSeconds(59)),
-            "空图片升级期间的网络失败仍遵守一分钟冷却");
+        check(!(found with { ImageLookupVersion = 0, Unavailable = true }).ShouldRefresh(now.AddSeconds(119)),
+            "空图片升级期间的网络失败仍遵守 2 分钟首轮退避冷却");
         check((found with { Profile = found.Profile! with { LogoLookupComplete = false } }).ShouldRefresh(now)
             && !found.ShouldRefresh(now.AddDays(1)),
             "旧艺人资料后台补查一次 Logo，新版查无 Logo 的部分结果沿用三十天冷却");

@@ -24,6 +24,7 @@ public sealed class LibrarySongItem(Song song) : INotifyPropertyChanged
     private bool lookupPending;
     private string displayLyrics = "";
     private SongMetadata? effective;
+    private string? artworkIdentity;
     private SongMetadata Effective => effective ??= details.Effective(Song.Title);
     private uint coverColor = 0xFF48545C;
     public uint CoverColor { get => coverColor; set { if (coverColor == value) return; coverColor = value; Notify(); } }
@@ -41,7 +42,7 @@ public sealed class LibrarySongItem(Song song) : INotifyPropertyChanged
     public string Lyrics => displayLyrics;
     public string SourceUrl => Effective.SourceUrl;
     public string CoverUrl => Effective.CoverUrl;
-    internal string ArtworkIdentity => CoverUrl.Length > 0 ? "url\n" + CoverUrl
+    internal string ArtworkIdentity => artworkIdentity ??= CoverUrl.Length > 0 ? "url\n" + CoverUrl
         : "local\n" + details.LocalReadKey + "\n" + string.Join('\n', Song.Sources.Select(path => path.ToUpperInvariant()));
     public double DurationSeconds => details.Local?.DurationSeconds ?? 0;
     public string MatchedVideoUrl => details.Video?.Url ?? "";
@@ -116,6 +117,8 @@ public sealed class LibrarySongItem(Song song) : INotifyPropertyChanged
         Notify(nameof(DetailCover));
         if ((previous is null) != (DetailCover is null)) { Notify(nameof(HasDetailCover)); Notify(nameof(HasNoDetailCover)); }
     }
+    internal void InvalidateRenderedArtwork() => InvalidateArtwork();
+
     private void InvalidateArtwork()
     {
         var previous = ListCover;
@@ -141,6 +144,7 @@ public sealed class LibrarySongItem(Song song) : INotifyPropertyChanged
         var oldVideo = details.Video;
         details = value;
         effective = value.Effective(Song.Title);
+        artworkIdentity = null;
         if (previousArtwork != ArtworkIdentity) InvalidateArtwork();
         if (old.Lyrics != Effective.Lyrics) displayLyrics = LyricsDisplay.Clean(Effective.Lyrics);
         Changed(old.Title, Title, nameof(Title));
@@ -190,6 +194,7 @@ public sealed class LibrarySongItem(Song song) : INotifyPropertyChanged
         bool availabilityChanged = IsAvailable != available;
         if (!Song.Sources.SequenceEqual(song.Sources, StringComparer.OrdinalIgnoreCase)) { MetadataLoaded = false; MetadataRetryAfter = default; }
         Song = song;
+        artworkIdentity = null;
         if (titleChanged) effective = null;
         if (previousArtwork != ArtworkIdentity) InvalidateArtwork();
         IsAvailable = available;

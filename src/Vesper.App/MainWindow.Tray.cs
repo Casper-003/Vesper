@@ -231,6 +231,7 @@ public sealed partial class MainWindow
         Activate();
         UpdateHomeConsoleActiveState();
         UpdateSingingPreviewFluidActive();
+        RefreshUpdateUi();
     }
 
     private void ExitFromTray()
