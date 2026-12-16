@@ -559,27 +559,49 @@ internal static class AppUpdateChecks
         psi.RedirectStandardOutput = true;
 
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start PowerShell updater helper.");
-        string stderr = await proc.StandardError.ReadToEndAsync();
-        await proc.WaitForExitAsync();
+        Task<string> stdoutTask = proc.StandardOutput.ReadToEndAsync();
+        Task<string> stderrTask = proc.StandardError.ReadToEndAsync();
+        await Task.WhenAll(stdoutTask, stderrTask, proc.WaitForExitAsync());
+        string stdout = await stdoutTask;
+        string stderr = await stderrTask;
+
+        string exeContent = File.Exists(Path.Combine(appDir, "Vesper.App.exe"))
+            ? await File.ReadAllTextAsync(Path.Combine(appDir, "Vesper.App.exe"))
+            : "<missing>";
+        string addedContent = File.Exists(Path.Combine(appDir, "added.dll"))
+            ? await File.ReadAllTextAsync(Path.Combine(appDir, "added.dll"))
+            : "<missing>";
+        string userFileContent = File.Exists(Path.Combine(appDir, "用户自建目录", "自建文件 [1].txt"))
+            ? await File.ReadAllTextAsync(Path.Combine(appDir, "用户自建目录", "自建文件 [1].txt"))
+            : "<missing>";
+        bool manifestLoaded = PortableUpdateInstaller.TryLoadManifest(appDir, out var psManifest);
+
+        var psFailures = new List<string>();
+        if (proc.ExitCode != 0) psFailures.Add($"ExitCode={proc.ExitCode}");
+        if (!string.IsNullOrWhiteSpace(stderr)) psFailures.Add($"Stderr={stderr.Trim()}");
+        if (exeContent != "PS_NEW_EXE_v0.1.4") psFailures.Add($"Exe={exeContent}");
+        if (addedContent != "PS_ADDED_DLL") psFailures.Add($"Added={addedContent}");
+        if (File.Exists(Path.Combine(appDir, "obsolete-dir", "old.dll"))) psFailures.Add("ObsoleteFileStillExists");
+        if (Directory.Exists(Path.Combine(appDir, "obsolete-dir"))) psFailures.Add("ObsoleteDirStillExists");
+        if (userFileContent != "KEEP_USER_FILE") psFailures.Add($"UserFile={userFileContent}");
+        if (!manifestLoaded || psManifest is not { Version: "v0.1.4" }) psFailures.Add($"Manifest={psManifest?.Version ?? "<null>"}");
+        if (Directory.Exists(stagingDir)) psFailures.Add("StagingDirStillExists");
+        if (Directory.Exists(backupDir)) psFailures.Add("BackupDirStillExists");
+        if (File.Exists(zipPath)) psFailures.Add("ZipStillExists");
+        if (Directory.Exists(versionZipDir)) psFailures.Add("VersionZipDirStillExists");
+        if (!Directory.Exists(updatesRoot)) psFailures.Add("UpdatesRootDeleted");
+        if (File.Exists(configPath)) psFailures.Add("ConfigStillExists");
+        if (File.Exists(scriptPath)) psFailures.Add("ScriptStillExists");
+        if (psFailures.Count > 0 && File.Exists(errorLog))
+            psFailures.Add("ErrorLog=" + await File.ReadAllTextAsync(errorLog));
+        if (psFailures.Count > 0 && !string.IsNullOrWhiteSpace(stdout))
+            psFailures.Add("Stdout=" + stdout.Trim());
 
         check(
-            proc.ExitCode == 0
-            && string.IsNullOrWhiteSpace(stderr)
-            && await File.ReadAllTextAsync(Path.Combine(appDir, "Vesper.App.exe")) == "PS_NEW_EXE_v0.1.4"
-            && await File.ReadAllTextAsync(Path.Combine(appDir, "added.dll")) == "PS_ADDED_DLL"
-            && !File.Exists(Path.Combine(appDir, "obsolete-dir", "old.dll"))
-            && !Directory.Exists(Path.Combine(appDir, "obsolete-dir"))
-            && await File.ReadAllTextAsync(Path.Combine(appDir, "用户自建目录", "自建文件 [1].txt")) == "KEEP_USER_FILE"
-            && PortableUpdateInstaller.TryLoadManifest(appDir, out var psManifest)
-            && psManifest is { Version: "v0.1.4" }
-            && !Directory.Exists(stagingDir)
-            && !Directory.Exists(backupDir)
-            && !File.Exists(zipPath)
-            && !Directory.Exists(versionZipDir)
-            && Directory.Exists(updatesRoot)
-            && !File.Exists(configPath)
-            && !File.Exists(scriptPath),
-            "外部 PowerShell 5.1 更新助手端到端实测通过（含中文/空格/方括号路径、SHA-256 复验、差量清理、保留用户文件与空版本目录自清理）");
+            psFailures.Count == 0,
+            psFailures.Count == 0
+                ? "外部 PowerShell 5.1 更新助手端到端实测通过（含中文/空格/方括号路径、SHA-256 复验、差量清理、保留用户文件与空版本目录自清理）"
+                : $"外部 PowerShell 5.1 更新助手端到端实测失败：{string.Join(" | ", psFailures)}");
 
         // Verify CleanupStaleUpdateArtifacts prunes stale empty version dirs while keeping non-empty ones.
         string emptyStaleVerDir = Path.Combine(updatesRoot, "v0.1.2");

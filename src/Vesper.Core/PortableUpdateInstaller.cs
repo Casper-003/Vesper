@@ -401,7 +401,7 @@ public static class PortableUpdateInstaller
         if (!File.Exists(psExe))
             psExe = "powershell.exe";
 
-        return new ProcessStartInfo
+        var psi = new ProcessStartInfo
         {
             FileName = psExe,
             Arguments = $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\" -ConfigPath \"{configPath}\"",
@@ -409,6 +409,16 @@ public static class PortableUpdateInstaller
             UseShellExecute = false,
             CreateNoWindow = true
         };
+
+        // Prevent inherited PowerShell 7 (pwsh) PSModulePath from shadowing Windows PowerShell 5.1
+        // built-in modules (e.g. Microsoft.PowerShell.Utility) when launched from pwsh or CI.
+        string ps51SystemModules = Path.Combine(sysRoot, "System32", "WindowsPowerShell", "v1.0", "Modules");
+        if (Directory.Exists(ps51SystemModules))
+            psi.Environment["PSModulePath"] = ps51SystemModules;
+        else
+            psi.Environment.Remove("PSModulePath");
+
+        return psi;
     }
 
     public static AppUpdateErrorRecord? TryConsumeLastUpdateError(string updatesRootDirectory)
@@ -502,7 +512,7 @@ public static class PortableUpdateInstaller
                 }
                 $obj = [ordered]@{
                     targetVersion  = $TargetVersion
-                    timestampUtc   = [DateTimeOffset]::UtcNow.ToString('o')
+                    timestampUtc   = [DateTimeOffset]::UtcNow.ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
                     message        = $Message
                     rolledBack     = $RolledBack
                     releasePageUrl = $ReleasePageUrl
@@ -560,8 +570,32 @@ public static class PortableUpdateInstaller
                 }
                 catch {
                     if ($attempt -ge $MaxAttempts) { throw }
-                    Start-Sleep -Milliseconds $DelayMs
+                    [System.Threading.Thread]::Sleep($DelayMs)
                 }
+            }
+        }
+
+        function Test-ProcessAlive([int]$ProcessId) {
+            if ($ProcessId -le 0) { return $false }
+            try {
+                $p = [System.Diagnostics.Process]::GetProcessById($ProcessId)
+                try { return (-not $p.HasExited) } finally { $p.Dispose() }
+            }
+            catch {
+                return $false
+            }
+        }
+
+        function Get-Sha256Hex([string]$FilePath) {
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            $fs = [System.IO.File]::OpenRead($FilePath)
+            try {
+                $hashBytes = $sha.ComputeHash($fs)
+                return [System.BitConverter]::ToString($hashBytes).Replace('-', '').ToLowerInvariant()
+            }
+            finally {
+                $fs.Dispose()
+                $sha.Dispose()
             }
         }
 
@@ -570,7 +604,10 @@ public static class PortableUpdateInstaller
             $exePath = [System.IO.Path]::Combine($AppDir, $ExeName)
             if ([System.IO.File]::Exists($exePath)) {
                 try {
-                    Start-Process -FilePath $exePath -WorkingDirectory $AppDir | Out-Null
+                    $startInfo = [System.Diagnostics.ProcessStartInfo]::new($exePath)
+                    $startInfo.WorkingDirectory = $AppDir
+                    $startInfo.UseShellExecute = $true
+                    [System.Diagnostics.Process]::Start($startInfo) | Out-Null
                 }
                 catch { }
             }
@@ -608,15 +645,13 @@ public static class PortableUpdateInstaller
             if ($targetPid -gt 0) {
                 $waitDeadline = [DateTime]::UtcNow.AddSeconds(30)
                 while ([DateTime]::UtcNow -lt $waitDeadline) {
-                    $proc = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
-                    if ($null -eq $proc) { break }
-                    Start-Sleep -Milliseconds 250
+                    if (-not (Test-ProcessAlive $targetPid)) { break }
+                    [System.Threading.Thread]::Sleep(250)
                 }
-                $stillRunning = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
-                if ($null -ne $stillRunning) {
+                if (Test-ProcessAlive $targetPid) {
                     throw '等待旧版主程序退出超时（30 秒），已中止更新以避免文件损坏。'
                 }
-                Start-Sleep -Milliseconds 300
+                [System.Threading.Thread]::Sleep(300)
             }
 
             # Verify primary exe file handle is released before modifying app directory.
@@ -632,7 +667,7 @@ public static class PortableUpdateInstaller
             if (-not [System.IO.File]::Exists($zipPath)) {
                 throw '找不到已下载的更新安装包。'
             }
-            $actualSha = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            $actualSha = Get-Sha256Hex $zipPath
             if ([string]::IsNullOrWhiteSpace($expectedSha) -or -not $actualSha.Equals($expectedSha, [System.StringComparison]::OrdinalIgnoreCase)) {
                 try { [System.IO.File]::Delete($zipPath) } catch { }
                 throw '更新安装包 SHA-256 二次校验不匹配，已删除损坏文件并中止更新。'
@@ -783,7 +818,7 @@ public static class PortableUpdateInstaller
                 schemaVersion = 1
                 version       = $targetVersion
                 architecture  = $archRid
-                generatedUtc  = [DateTimeOffset]::UtcNow.ToString('o')
+                generatedUtc  = [DateTimeOffset]::UtcNow.ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
                 files         = @($newFiles)
             }
             $manifestJson = $newManifestObj | ConvertTo-Json -Depth 4
