@@ -181,6 +181,19 @@ public sealed partial class MainWindow
             await CheckPixel(cached, 34, 180, 80, "Initial cached cover");
             Check(IsSongVisible(late) && late.ListCover is null && unvisited.ListCover is null,
                 "A missing-URL row remains a placeholder and unvisited rows do not decode their cached images.");
+            // Regression guard for P0 UI-thread livelock: a visible coverless song whose lookup is already settled
+            // (!ShouldLookup) must never schedule foreground lookup or self-re-enqueue viewport sweeps.
+            await WaitFor(() => !viewModel.IsSearchIndexBuilding && !catalogRefreshInFlight && !viewportSweepQueued && listCoverLoads.Count == 0,
+                "Initial viewport artwork and catalog refresh did not settle before livelock guard.");
+            int sweepsBeforeSettledCheck = viewportSweepCount;
+            bool canQueueSettled = CanQueueViewportForegroundLookup(late, allowInIsolatedCheck: true);
+            QueueVisibleArtworkForSong(late.Song.Id);
+            await RunViewportForegroundLookupAsync(late).WaitAsync(TimeSpan.FromSeconds(2));
+            await Task.Delay(120);
+            int sweepsAfterSettledCheck = viewportSweepCount - sweepsBeforeSettledCheck;
+            diagnostics.Add(new { Label = "SettledCoverlessGuard", canQueueSettled, sweepsAfterSettledCheck, viewportSweepQueued });
+            Check(!canQueueSettled && sweepsAfterSettledCheck == 0 && !viewportSweepQueued,
+                "A visible coverless song with settled lookup state never triggers foreground lookup or viewport sweep livelock.");
             var lateSurface = Surface(late);
             await PublishCover(late, blue);
             await WaitFor(() => Bound(late), "A cover URL arriving on an already-realized row was not loaded.");

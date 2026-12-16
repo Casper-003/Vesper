@@ -446,20 +446,23 @@ public sealed partial class MainWindow
         }
 
         bool needSweep = false;
+        var now = DateTimeOffset.UtcNow;
         foreach (var pair in artworkRows)
         {
             if (!pair.Key.IsLoaded) continue;
             var rowSong = pair.Value.Song;
             if (!affectedIds.Contains(rowSong.Song.Id)) continue;
-            if (TryGetNormalizedThumbnailKey(rowSong, out string k, out _, out _))
+            if (TryGetNormalizedThumbnailKey(rowSong, out string k, out _, out string? localPath))
             {
+                bool blockedByMissing = listCoverRetries.TryGetValue(k, out var retry)
+                    && retry.RetryAt > now
+                    && retry.DeterministicMissing
+                    && !HasKnownDiskThumbnailKey(k)
+                    && !(localPath is not null && TryGetKnownLocalEmbeddedState(localPath) == true);
+                if (blockedByMissing) continue;
                 listCoverRetries.Remove(k);
                 if (rowSong.ListCover is null && !TryAssignCachedThumbnailByKey(rowSong, k))
                     needSweep = true;
-            }
-            else if (rowSong.ListCover is null)
-            {
-                needSweep = true;
             }
         }
 
@@ -496,13 +499,20 @@ public sealed partial class MainWindow
 
         var idSet = new HashSet<string>(songIds, StringComparer.Ordinal);
         bool needSweep = false;
+        var now = DateTimeOffset.UtcNow;
         foreach (var pair in artworkRows)
         {
             if (!pair.Key.IsLoaded || !idSet.Contains(pair.Value.Song.Song.Id)) continue;
             var rowSong = pair.Value.Song;
             if (rowSong.ListCover is not null) continue;
-            if (TryGetNormalizedThumbnailKey(rowSong, out string k, out _, out _))
+            if (TryGetNormalizedThumbnailKey(rowSong, out string k, out _, out string? localPath))
             {
+                bool blockedByMissing = listCoverRetries.TryGetValue(k, out var retry)
+                    && retry.RetryAt > now
+                    && retry.DeterministicMissing
+                    && !HasKnownDiskThumbnailKey(k)
+                    && !(localPath is not null && TryGetKnownLocalEmbeddedState(localPath) == true);
+                if (blockedByMissing) continue;
                 listCoverRetries.Remove(k);
                 if (!TryAssignCachedThumbnailByKey(rowSong, k))
                     needSweep = true;
@@ -1217,62 +1227,14 @@ public sealed partial class MainWindow
             if (sharedThumbnailMap.ContainsKey(sourceKey)) { TryAssignCachedThumbnail(song); continue; }
             try
             {
-                byte[]? bytes = null;
-                if (remoteUri is not null)
+                byte[]? bytes = await ReadStartupWarmupCoverBytesOffUiAsync(sourceKey, remoteUri, localAudioPath, token);
+                if (bytes is null && !closed && !token.IsCancellationRequested && localAudioPath is not null
+                    && TryGetKnownLocalEmbeddedState(localAudioPath) == false
+                    && TryGetNormalizedThumbnailKey(song, out string fallbackKey, out Uri? fallbackRemote, out _)
+                    && fallbackRemote is not null && !sharedThumbnailMap.ContainsKey(fallbackKey))
                 {
-                    string thumbPath = artworkCache.GetThumbnailCachePath(remoteUri);
-                    if (ArtworkDiskCache.IsCachedPath(thumbPath))
-                        bytes = await File.ReadAllBytesAsync(thumbPath, token);
-                    else
-                    {
-                        string rawPath = artworkCache.GetCachePath(remoteUri);
-                        if (ArtworkDiskCache.IsCachedPath(rawPath))
-                        {
-                            await EnsureDiskThumbnailFromFileAsync(rawPath, thumbPath, token);
-                            if (ArtworkDiskCache.IsCachedPath(thumbPath))
-                                bytes = await File.ReadAllBytesAsync(thumbPath, token);
-                        }
-                    }
-                }
-                else if (localAudioPath is not null)
-                {
-                    var (exists, length, ticks) = await Task.Run(() =>
-                    {
-                        try
-                        {
-                            var info = new FileInfo(localAudioPath);
-                            return info.Exists ? (true, info.Length, info.LastWriteTimeUtc.Ticks) : (false, 0L, 0L);
-                        }
-                        catch (IOException) { return (false, 0L, 0L); }
-                        catch (UnauthorizedAccessException) { return (false, 0L, 0L); }
-                    }, token);
-                    if (exists && artworkCache.TryGetCachedLocalThumbnailPath(localAudioPath, length, ticks, out string localThumb))
-                    {
-                        RecordLocalEmbeddedProbe(localAudioPath, length, ticks, hasEmbedded: true);
-                        bytes = await File.ReadAllBytesAsync(localThumb, token);
-                    }
-                    else if (exists && artworkCache.HasLocalThumbnailMissingMarker(localAudioPath, length, ticks))
-                    {
-                        RecordLocalEmbeddedProbe(localAudioPath, length, ticks, hasEmbedded: false);
-                        if (TryGetNormalizedThumbnailKey(song, out string fallbackKey, out Uri? fallbackRemote, out _)
-                            && fallbackRemote is not null && !sharedThumbnailMap.ContainsKey(fallbackKey))
-                        {
-                            sourceKey = fallbackKey;
-                            string thumbPath = artworkCache.GetThumbnailCachePath(fallbackRemote);
-                            if (ArtworkDiskCache.IsCachedPath(thumbPath))
-                                bytes = await File.ReadAllBytesAsync(thumbPath, token);
-                            else
-                            {
-                                string rawPath = artworkCache.GetCachePath(fallbackRemote);
-                                if (ArtworkDiskCache.IsCachedPath(rawPath))
-                                {
-                                    await EnsureDiskThumbnailFromFileAsync(rawPath, thumbPath, token);
-                                    if (ArtworkDiskCache.IsCachedPath(thumbPath))
-                                        bytes = await File.ReadAllBytesAsync(thumbPath, token);
-                                }
-                            }
-                        }
-                    }
+                    sourceKey = fallbackKey;
+                    bytes = await ReadStartupWarmupCoverBytesOffUiAsync(sourceKey, fallbackRemote, null, token);
                 }
                 if (bytes is null || bytes.Length == 0 || closed || token.IsCancellationRequested) continue;
                 bool entered = false;
@@ -1295,6 +1257,56 @@ public sealed partial class MainWindow
             catch (Exception) { }
         }
     }
+
+    private Task<byte[]?> ReadStartupWarmupCoverBytesOffUiAsync(
+        string sourceKey,
+        Uri? remoteUri,
+        string? localAudioPath,
+        CancellationToken token) => Task.Run(async () =>
+    {
+        if (remoteUri is not null)
+        {
+            string thumbPath = artworkCache.GetThumbnailCachePath(remoteUri);
+            if (ArtworkDiskCache.IsCachedPath(thumbPath))
+            {
+                MarkKnownDiskThumbnail(sourceKey);
+                return await File.ReadAllBytesAsync(thumbPath, token).ConfigureAwait(false);
+            }
+            string rawPath = artworkCache.GetCachePath(remoteUri);
+            if (ArtworkDiskCache.IsCachedPath(rawPath))
+            {
+                await EnsureDiskThumbnailFromFileAsync(rawPath, thumbPath, token).ConfigureAwait(false);
+                if (ArtworkDiskCache.IsCachedPath(thumbPath))
+                {
+                    MarkKnownDiskThumbnail(sourceKey);
+                    return await File.ReadAllBytesAsync(thumbPath, token).ConfigureAwait(false);
+                }
+            }
+            return (byte[]?)null;
+        }
+        if (localAudioPath is not null)
+        {
+            long length = 0, ticks = 0;
+            bool exists = false;
+            try
+            {
+                var info = new FileInfo(localAudioPath);
+                if (info.Exists) { exists = true; length = info.Length; ticks = info.LastWriteTimeUtc.Ticks; }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            if (!exists) return null;
+            if (artworkCache.TryGetCachedLocalThumbnailPath(localAudioPath, length, ticks, out string localThumb))
+            {
+                RecordLocalEmbeddedProbe(localAudioPath, length, ticks, hasEmbedded: true);
+                MarkKnownDiskThumbnail(sourceKey);
+                return await File.ReadAllBytesAsync(localThumb, token).ConfigureAwait(false);
+            }
+            if (artworkCache.HasLocalThumbnailMissingMarker(localAudioPath, length, ticks))
+                RecordLocalEmbeddedProbe(localAudioPath, length, ticks, hasEmbedded: false);
+        }
+        return null;
+    }, token);
 
     private void AnimateAsyncCoverArrival(LibrarySongItem song)
     {

@@ -27,6 +27,7 @@ public sealed partial class MainWindow
     private bool stripeRefreshQueued;
     private bool overviewScrolling;
     private bool viewportSweepQueued;
+    private int viewportSweepCount;
     private readonly DispatcherTimer overviewScrollSettleTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
     private readonly DispatcherTimer overviewSweepTimer = new() { Interval = TimeSpan.FromMilliseconds(48) };
     private long lastOverviewScroll;
@@ -115,27 +116,31 @@ public sealed partial class MainWindow
         var song = row.DataContext as LibrarySongItem ?? (row.DataContext as SearchResultRow)?.Song;
         if (song is null) return;
         if (song.ListCover is not null) ResetRowCoverAnimation(row);
-        if (!song.MetadataLoaded && song.MetadataRetryAfter <= DateTimeOffset.UtcNow)
+        if (song.IsAvailable && !song.MetadataLoaded && song.MetadataRetryAfter <= DateTimeOffset.UtcNow)
             _ = LoadSongMetadataAsync(song, visibleOnly: true);
-        if (song.ListCover is null)
-            TryAssignCachedThumbnail(song);
-        ScheduleViewportArtworkSweep();
+        if (song.ListCover is null && !TryAssignCachedThumbnail(song)
+            && (!overviewScrolling || !overviewSweepTimer.IsEnabled))
+            ScheduleViewportArtworkSweep();
     }
 
     private void ScheduleViewportArtworkSweep()
     {
         if (closed || viewportSweepQueued || SkipAutoRowArtworkChecks()) return;
         viewportSweepQueued = true;
-        DispatcherQueue.TryEnqueue(() =>
+        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             viewportSweepQueued = false;
             if (!closed) SweepViewportArtwork();
-        });
+        }))
+        {
+            viewportSweepQueued = false;
+        }
     }
 
     private void SweepViewportArtwork(ListView? explicitList = null)
     {
         if (closed || SkipAutoRowArtworkChecks()) return;
+        viewportSweepCount++;
         EnsureArtworkCatalogCacheNonBlocking();
         var list = explicitList ?? ActiveOverviewSongList();
         if (list is null || list.Items.Count == 0)
@@ -205,7 +210,7 @@ public sealed partial class MainWindow
 
         foreach (var (song, thumbKey, remoteUri, localAudioPath) in visibleSongs)
         {
-            if (!song.MetadataLoaded && song.MetadataRetryAfter <= DateTimeOffset.UtcNow)
+            if (song.IsAvailable && !song.MetadataLoaded && song.MetadataRetryAfter <= DateTimeOffset.UtcNow)
                 _ = LoadSongMetadataAsync(song, visibleOnly: true);
             if (song.ListCover is null)
             {

@@ -148,7 +148,8 @@ public sealed partial class MainWindow
                     await viewModel.SaveBackgroundAutomaticLookupAsync(song.Song.Id, input, result);
                 else
                     await viewModel.SaveAutomaticLookupAsync(song.Song.Id, input, result);
-                QueueVisibleArtworkForSong(song.Song.Id);
+                if (result.Metadata is not null)
+                    QueueVisibleArtworkForSong(song.Song.Id);
                 break;
             }
         }
@@ -172,12 +173,28 @@ public sealed partial class MainWindow
         }
     }
 
+    private bool CanQueueViewportForegroundLookup(LibrarySongItem song, bool allowInIsolatedCheck = false)
+    {
+        if (closed || viewModel.ReadOnly || IsOfflineMode || overviewScrolling)
+            return false;
+        if (!allowInIsolatedCheck && (IsIsolatedUiCheck() || libraryEnrichment is null))
+            return false;
+        if (song.ListCover is not null)
+            return false;
+        string songId = song.Song.Id;
+        if (foregroundViewportLookups.Count >= 3 || foregroundViewportLookups.Contains(songId))
+            return false;
+        if (automaticLookups.TryGetValue(songId, out var active) && !active.IsCompleted)
+            return false;
+        return viewModel.GetLookupInput(songId) is { } input && input.ShouldLookup(DateTimeOffset.UtcNow);
+    }
+
     private void QueueViewportForegroundLookup(LibrarySongItem song)
     {
-        if (closed || viewModel.ReadOnly || IsOfflineMode || overviewScrolling || IsIsolatedUiCheck() || libraryEnrichment is null)
+        if (!CanQueueViewportForegroundLookup(song))
             return;
         string songId = song.Song.Id;
-        if (foregroundViewportLookups.Count >= 3 || !foregroundViewportLookups.Add(songId))
+        if (!foregroundViewportLookups.Add(songId))
             return;
         _ = RunViewportForegroundLookupAsync(song);
     }
@@ -188,11 +205,17 @@ public sealed partial class MainWindow
         try
         {
             if (closed || IsOfflineMode || overviewScrolling || !IsSongVisible(song)) return;
+            string previousCoverUrl = song.CoverUrl;
             await EnsureAutomaticLookupAsync(song, useCoalescedBackgroundSave: true);
             if (closed || IsOfflineMode) return;
             var current = viewModel.FindSong(songId) ?? song;
-            if (IsSongInActiveWindowOrQueue(current))
+            if (current.ListCover is null
+                && current.CoverUrl.Length > 0
+                && !string.Equals(current.CoverUrl, previousCoverUrl, StringComparison.Ordinal)
+                && IsSongInActiveWindowOrQueue(current))
+            {
                 QueueVisibleArtworkForSong(songId);
+            }
         }
         catch (Exception) { }
         finally { foregroundViewportLookups.Remove(songId); }
