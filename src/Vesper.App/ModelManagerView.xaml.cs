@@ -43,7 +43,28 @@ public sealed partial class ModelManagerView : UserControl
             BuildModelCards();
             RefreshAll();
         };
+        UpdateResponsiveWidth(host.GetSettingsViewportWidth());
     }
+
+    internal void UpdateResponsiveWidth(double viewportWidth)
+    {
+        if (viewportWidth <= 0)
+            viewportWidth = ModelManagerScroll.ActualWidth > 0 ? ModelManagerScroll.ActualWidth : host.GetSettingsViewportWidth();
+        if (viewportWidth <= 0) return;
+
+        double targetWidth = MainWindow.ComputeSettingsContentWidth(viewportWidth);
+        if (double.IsNaN(ModelManagerRoot.Width) || Math.Abs(ModelManagerRoot.Width - targetWidth) >= 0.5)
+            ModelManagerRoot.Width = targetWidth;
+    }
+
+    private void OnModelManagerScrollSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.NewSize.Width > 0)
+            UpdateResponsiveWidth(e.NewSize.Width);
+    }
+
+    private void OnModelManagerScrollLoaded(object sender, RoutedEventArgs e) =>
+        UpdateResponsiveWidth(ModelManagerScroll.ActualWidth);
 
     private void BuildModelCards()
     {

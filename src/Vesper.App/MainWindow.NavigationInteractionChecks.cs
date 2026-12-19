@@ -378,10 +378,50 @@ public sealed partial class MainWindow
             await Probe("创作", "forward-create", NavigationMode.Forward, horizontal: false, 1, GoShellForward);
             await Probe("__slide-d", "forward-detail-across-create", NavigationMode.Forward, horizontal: true, 0, GoShellForward);
 
-            // Verify Home audio status click navigates directly to Settings audio diagnostics card.
+            // Verify Home audio status click drills directly into Settings -> AudioAi subpage.
             OnHomeAudioDiagnosticsRequested(); await Settle();
-            Check(Current() == "设置" && AudioDiagnosticsCard.IsLoaded && AudioDiagnosticsCard.ActualHeight > 60,
-                "Home audio diagnostics shortcut did not navigate to Settings audio diagnostics.");
+            Check(Current() == SettingsAudioAiPageKey
+                && ReferenceEquals(Navigation.SelectedItem, Navigation.SettingsItem)
+                && AudioDiagnosticsCard.IsLoaded && AudioDiagnosticsCard.ActualHeight > 60,
+                "Home audio diagnostics shortcut did not drill into Settings AudioAi subpage.");
+
+            // Return to Settings root and verify Win11 drill-in & Back across all 6 subpages.
+            ReturnToSettingsRoot(); await Settle();
+            Check(Current() == "设置" && ReferenceEquals(Navigation.SelectedItem, Navigation.SettingsItem),
+                "Returning to Settings root did not activate Settings overview page.");
+
+            // Verify responsive proportional centered width curve and live container alignment.
+            double w600 = ComputeSettingsContentWidth(600);
+            double w900 = ComputeSettingsContentWidth(900);
+            double w1656 = ComputeSettingsContentWidth(1656);
+            double w2460 = ComputeSettingsContentWidth(2460);
+            double w3840 = ComputeSettingsContentWidth(3840);
+            Check(Math.Abs(w600 - 544) < 0.01 && Math.Abs(w900 - 844) < 0.01
+                && w1656 > 1300 && w2460 > 1800 && Math.Abs(w3840 - 1920) < 0.01
+                && w600 < w900 && w900 < w1656 && w1656 < w2460 && w2460 < w3840,
+                $"Unexpected ComputeSettingsContentWidth curve: 600={w600}, 900={w900}, 1656={w1656}, 2460={w2460}, 3840={w3840}");
+            Check(AppearanceContentHost.HorizontalAlignment == HorizontalAlignment.Center
+                && AppearanceContentHost.Width > 0
+                && Math.Abs(AppearanceContentHost.Width - ComputeSettingsContentWidth(AppearancePanel.ActualWidth)) < 2.0,
+                $"AppearanceContentHost layout mismatch: align={AppearanceContentHost.HorizontalAlignment}, width={AppearanceContentHost.Width}, viewport={AppearancePanel.ActualWidth}");
+
+            foreach (string subKey in new[]
+            {
+                SettingsGeneralPageKey,
+                SettingsLibraryPageKey,
+                SettingsSingingPageKey,
+                SettingsAudioAiPageKey,
+                SettingsStoragePageKey,
+                SettingsAboutPageKey
+            })
+            {
+                OpenSettingsSubpage(subKey); await Settle();
+                Check(Current() == subKey && ReferenceEquals(Navigation.SelectedItem, Navigation.SettingsItem),
+                    $"Opening Settings subpage '{subKey}' failed or dropped Settings nav selection.");
+                Check(GoShellBack(), $"Going back from Settings subpage '{subKey}' was rejected.");
+                await Settle();
+                Check(Current() == "设置", $"Going back from '{subKey}' did not return to Settings root.");
+            }
         }
         finally
         {

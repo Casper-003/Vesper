@@ -395,6 +395,7 @@ public sealed partial class MainWindow
                 SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
                 break;
         }
+        RefreshSettingsHeroSummary();
     }
 
     private void OnSettingsAutoCheckUpdatesToggled(object sender, RoutedEventArgs e)
