@@ -118,13 +118,14 @@ public sealed partial class MainWindow
     private void OnHomeAudioDiagnosticsRequested()
     {
         if (closed) return;
+        SelectSettingsTab("AudioAi", animate: false);
         NavigateShell(new ShellNavigationRequest("设置", this));
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (closed || !AudioDiagnosticsHeading.IsLoaded) return;
-            AppearancePanel.UpdateLayout();
-            double targetY = AudioDiagnosticsHeading.TransformToVisual(AppearanceContent).TransformPoint(default).Y;
-            AppearancePanel.ChangeView(null, Math.Clamp(targetY - 12, 0, Math.Max(0, AppearancePanel.ScrollableHeight)), null, false);
+            if (closed) return;
+            SelectSettingsTab("AudioAi", animate: false);
+            SettingsScrollViewer.UpdateLayout();
+            SettingsScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
         });
     }
 

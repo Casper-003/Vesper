@@ -378,10 +378,29 @@ public sealed partial class MainWindow
             await Probe("创作", "forward-create", NavigationMode.Forward, horizontal: false, 1, GoShellForward);
             await Probe("__slide-d", "forward-detail-across-create", NavigationMode.Forward, horizontal: true, 0, GoShellForward);
 
-            // Verify Home audio status click navigates directly to Settings audio diagnostics card.
+            // Verify Home audio status click navigates directly to Settings -> AudioAi tab.
             OnHomeAudioDiagnosticsRequested(); await Settle();
-            Check(Current() == "设置" && AudioDiagnosticsCard.IsLoaded && AudioDiagnosticsCard.ActualHeight > 60,
-                "Home audio diagnostics shortcut did not navigate to Settings audio diagnostics.");
+            Check(Current() == "设置" && ActiveSettingsTabKey == "AudioAi"
+                && SettingsPanelGeneral.Visibility == Visibility.Collapsed
+                && AudioDiagnosticsCard.IsLoaded && AudioDiagnosticsCard.ActualHeight > 60,
+                "Home audio diagnostics shortcut did not navigate to Settings AudioAi tab.");
+
+            // Verify switching all 6 Settings SelectorBar tabs toggles visibility without polluting navigation history.
+            int settingsHistoryCount = ContentFrame.BackStack.Count;
+            foreach (string tabKey in new[] { "General", "Library", "Singing", "AudioAi", "Storage", "About" })
+            {
+                SelectSettingsTab(tabKey, animate: false);
+                await Settle(2);
+                bool expectedOnly = ActiveSettingsTabKey == tabKey
+                    && (SettingsPanelGeneral.Visibility == Visibility.Visible) == (tabKey == "General")
+                    && (SettingsPanelLibrary.Visibility == Visibility.Visible) == (tabKey == "Library")
+                    && (SettingsPanelSinging.Visibility == Visibility.Visible) == (tabKey == "Singing")
+                    && (SettingsPanelAudioAi.Visibility == Visibility.Visible) == (tabKey == "AudioAi")
+                    && (SettingsPanelStorage.Visibility == Visibility.Visible) == (tabKey == "Storage")
+                    && (SettingsPanelAbout.Visibility == Visibility.Visible) == (tabKey == "About");
+                Check(expectedOnly && ContentFrame.BackStack.Count == settingsHistoryCount,
+                    $"Settings tab '{tabKey}' did not toggle cleanly or polluted BackStack.");
+            }
         }
         finally
         {
