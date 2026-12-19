@@ -53,6 +53,11 @@
           Link="ffmpeg\%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\..\local-data\native-pitch\$(RuntimeIdentifier)\vesper_pitch.dll"
+          Link="vesper_pitch.dll"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest"
+          Condition="Exists('..\..\local-data\native-pitch\$(RuntimeIdentifier)\vesper_pitch.dll')" />
     <None Update="ThirdParty\FFmpeg.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="ThirdParty\folia-major.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="ThirdParty\ONNXRuntime.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
@@ -62,6 +67,10 @@
   <Target Name="EnsureFfmpegNativeBinaries" BeforeTargets="BeforeBuild">
     <Error Condition="!Exists('..\..\local-data\ffmpeg\$(RuntimeIdentifier)\avcodec-62.dll')"
            Text="Missing FFmpeg native DLLs for $(RuntimeIdentifier). Run: pwsh -File scripts/fetch-ffmpeg.ps1 -Architectures x64,arm64" />
+  </Target>
+  <Target Name="EnsurePitchNativeBinary" BeforeTargets="BeforeBuild">
+    <Error Condition="'$(SkipPitchNativeCheck)' != 'true' and !Exists('..\..\local-data\native-pitch\$(RuntimeIdentifier)\vesper_pitch.dll')"
+           Text="Missing native Signalsmith Stretch DLL for $(RuntimeIdentifier). Run: powershell -ExecutionPolicy Bypass -File scripts/build-pitch-native.ps1 -Architectures x64,arm64 (or download the 'vesper-pitch-native' CI artifact into local-data/native-pitch)." />
   </Target>
   <Target Name="AddUnpackagedWinUiOutputsToPublish"
           AfterTargets="ComputeResolvedFilesToPublishList"

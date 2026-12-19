@@ -429,6 +429,89 @@ internal sealed class SingingCheckWindow : Window
                     $"起播预填充门控连续无断帧 (连续回调={audibleCallbacks}, 断帧={stutterUnderruns}, 预填充时钟静止={clockHeldDuringPrefill}, 时钟单调={monotonicPos})");
             }
 
+            // C1 Hot pitch-shift continuity check (single-source 0->+2->+4->0 and AI dual-stem 0->-2->Guide25->Inst->0)
+            using (var pitchDeck = new Vesper.App.Audio.DecodedAudioDeck(DispatcherQueue, primary48kWav, 48000, enablePitchShift: true))
+            {
+                pitchDeck.Start();
+                pitchDeck.Play();
+
+                var cbBuf = new float[480 * 2]; // 10 ms @ 48 kHz
+                bool started = false;
+                bool monotonic = true;
+                int dropouts = 0;
+                TimeSpan lastPos = TimeSpan.Zero;
+
+                for (int step = 0; step < 80; step++)
+                {
+                    if (step == 15) pitchDeck.SetKeyShift(2);
+                    else if (step == 35) pitchDeck.SetKeyShift(4);
+                    else if (step == 55) pitchDeck.SetKeyShift(0);
+
+                    await Task.Delay(10);
+                    pitchDeck.ReadMixedFrames(cbBuf, 1.0f);
+                    float peak = cbBuf.Max(MathF.Abs);
+                    TimeSpan pos = pitchDeck.Position;
+
+                    if (!started)
+                    {
+                        if (peak > 0.05f) { started = true; lastPos = pos; }
+                    }
+                    else
+                    {
+                        if (peak < 0.01f) dropouts++;
+                        if (pos < lastPos) monotonic = false;
+                        lastPos = pos;
+                    }
+                }
+
+                Check(started && dropouts == 0 && monotonic && pitchDeck.KeyShiftSemitones == 0,
+                    $"DecodedAudioDeck 热移调连续性（单轨 0→+2→+4→0）无断音无跳表 (断帧={dropouts}, 时钟单调={monotonic})");
+            }
+
+            using (var aiPitchDeck = new Vesper.App.Audio.DecodedAudioDeck(DispatcherQueue, primary48kWav, 48000, enablePitchShift: true))
+            {
+                aiPitchDeck.Start();
+                aiPitchDeck.SetAudioConfiguration(
+                    newAccompanimentMode: AccompanimentMode.Original,
+                    newExternalPath: silentFlacPath,
+                    updateExternalPath: true,
+                    isAiSyncedBlend: true);
+                aiPitchDeck.Play();
+
+                var cbBuf = new float[480 * 2];
+                bool started = false;
+                bool monotonic = true;
+                int dropouts = 0;
+                TimeSpan lastPos = TimeSpan.Zero;
+
+                for (int step = 0; step < 90; step++)
+                {
+                    if (step == 15) aiPitchDeck.SetKeyShift(-2);
+                    else if (step == 35) aiPitchDeck.SetAudioConfiguration(newAccompanimentMode: AccompanimentMode.GuideVocal25, newExternalPath: silentFlacPath, updateExternalPath: true, isAiSyncedBlend: true);
+                    else if (step == 55) aiPitchDeck.SetAudioConfiguration(newAccompanimentMode: AccompanimentMode.Accompaniment, newExternalPath: silentFlacPath, updateExternalPath: true, isAiSyncedBlend: true);
+                    else if (step == 70) aiPitchDeck.SetKeyShift(0);
+
+                    await Task.Delay(10);
+                    aiPitchDeck.ReadMixedFrames(cbBuf, 1.0f);
+                    float peak = cbBuf.Max(MathF.Abs);
+                    TimeSpan pos = aiPitchDeck.Position;
+
+                    if (!started)
+                    {
+                        if (peak > 0.05f) { started = true; lastPos = pos; }
+                    }
+                    else
+                    {
+                        if (step < 55 && peak < 0.005f) dropouts++;
+                        if (pos < lastPos) monotonic = false;
+                        lastPos = pos;
+                    }
+                }
+
+                Check(started && dropouts == 0 && monotonic && aiPitchDeck.KeyShiftSemitones == 0,
+                    $"DecodedAudioDeck AI 双轨热移调与共振峰自动切换（0→-2→弱导唱→纯伴奏→0）无断音无跳表 (断帧={dropouts}, 时钟单调={monotonic})");
+            }
+
             // 4C DXGI GPU adapter detection
             var gpuChoice = Vesper.App.Audio.DxgiGpuSelector.DetectPreferredAdapter();
             Check(!string.IsNullOrWhiteSpace(gpuChoice.Description),

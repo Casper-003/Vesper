@@ -106,6 +106,13 @@ if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
     throw "fetch-ffmpeg.ps1 failed with exit code $LASTEXITCODE."
 }
 
+Write-Host "Ensuring native Signalsmith Stretch pitch-shift DLLs ($($archKeys -join ', '))..."
+$global:LASTEXITCODE = 0
+& (Join-Path $PSScriptRoot 'build-pitch-native.ps1') -Architectures $archKeys
+if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
+    throw "build-pitch-native.ps1 failed with exit code $LASTEXITCODE."
+}
+
 if (-not $SkipChecks) {
     Write-Host 'Running Vesper.Core.Checks (Release)...'
     dotnet run --project $checksProj -c Release -- /nr:false
@@ -130,10 +137,11 @@ $requiredFiles = @(
     'ThirdParty\FFmpeg.LICENSE.txt',
     'ThirdParty\folia-major.LICENSE.txt',
     'ThirdParty\Lyricify.Lyrics.Helper.LICENSE.txt',
-    'ThirdParty\SoundTouch.Net.LICENSE.txt',
+    'ThirdParty\SignalsmithStretch.LICENSE.txt',
     'ThirdParty\ToolGood.Words.LICENSE.txt',
     'ThirdParty\ONNXRuntime.LICENSE.txt',
     'ThirdParty\DirectML.LICENSE.txt',
+    'vesper_pitch.dll',
     'onnxruntime.dll',
     'DirectML.dll',
     'ffmpeg\avutil-60.dll',
@@ -188,7 +196,7 @@ foreach ($target in $targets) {
         throw "Unexpected Vesper.App.exe ProductVersion '$productVersion' in $($target.Rid) (expected prefix '$Version')."
     }
 
-    foreach ($peName in @('Vesper.App.exe', 'Microsoft.UI.Xaml.dll', 'onnxruntime.dll', 'DirectML.dll', 'ffmpeg\avcodec-62.dll')) {
+    foreach ($peName in @('Vesper.App.exe', 'Microsoft.UI.Xaml.dll', 'vesper_pitch.dll', 'onnxruntime.dll', 'DirectML.dll', 'ffmpeg\avcodec-62.dll')) {
         $pePath = Join-Path $stageDir $peName
         $machine = Get-PeMachine $pePath
         if ($machine -ne $target.ExpectedPeMachine) {
