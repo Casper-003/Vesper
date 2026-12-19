@@ -378,28 +378,34 @@ public sealed partial class MainWindow
             await Probe("创作", "forward-create", NavigationMode.Forward, horizontal: false, 1, GoShellForward);
             await Probe("__slide-d", "forward-detail-across-create", NavigationMode.Forward, horizontal: true, 0, GoShellForward);
 
-            // Verify Home audio status click navigates directly to Settings -> AudioAi tab.
+            // Verify Home audio status click drills directly into Settings -> AudioAi subpage.
             OnHomeAudioDiagnosticsRequested(); await Settle();
-            Check(Current() == "设置" && ActiveSettingsTabKey == "AudioAi"
-                && SettingsPanelGeneral.Visibility == Visibility.Collapsed
+            Check(Current() == SettingsAudioAiPageKey
+                && ReferenceEquals(Navigation.SelectedItem, Navigation.SettingsItem)
                 && AudioDiagnosticsCard.IsLoaded && AudioDiagnosticsCard.ActualHeight > 60,
-                "Home audio diagnostics shortcut did not navigate to Settings AudioAi tab.");
+                "Home audio diagnostics shortcut did not drill into Settings AudioAi subpage.");
 
-            // Verify switching all 6 Settings SelectorBar tabs toggles visibility without polluting navigation history.
-            int settingsHistoryCount = ContentFrame.BackStack.Count;
-            foreach (string tabKey in new[] { "General", "Library", "Singing", "AudioAi", "Storage", "About" })
+            // Return to Settings root and verify Win11 drill-in & Back across all 6 subpages.
+            ReturnToSettingsRoot(); await Settle();
+            Check(Current() == "设置" && ReferenceEquals(Navigation.SelectedItem, Navigation.SettingsItem),
+                "Returning to Settings root did not activate Settings overview page.");
+
+            foreach (string subKey in new[]
             {
-                SelectSettingsTab(tabKey, animate: false);
-                await Settle(2);
-                bool expectedOnly = ActiveSettingsTabKey == tabKey
-                    && (SettingsPanelGeneral.Visibility == Visibility.Visible) == (tabKey == "General")
-                    && (SettingsPanelLibrary.Visibility == Visibility.Visible) == (tabKey == "Library")
-                    && (SettingsPanelSinging.Visibility == Visibility.Visible) == (tabKey == "Singing")
-                    && (SettingsPanelAudioAi.Visibility == Visibility.Visible) == (tabKey == "AudioAi")
-                    && (SettingsPanelStorage.Visibility == Visibility.Visible) == (tabKey == "Storage")
-                    && (SettingsPanelAbout.Visibility == Visibility.Visible) == (tabKey == "About");
-                Check(expectedOnly && ContentFrame.BackStack.Count == settingsHistoryCount,
-                    $"Settings tab '{tabKey}' did not toggle cleanly or polluted BackStack.");
+                SettingsGeneralPageKey,
+                SettingsLibraryPageKey,
+                SettingsSingingPageKey,
+                SettingsAudioAiPageKey,
+                SettingsStoragePageKey,
+                SettingsAboutPageKey
+            })
+            {
+                OpenSettingsSubpage(subKey); await Settle();
+                Check(Current() == subKey && ReferenceEquals(Navigation.SelectedItem, Navigation.SettingsItem),
+                    $"Opening Settings subpage '{subKey}' failed or dropped Settings nav selection.");
+                Check(GoShellBack(), $"Going back from Settings subpage '{subKey}' was rejected.");
+                await Settle();
+                Check(Current() == "设置", $"Going back from '{subKey}' did not return to Settings root.");
             }
         }
         finally

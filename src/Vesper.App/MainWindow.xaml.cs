@@ -349,6 +349,7 @@ public sealed partial class MainWindow : Window
         SettingsAudioRefreshButton.IsEnabled = monitoring.CanRefreshDevices;
         SettingsAudioToggleButton.IsEnabled = monitoring.CanToggleMonitoring;
         SettingsAudioToggleButton.Content = monitoring.IsMonitoringActive ? "关闭耳返" : "开启耳返";
+        RefreshSettingsHeroSummary();
     }
 
     private async void OnSettingsAudioRefresh(object sender, RoutedEventArgs e) => await monitoring.RefreshDevicesAsync();
@@ -419,34 +420,36 @@ public sealed partial class MainWindow : Window
     {
         if (e.Parameter is not ShellNavigationRequest request) return;
         string page = request.Key;
+        bool isSettingsRoute = page == "设置" || IsSettingsSubpageKey(page);
         bool showQueue = request.SongId is not null || (page != "创作" && page != "首页");
         SetQueueSidebarVisible(showQueue);
         if (showQueue) CloseRightPanels();
         changingSelection = true;
         try
         {
-            Navigation.SelectedItem = page == "设置" ? Navigation.SettingsItem
+            Navigation.SelectedItem = isSettingsRoute ? Navigation.SettingsItem
                 : Navigation.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(item => (string)item.Tag == page);
         }
         finally { changingSelection = false; }
         LibraryActions.Visibility = page == "曲库" ? Visibility.Visible : Visibility.Collapsed;
-        SongFeedbackPanel.Visibility = page is "曲库" or "收藏" or "搜索" or "设置" or ModelManagerPageKey || request.SongId is not null || request.EntityId is not null ? Visibility.Visible : Visibility.Collapsed;
+        SongFeedbackPanel.Visibility = page is "曲库" or "收藏" or "搜索" or ModelManagerPageKey || isSettingsRoute || request.SongId is not null || request.EntityId is not null ? Visibility.Visible : Visibility.Collapsed;
         BackButton.IsEnabled = ContentFrame.CanGoBack;
         ForwardButton.IsEnabled = ContentFrame.CanGoForward;
         OnSearchPageNavigated(page);
         UpdateHomeConsoleActiveState();
-        if (page == "设置")
+        if (page != SettingsSingingPageKey)
+            CancelSettingsShortcutCapture();
+        if (isSettingsRoute)
         {
             _ = monitoring.EnsureDevicesLoadedAsync();
             UpdateSettingsAudioDiagnostics();
             RefreshSettingsCacheAndModelUi();
             RefreshUpdateSettingsUi();
+            RefreshSettingsHeroSummary();
         }
-        else
+        else if (page == ModelManagerPageKey)
         {
-            CancelSettingsShortcutCapture();
-            if (page == ModelManagerPageKey)
-                RefreshModelManagerUi();
+            RefreshModelManagerUi();
         }
         ApplyPendingBrowserCardTransition();
         DispatcherQueue.TryEnqueue(UpdateTitleLayout);
@@ -458,7 +461,8 @@ public sealed partial class MainWindow : Window
         {
             content = songId is not null ? new SongDetailsView(this, songId)
                 : entityId is not null ? CreateEntityDetails(key, entityId, isAlbum)
-                : key switch { "首页" => HomePage, "曲库" => LibraryPage, "收藏" => FavoritesPage, "创作" => CreationPage, "设置" => AppearancePanel, "搜索" => SearchResults, ModelManagerPageKey => GetOrCreateModelManagerView(), _ => new Grid() };
+                : ResolveSettingsSubpageContent(key)
+                ?? (key switch { "首页" => HomePage, "曲库" => LibraryPage, "收藏" => FavoritesPage, "创作" => CreationPage, "设置" => AppearancePanel, "搜索" => SearchResults, ModelManagerPageKey => GetOrCreateModelManagerView(), _ => new Grid() });
             PageStorage.Children.Remove(content);
             pageContent[key] = content;
         }

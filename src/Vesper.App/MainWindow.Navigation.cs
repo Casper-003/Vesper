@@ -22,7 +22,8 @@ public sealed partial class MainWindow
 
     private static bool IsDetailRequest(ShellNavigationRequest? request) =>
         request is { SongId: not null } or { EntityId: not null }
-        || string.Equals(request?.Key, ModelManagerPageKey, StringComparison.Ordinal);
+        || string.Equals(request?.Key, ModelManagerPageKey, StringComparison.Ordinal)
+        || IsSettingsSubpageKey(request?.Key);
 
     private static int RootPageRank(string key) => key switch
     {

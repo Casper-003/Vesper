@@ -118,15 +118,7 @@ public sealed partial class MainWindow
     private void OnHomeAudioDiagnosticsRequested()
     {
         if (closed) return;
-        SelectSettingsTab("AudioAi", animate: false);
-        NavigateShell(new ShellNavigationRequest("设置", this));
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            if (closed) return;
-            SelectSettingsTab("AudioAi", animate: false);
-            SettingsScrollViewer.UpdateLayout();
-            SettingsScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
-        });
+        OpenSettingsSubpage(SettingsAudioAiPageKey);
     }
 
     private void OnHomeStartSingingRequested()

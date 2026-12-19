@@ -92,6 +92,7 @@ public sealed partial class MainWindow
         }
 
         OfflineModeChanged?.Invoke(offline);
+        RefreshSettingsHeroSummary();
     }
 
     private void OnPreferOnlineArtworkChanged(object sender, RoutedEventArgs e)

@@ -1,196 +1,121 @@
-using System.Numerics;
-using Microsoft.UI.Composition;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Hosting;
+using Vesper.Core;
 
 namespace Vesper.App;
 
 public sealed partial class MainWindow
 {
-    private const float SettingsTabSlideDistance = 18f;
+    internal const string SettingsGeneralPageKey = "设置:General";
+    internal const string SettingsLibraryPageKey = "设置:Library";
+    internal const string SettingsSingingPageKey = "设置:Singing";
+    internal const string SettingsAudioAiPageKey = "设置:AudioAi";
+    internal const string SettingsStoragePageKey = "设置:Storage";
+    internal const string SettingsAboutPageKey = "设置:About";
 
-    private string activeSettingsTab = "General";
-    private int activeSettingsTabIndex;
-    private bool syncingSettingsTab;
-    private int settingsTabTransitionRevision;
+    internal static bool IsSettingsSubpageKey(string? key) =>
+        key is not null && key.StartsWith("设置:", StringComparison.Ordinal);
 
-    internal string ActiveSettingsTabKey => activeSettingsTab;
-
-    private static int GetSettingsTabIndex(string key) => key switch
+    private static string ResolveSettingsRouteKey(string? categoryOrRoute) => categoryOrRoute switch
     {
-        "General" => 0,
-        "Library" => 1,
-        "Singing" => 2,
-        "AudioAi" => 3,
-        "Storage" => 4,
-        "About" => 5,
-        _ => 0
+        "General" or SettingsGeneralPageKey => SettingsGeneralPageKey,
+        "Library" or SettingsLibraryPageKey => SettingsLibraryPageKey,
+        "Singing" or SettingsSingingPageKey => SettingsSingingPageKey,
+        "AudioAi" or SettingsAudioAiPageKey => SettingsAudioAiPageKey,
+        "Storage" or SettingsStoragePageKey => SettingsStoragePageKey,
+        "About" or SettingsAboutPageKey => SettingsAboutPageKey,
+        _ => "设置"
     };
 
-    private static string NormalizeSettingsTabKey(string? key) => key switch
+    private FrameworkElement? ResolveSettingsSubpageContent(string key) => key switch
     {
-        "Library" => "Library",
-        "Singing" => "Singing",
-        "AudioAi" => "AudioAi",
-        "Storage" => "Storage",
-        "About" => "About",
-        _ => "General"
+        SettingsGeneralPageKey => SettingsGeneralPage,
+        SettingsLibraryPageKey => SettingsLibraryPage,
+        SettingsSingingPageKey => SettingsSingingPage,
+        SettingsAudioAiPageKey => SettingsAudioAiPage,
+        SettingsStoragePageKey => SettingsStoragePage,
+        SettingsAboutPageKey => SettingsAboutPage,
+        _ => null
     };
 
-    private SelectorBarItem ResolveSettingsTabItem(string key) => key switch
-    {
-        "Library" => SettingsTabLibrary,
-        "Singing" => SettingsTabSinging,
-        "AudioAi" => SettingsTabAudioAi,
-        "Storage" => SettingsTabStorage,
-        "About" => SettingsTabAbout,
-        _ => SettingsTabGeneral
-    };
-
-    private FrameworkElement ResolveSettingsTabPanel(string key) => key switch
-    {
-        "Library" => SettingsPanelLibrary,
-        "Singing" => SettingsPanelSinging,
-        "AudioAi" => SettingsPanelAudioAi,
-        "Storage" => SettingsPanelStorage,
-        "About" => SettingsPanelAbout,
-        _ => SettingsPanelGeneral
-    };
-
-    private void OnSettingsCategorySelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
-    {
-        if (closed || syncingSettingsTab) return;
-        string key = NormalizeSettingsTabKey(sender.SelectedItem?.Tag as string);
-        ApplySettingsTabSelection(key, animate: true);
-    }
-
-    internal void SelectSettingsTab(string tabKey, bool animate = false)
+    internal void OpenSettingsSubpage(string categoryOrRoute)
     {
         if (closed) return;
-        string normalized = NormalizeSettingsTabKey(tabKey);
-        var item = ResolveSettingsTabItem(normalized);
-        if (!ReferenceEquals(SettingsCategoryBar.SelectedItem, item))
+        string routeKey = ResolveSettingsRouteKey(categoryOrRoute);
+        if (routeKey == "设置")
         {
-            syncingSettingsTab = true;
-            try
-            {
-                SettingsCategoryBar.SelectedItem = item;
-            }
-            finally
-            {
-                syncingSettingsTab = false;
-            }
+            ReturnToSettingsRoot();
+            return;
         }
-        ApplySettingsTabSelection(normalized, animate);
+        if (ResolveSettingsSubpageContent(routeKey) is ScrollViewer scroller)
+            scroller.ChangeView(null, 0, null, disableAnimation: true);
+        NavigateShell(new ShellNavigationRequest(routeKey, this));
     }
 
-    private void ApplySettingsTabSelection(string key, bool animate)
+    internal void ReturnToSettingsRoot()
     {
-        if (SettingsPanelGeneral is null
-            || SettingsPanelLibrary is null
-            || SettingsPanelSinging is null
-            || SettingsPanelAudioAi is null
-            || SettingsPanelStorage is null
-            || SettingsPanelAbout is null)
+        if (closed) return;
+        if (ContentFrame.BackStack.LastOrDefault()?.Parameter is ShellNavigationRequest { Key: "设置" })
+            GoShellBack();
+        else
+            NavigateShell(new ShellNavigationRequest("设置", this));
+    }
+
+    private void OnSettingsNavCardClicked(object sender, RoutedEventArgs e)
+    {
+        if (closed) return;
+        if ((sender as FrameworkElement)?.Tag is string tag && !string.IsNullOrWhiteSpace(tag))
+            OpenSettingsSubpage(tag);
+    }
+
+    private void OnSettingsBreadcrumbRootClicked(object sender, RoutedEventArgs e) =>
+        ReturnToSettingsRoot();
+
+    private void OnNavigationItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        if (!ready || changingSelection || closed) return;
+        if (args.IsSettingsInvoked && IsSettingsSubpageKey((ContentFrame.Content as ShellPage)?.PageKey))
+            ReturnToSettingsRoot();
+    }
+
+    private void RefreshSettingsHeroSummary()
+    {
+        if (closed || SettingsHeroVersionText is null || SettingsHeroAudioStatusText is null || SettingsHeroUpdateStatusText is null)
             return;
 
-        string normalized = NormalizeSettingsTabKey(key);
-        int previousIndex = activeSettingsTabIndex;
-        int nextIndex = GetSettingsTabIndex(normalized);
-        bool changed = !string.Equals(activeSettingsTab, normalized, StringComparison.Ordinal);
+        string arch = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "ARM64" : "x64";
+        string channel = updateCoordinator?.IsPackaged == true ? "商店版" : "便携版";
+        SettingsHeroVersionText.Text = $"{GetAppDisplayVersion()} · {arch} · {channel}";
 
-        if (changed && string.Equals(activeSettingsTab, "Singing", StringComparison.Ordinal))
-            CancelSettingsShortcutCapture();
-
-        activeSettingsTab = normalized;
-        activeSettingsTabIndex = nextIndex;
-
-        SettingsPanelGeneral.Visibility = normalized == "General" ? Visibility.Visible : Visibility.Collapsed;
-        SettingsPanelLibrary.Visibility = normalized == "Library" ? Visibility.Visible : Visibility.Collapsed;
-        SettingsPanelSinging.Visibility = normalized == "Singing" ? Visibility.Visible : Visibility.Collapsed;
-        SettingsPanelAudioAi.Visibility = normalized == "AudioAi" ? Visibility.Visible : Visibility.Collapsed;
-        SettingsPanelStorage.Visibility = normalized == "Storage" ? Visibility.Visible : Visibility.Collapsed;
-        SettingsPanelAbout.Visibility = normalized == "About" ? Visibility.Visible : Visibility.Collapsed;
-
-        SettingsScrollViewer?.ChangeView(null, 0, null, disableAnimation: true);
-
-        var targetPanel = ResolveSettingsTabPanel(normalized);
-        if (animate && changed && ready && systemUi.AnimationsEnabled)
+        if (monitoring is not null)
         {
-            int dir = nextIndex >= previousIndex ? 1 : -1;
-            AnimateSettingsTabPanel(targetPanel, dir);
+            string modeLabel = monitoring.SelectedMode == MonitoringMode.Exclusive
+                ? "WASAPI 独占混音" : "WASAPI 共享低延迟";
+            SettingsHeroAudioStatusText.Text = monitoring.IsMonitoringActive
+                ? $"耳返开启 · {modeLabel}"
+                : modeLabel;
+        }
+
+        if (offlineMode)
+        {
+            SettingsHeroUpdateStatusText.Text = "离线模式";
+        }
+        else if (updateCoordinator?.IsDownloading == true)
+        {
+            SettingsHeroUpdateStatusText.Text = "正在下载更新…";
+        }
+        else if (updateCoordinator?.AvailableRelease is { } release)
+        {
+            SettingsHeroUpdateStatusText.Text = $"发现新版 {release.Version.NormalizedTag}";
+        }
+        else if (updateCoordinator?.LastCheckResult?.Status == AppUpdateCheckStatus.UpToDate)
+        {
+            SettingsHeroUpdateStatusText.Text = "已是最新版本";
         }
         else
         {
-            ResetSettingsTabPanelVisual(targetPanel);
+            SettingsHeroUpdateStatusText.Text = "点击检查更新";
         }
-
-        if (ready && !closed)
-        {
-            if (normalized == "AudioAi")
-            {
-                UpdateSettingsAudioDiagnostics();
-                RefreshSettingsCacheAndModelUi();
-            }
-            else if (normalized == "Storage")
-            {
-                RefreshSettingsCacheAndModelUi();
-            }
-            else if (normalized == "About")
-            {
-                RefreshUpdateSettingsUi();
-            }
-        }
-    }
-
-    private static void ResetSettingsTabPanelVisual(FrameworkElement panel)
-    {
-        ElementCompositionPreview.SetIsTranslationEnabled(panel, true);
-        var visual = ElementCompositionPreview.GetElementVisual(panel);
-        visual.StopAnimation("Translation.X");
-        visual.StopAnimation("Opacity");
-        visual.Properties.InsertVector3("Translation", Vector3.Zero);
-        visual.Opacity = 1f;
-    }
-
-    private void AnimateSettingsTabPanel(FrameworkElement panel, int direction)
-    {
-        int revision = ++settingsTabTransitionRevision;
-        ElementCompositionPreview.SetIsTranslationEnabled(panel, true);
-        var visual = ElementCompositionPreview.GetElementVisual(panel);
-        visual.StopAnimation("Translation.X");
-        visual.StopAnimation("Opacity");
-        visual.Properties.InsertVector3("Translation", new Vector3(direction * SettingsTabSlideDistance, 0f, 0f));
-        visual.Opacity = 0f;
-
-        var compositor = visual.Compositor;
-        var easing = compositor.CreateCubicBezierEasingFunction(new Vector2(0.1f, 0.9f), new Vector2(0.2f, 1.0f));
-
-        var slide = compositor.CreateScalarKeyFrameAnimation();
-        slide.InsertKeyFrame(0, direction * SettingsTabSlideDistance);
-        slide.InsertKeyFrame(1, 0f, easing);
-        slide.Duration = TimeSpan.FromMilliseconds(140);
-
-        var fade = compositor.CreateScalarKeyFrameAnimation();
-        fade.InsertKeyFrame(0, 0f);
-        fade.InsertKeyFrame(1, 1f, easing);
-        fade.Duration = TimeSpan.FromMilliseconds(140);
-
-        var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-        visual.StartAnimation("Translation.X", slide);
-        visual.StartAnimation("Opacity", fade);
-        void OnCompleted(object? _, CompositionBatchCompletedEventArgs __)
-        {
-            batch.Completed -= OnCompleted;
-            batch.Dispose();
-            if (closed || revision != settingsTabTransitionRevision) return;
-            visual.StopAnimation("Translation.X");
-            visual.StopAnimation("Opacity");
-            visual.Properties.InsertVector3("Translation", Vector3.Zero);
-            visual.Opacity = 1f;
-        }
-        batch.Completed += OnCompleted;
-        batch.End();
     }
 }
