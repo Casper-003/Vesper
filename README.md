@@ -1,8 +1,80 @@
-# Vesper
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="src/Vesper.App/Assets/VesperLogo.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/vesper-logo-light.svg">
+    <img alt="Vesper Logo" src="docs/assets/readme/vesper-logo-light.svg" width="96">
+  </picture>
 
-面向 Windows 的家庭 KTV 软件，采用 C#、.NET、WinUI 3、MVVM 与 Fluent。首版以本地曲库为基础，完成找歌、排队与演唱；后续手机点歌采用局域网网页。
+  <h1>Vesper</h1>
 
-当前已发布 `v0.1.1-beta.1`（完成核心本地闭环与 KTV 音频能力）：真 Mica 无外框壳、首页 `0.382` 大横栏与上划落位 `16:9` 演唱入口、左括号式右侧双栏、全站零阻断切页与缩略图缓存、曲库/收藏/搜索/详情/艺人专辑页、详情内嵌预览、本地视频与 `folia-major` 全屏歌词舞台、全屏统一右侧抽屉、统一 float32 混音与 WASAPI 共享低延迟/独占混音、实时人声混响与防啸叫保护，以及 DirectML 离线 AI 伴奏分离与三档导唱。后续体验增强与 Phase 5 / MSIX 上架路线详见 [开发计划](docs/开发计划.md)。
+  <p>面向 Windows 的本地家庭 KTV 软件 —— 本地找歌 · 智能排播 · 离线 AI 伴奏 · 全屏真好唱</p>
+
+  <p>
+    <a href="https://github.com/Casper-003/Vesper/releases/latest">
+      <img alt="Latest Release" src="https://img.shields.io/github/v/release/Casper-003/Vesper?label=Release&color=7c4dff">
+    </a>
+    <img alt="Platform" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20(x64%20%7C%20ARM64)-0078D4">
+    <img alt="Stack" src="https://img.shields.io/badge/.NET%2010-WinUI%203%20%C2%B7%20Fluent-512BD4">
+    <a href="LICENSE">
+      <img alt="License" src="https://img.shields.io/badge/License-AGPL--3.0-2e7d32">
+    </a>
+  </p>
+
+  <p>
+    <a href="#功能亮点">功能亮点</a> ·
+    <a href="#界面预览">界面预览</a> ·
+    <a href="#下载与快速上手">下载与快速上手</a> ·
+    <a href="#文档入口">文档入口</a> ·
+    <a href="#开始开发">开始开发</a> ·
+    <a href="#许可证与源码">许可证与源码</a>
+  </p>
+</div>
+
+![Vesper 首页主界面：WinUI 3 Mica 无外框壳、调音控台与右侧点歌队列](docs/assets/readme/01-home-stage.png)
+
+> 当前最新便携版为 **`v0.1.4`**（基于 C# / .NET 10 / WinUI 3 / MVVM / Fluent），已打通本地曲库、智能排播、DirectML 离线 AI 伴奏分离、Folia 全屏歌词舞台与低延迟混音闭环；后续 `0.2.0` 微软商店上架及局域网手机点歌规划详见 [开发计划](docs/开发计划.md)，隐私说明见 [PRIVACY.md](PRIVACY.md)。
+
+## 功能亮点
+
+- **本地曲库与极速找歌**：导入本地音频与视频目录，自动整理歌手、专辑与封面（支持同专辑共享与离线模式），内置拼音与首字母毫秒级检索、收藏管理及详情内嵌试听预览。
+- **智能排播与离线 AI 伴奏分离**：右侧点歌队列支持排序、插播与一键预分离，实时呈现行内分离进度与就绪状态；通过独立进程 DirectML GPU 离线模型生成高质量伴奏（如 KTV 留和声模型），无需上传音频。
+- **Folia 全屏流体歌词舞台**：集成 `folia-major` 全屏视觉舞台，背景随专辑封面色彩实时流动，支持逐字/逐行歌词高亮、本地 MV 视频播放与全屏统一右侧抽屉。
+- **低延迟 KTV 实时调音**：统一 float32 混音管线与 WASAPI 共享低延迟/独占模式，开唱中随时切换 **纯伴奏 / 弱导唱 / 原唱** 与声道，支持伴奏升降调与按曲记忆、实时耳返、多档人声混响（轻柔 / KTV / 剧场）及防啸叫保护。
+- **原生 Windows 11 体验**：真 Mica 无外框设计，后台分离与扫描任务不阻塞前台交互；便携版支持应用内检查更新与差量原地覆盖升级。
+
+## 界面预览
+
+### 全屏流体歌词舞台
+
+随专辑封面色彩流动的沉浸式全屏舞台，配合逐字高亮歌词与轻量底部播控条，让客厅电视或桌面显示器瞬间变身 KTV。
+
+![Vesper 全屏 Folia 逐字歌词舞台](docs/assets/readme/02-singing-lyrics.webp)
+
+### 全屏实时调音与控制抽屉
+
+演唱过程中随时唤出右侧抽屉，一站式调整原/伴唱与导唱比例、声道、伴奏升降调、人声/伴奏音量、耳返防啸叫与多档人声混响，亦可直接切换待播队列与歌词效果。
+
+![Vesper 全屏右侧调音抽屉](docs/assets/readme/03-singing-mixer-drawer.webp)
+
+### 本地曲库搜索与快速点歌
+
+聚合展示匹配的艺人、专辑与曲目，一键收藏或加入右侧点歌队列，让找歌与点歌一气呵成。
+
+![Vesper 本地搜索与快速点歌界面](docs/assets/readme/04-search-library.png)
+
+## 下载与快速上手
+
+1. 前往 [GitHub Releases](https://github.com/Casper-003/Vesper/releases/latest) 下载对应架构的便携压缩包（`Vesper-v0.1.4-win-x64.zip` 或 `Vesper-v0.1.4-win-arm64.zip`，已自包含运行时，解压即用，无需单独安装 .NET）。
+2. 解压后运行 `Vesper.App.exe`，在「曲库」或「设置」中添加你的本地音乐/视频文件夹。
+3. 选歌加入右侧 `List` 队列，需要去人声时可点一键预分离，或直接点击首页右上角入口进入全屏开唱；后续可在设置页直接检查并原地更新便携版。
+
+**运行环境要求**
+
+- **系统**：Windows 10（1809 / 17763 及以上）或 Windows 11（推荐 Windows 11 以获得完整 Mica 视觉效果），支持 `x64` 与 `ARM64`。
+- **AI 伴奏分离**：支持 DirectX 12 / DirectML 的显卡；首次使用时在设置页按需下载伴奏模型，也支持手动关联已有本地伴奏文件。
+- **音频设备**：兼容常见麦克风与音箱/耳机（外放开麦时建议在调音区开启「防啸叫保护」）。
+
+---
 
 ## 文档入口
 
