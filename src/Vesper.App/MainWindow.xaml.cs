@@ -470,6 +470,10 @@ public sealed partial class MainWindow : Window
         if (content is EntityDetailsView entity && entityId is not null) RefreshEntityDetails(entity, entityId, isAlbum);
         PrepareOverviewBackground(key, songId);
         content.Visibility = Visibility.Visible;
+        if (content is ScrollViewer settingsScroller && (key == "设置" || IsSettingsSubpageKey(key)))
+            UpdateSettingsPageWidth(settingsScroller, PageArea.ActualWidth);
+        else if (content is ModelManagerView modelManager)
+            modelManager.UpdateResponsiveWidth(PageArea.ActualWidth);
         if (songId is null) content.DataContext = viewModel;
         page.Content = content;
         pageOwners[key] = page;

@@ -576,22 +576,22 @@
             <primitives:ScrollBar x:Name="FavoriteScrollBar" Margin="1,0" Orientation="Vertical" IndicatorMode="None" IsTabStop="False" AutomationProperties.Name="收藏滚动条"/>
           </Grid>
         </Grid>
-        <ScrollViewer x:Name="AppearancePanel" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
-          <Grid Padding="36,24,36,36">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*" MaxWidth="960"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0" Spacing="0">
+        <ScrollViewer x:Name="AppearancePanel" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged" Visibility="Collapsed">
+          <Grid HorizontalAlignment="Stretch" Padding="0,24,0,36">
+            <StackPanel x:Name="AppearanceContentHost" HorizontalAlignment="Center" Spacing="0">
               <TextBlock Text="设置" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,18"/>
 
               <!-- Win11 设置顶部概览头 -->
-              <Grid Margin="0,0,0,22" ColumnSpacing="16">
+              <Grid x:Name="SettingsHeroGrid" Margin="0,0,0,22" ColumnSpacing="16" RowSpacing="12">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*"/>
                   <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
                   <Viewbox Width="44" Height="44" VerticalAlignment="Center">
                     <Canvas Width="256" Height="256">
                       <Path Fill="#FFF2C8" Data="M11,38 H29 V56 H11 Z M29,38 H47 V56 H29 Z M29,56 H47 V74 H29 Z M47,74 H65 V92 H47 Z M47,92 H65 V110 H47 Z M65,110 H83 V128 H65 Z M65,128 H83 V146 H65 Z M83,146 H101 V164 H83 Z M83,164 H101 V182 H83 Z M101,182 H119 V200 H101 Z"/>
@@ -608,7 +608,7 @@
                     <TextBlock x:Name="SettingsHeroVersionText" Text="读取中…" FontSize="12.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                   </StackPanel>
                 </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <StackPanel x:Name="SettingsHeroChips" Grid.Row="0" Grid.Column="1" HorizontalAlignment="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                   <Button x:Name="SettingsHeroAudioButton" Style="{StaticResource Win11HeroChipButtonStyle}" Tag="AudioAi" Click="OnSettingsNavCardClicked" AutomationProperties.Name="查看音频引擎设置">
                     <StackPanel Orientation="Horizontal" Spacing="10">
                       <FontIcon Glyph="&#xE767;" FontSize="18" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center"/>
@@ -733,13 +733,9 @@
         </ScrollViewer>
 
         <!-- 二级子页 1：常规与外观 -->
-        <ScrollViewer x:Name="SettingsGeneralPage" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
-          <Grid Padding="36,24,36,36">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*" MaxWidth="960"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0" Spacing="18">
+        <ScrollViewer x:Name="SettingsGeneralPage" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged" Visibility="Collapsed">
+          <Grid HorizontalAlignment="Stretch" Padding="0,24,0,36">
+            <StackPanel x:Name="SettingsGeneralContentHost" HorizontalAlignment="Center" Spacing="18">
               <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,2">
                 <Button Content="设置" Style="{StaticResource Win11BreadcrumbRootButtonStyle}" Click="OnSettingsBreadcrumbRootClicked"/>
                 <FontIcon Glyph="&#xE76C;" FontSize="14" VerticalAlignment="Center" Margin="0,4,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
@@ -811,13 +807,9 @@
         </ScrollViewer>
 
         <!-- 二级子页 2：曲库与网络 -->
-        <ScrollViewer x:Name="SettingsLibraryPage" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
-          <Grid Padding="36,24,36,36">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*" MaxWidth="960"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0" Spacing="18">
+        <ScrollViewer x:Name="SettingsLibraryPage" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged" Visibility="Collapsed">
+          <Grid HorizontalAlignment="Stretch" Padding="0,24,0,36">
+            <StackPanel x:Name="SettingsLibraryContentHost" HorizontalAlignment="Center" Spacing="18">
               <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,2">
                 <Button Content="设置" Style="{StaticResource Win11BreadcrumbRootButtonStyle}" Click="OnSettingsBreadcrumbRootClicked"/>
                 <FontIcon Glyph="&#xE76C;" FontSize="14" VerticalAlignment="Center" Margin="0,4,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
@@ -867,13 +859,9 @@
         </ScrollViewer>
 
         <!-- 二级子页 3：演唱与操控 -->
-        <ScrollViewer x:Name="SettingsSingingPage" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed" PreviewKeyDown="OnSettingsShortcutPreviewKeyDown">
-          <Grid Padding="36,24,36,36">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*" MaxWidth="960"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0" Spacing="18">
+        <ScrollViewer x:Name="SettingsSingingPage" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged" Visibility="Collapsed" PreviewKeyDown="OnSettingsShortcutPreviewKeyDown">
+          <Grid HorizontalAlignment="Stretch" Padding="0,24,0,36">
+            <StackPanel x:Name="SettingsSingingContentHost" HorizontalAlignment="Center" Spacing="18">
               <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,2">
                 <Button Content="设置" Style="{StaticResource Win11BreadcrumbRootButtonStyle}" Click="OnSettingsBreadcrumbRootClicked"/>
                 <FontIcon Glyph="&#xE76C;" FontSize="14" VerticalAlignment="Center" Margin="0,4,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
@@ -969,13 +957,9 @@
         </ScrollViewer>
 
         <!-- 二级子页 4：音频与 AI 伴奏 -->
-        <ScrollViewer x:Name="SettingsAudioAiPage" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
-          <Grid Padding="36,24,36,36">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*" MaxWidth="960"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0" Spacing="18">
+        <ScrollViewer x:Name="SettingsAudioAiPage" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged" Visibility="Collapsed">
+          <Grid HorizontalAlignment="Stretch" Padding="0,24,0,36">
+            <StackPanel x:Name="SettingsAudioAiContentHost" HorizontalAlignment="Center" Spacing="18">
               <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,2">
                 <Button Content="设置" Style="{StaticResource Win11BreadcrumbRootButtonStyle}" Click="OnSettingsBreadcrumbRootClicked"/>
                 <FontIcon Glyph="&#xE76C;" FontSize="14" VerticalAlignment="Center" Margin="0,4,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
@@ -1081,13 +1065,9 @@
         </ScrollViewer>
 
         <!-- 二级子页 5：存储与缓存 -->
-        <ScrollViewer x:Name="SettingsStoragePage" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
-          <Grid Padding="36,24,36,36">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*" MaxWidth="960"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0" Spacing="18">
+        <ScrollViewer x:Name="SettingsStoragePage" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged" Visibility="Collapsed">
+          <Grid HorizontalAlignment="Stretch" Padding="0,24,0,36">
+            <StackPanel x:Name="SettingsStorageContentHost" HorizontalAlignment="Center" Spacing="18">
               <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,2">
                 <Button Content="设置" Style="{StaticResource Win11BreadcrumbRootButtonStyle}" Click="OnSettingsBreadcrumbRootClicked"/>
                 <FontIcon Glyph="&#xE76C;" FontSize="14" VerticalAlignment="Center" Margin="0,4,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
@@ -1162,13 +1142,9 @@
         </ScrollViewer>
 
         <!-- 二级子页 6：更新与关于 -->
-        <ScrollViewer x:Name="SettingsAboutPage" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
-          <Grid Padding="36,24,36,36">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*" MaxWidth="960"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0" Spacing="18">
+        <ScrollViewer x:Name="SettingsAboutPage" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged" Visibility="Collapsed">
+          <Grid HorizontalAlignment="Stretch" Padding="0,24,0,36">
+            <StackPanel x:Name="SettingsAboutContentHost" HorizontalAlignment="Center" Spacing="18">
               <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,2">
                 <Button Content="设置" Style="{StaticResource Win11BreadcrumbRootButtonStyle}" Click="OnSettingsBreadcrumbRootClicked"/>
                 <FontIcon Glyph="&#xE76C;" FontSize="14" VerticalAlignment="Center" Margin="0,4,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>

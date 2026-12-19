@@ -9,13 +9,16 @@
   <ScrollViewer
       x:Name="ModelManagerScroll"
       VerticalScrollBarVisibility="Auto"
-      HorizontalScrollBarVisibility="Disabled">
-    <StackPanel
-        x:Name="ModelManagerRoot"
-        Padding="28,24,28,36"
-        Spacing="16"
-        MaxWidth="780"
-        HorizontalAlignment="Left">
+      HorizontalScrollMode="Disabled"
+      HorizontalScrollBarVisibility="Disabled"
+      HorizontalContentAlignment="Stretch"
+      Loaded="OnModelManagerScrollLoaded"
+      SizeChanged="OnModelManagerScrollSizeChanged">
+    <Grid HorizontalAlignment="Stretch" Padding="0,24,0,36">
+      <StackPanel
+          x:Name="ModelManagerRoot"
+          Spacing="16"
+          HorizontalAlignment="Center">
 
       <!-- 页头 -->
       <Grid ColumnSpacing="16">
@@ -92,6 +95,7 @@
           TextWrapping="Wrap"
           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
           Margin="0,4,0,0"/>
-    </StackPanel>
+      </StackPanel>
+    </Grid>
   </ScrollViewer>
 </UserControl>
