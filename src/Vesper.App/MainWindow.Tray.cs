@@ -16,6 +16,8 @@ public sealed partial class MainWindow
     private const uint WmRButtonUp = 0x0205u;
     private const uint WmContextMenu = 0x007Bu;
     private const uint WmNull = 0x0000u;
+    private const uint WmNcMouseMove = 0x00A0u;
+    private const nuint HtNowhere = 0u;
 
     private const uint NimAdd = 0x00000000u;
     private const uint NimModify = 0x00000001u;
@@ -217,10 +219,20 @@ public sealed partial class MainWindow
         UpdateSingingPreviewFluidActive();
     }
 
+    private void ClearCaptionButtonHoverState()
+    {
+        nint hwnd = trayHwnd != 0 ? trayHwnd : Win32Interop.GetWindowFromWindowId(AppWindow.Id);
+        if (hwnd == 0 || !IsWindow(hwnd)) return;
+        GetCursorPos(out var cursor);
+        nint lParam = unchecked((nint)(((cursor.Y & 0xFFFF) << 16) | (cursor.X & 0xFFFF)));
+        SendMessageW(hwnd, WmNcMouseMove, HtNowhere, lParam);
+    }
+
     private void RestoreFromTray()
     {
         if (closed) return;
         windowHiddenToTray = false;
+        ClearCaptionButtonHoverState();
         AppWindow.Show();
         if (trayHwnd != 0)
         {
@@ -379,4 +391,7 @@ public sealed partial class MainWindow
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool PostMessageW(nint hWnd, uint Msg, nuint wParam, nint lParam);
+
+    [DllImport("user32.dll")]
+    private static extern nint SendMessageW(nint hWnd, uint Msg, nuint wParam, nint lParam);
 }
