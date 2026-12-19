@@ -4,8 +4,20 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <PitchNativeRid Condition="'$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)' == 'Arm64'">win-arm64</PitchNativeRid>
+    <PitchNativeRid Condition="'$(PitchNativeRid)' == ''">win-x64</PitchNativeRid>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../../src/Vesper.Core/Vesper.Core.csproj" /></ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\local-data\native-pitch\$(PitchNativeRid)\vesper_pitch.dll"
+          Link="vesper_pitch.dll"
+          CopyToOutputDirectory="PreserveNewest"
+          Condition="Exists('..\..\local-data\native-pitch\$(PitchNativeRid)\vesper_pitch.dll')" />
+  </ItemGroup>
+  <Target Name="EnsurePitchNativeBinary" BeforeTargets="BeforeBuild">
+    <Error Condition="'$(SkipPitchNativeCheck)' != 'true' and !Exists('..\..\local-data\native-pitch\$(PitchNativeRid)\vesper_pitch.dll')"
+           Text="Missing native Signalsmith Stretch DLL for $(PitchNativeRid). Run: powershell -ExecutionPolicy Bypass -File scripts/build-pitch-native.ps1 -Architectures x64,arm64 (or download the 'vesper-pitch-native' CI artifact into local-data/native-pitch)." />
+  </Target>
   <ItemGroup>
     <Compile Include="../../src/Vesper.App/MainViewModel.cs" Link="App/MainViewModel.cs" />
     <Compile Include="../../src/Vesper.App/MainViewModel.Details.cs" Link="App/MainViewModel.Details.cs" />

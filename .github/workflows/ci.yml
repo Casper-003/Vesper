@@ -42,6 +42,17 @@ jobs:
         shell: pwsh
         run: pwsh -File scripts/fetch-ffmpeg.ps1 -Architectures x64,arm64
 
+      - name: Build native Signalsmith Stretch pitch-shift DLLs (x64 + arm64)
+        shell: pwsh
+        run: pwsh -File scripts/build-pitch-native.ps1 -Architectures x64,arm64
+
+      - name: Upload native Signalsmith Stretch DLLs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vesper-pitch-native
+          path: local-data/native-pitch
+          retention-days: 30
+
       - name: Build and run Vesper.Core.Checks (Core + Monitoring DSP)
         shell: pwsh
         run: |

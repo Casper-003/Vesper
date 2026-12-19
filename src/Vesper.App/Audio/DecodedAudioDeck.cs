@@ -8,8 +8,10 @@ internal sealed class DecodedAudioDeck : IDisposable
 {
     private const int DecodeChunkFrames = 512;
     private const int CrossfadeMs = 80;
+    private const int PitchCrossfadeMs = 20;
     private const int RingBufferMs = 600;
     private const int StartupPrefillMs = 80;
+    private const int PitchActiveRingFillMs = 140;
 
     private readonly DispatcherQueue dispatcher;
     private readonly string primaryPath;
@@ -51,6 +53,19 @@ internal sealed class DecodedAudioDeck : IDisposable
     private long playedOutputFrames;
     private float currentAudioGain;
     private double pitchLatencySeconds;
+
+    // Worker-thread-only pitch streaming state (delay-aligned zero-dropout transitions).
+    private readonly FloatFrameQueue rawHistory = new(stride: 2);
+    private readonly FloatFrameQueue rawPendingStereo = new(stride: 2);
+    private readonly FloatFrameQueue rawPendingQuad = new(stride: 4);
+    private bool pitchPipelineActive;
+    private bool pitchNeedsPrime;
+    private bool pitchExiting;
+    private bool sourceEofReached;
+    private int pitchEnterCrossfadeTotal;
+    private int pitchEnterCrossfadeDone;
+    private int pitchExitCrossfadeTotal;
+    private int pitchExitCrossfadeDone;
 
     // Pending control requests processed by the deck worker thread.
     private volatile bool pendingSeek;
@@ -160,14 +175,14 @@ internal sealed class DecodedAudioDeck : IDisposable
         if (dualRingBuffer is { } drb)
         {
             int target = GetPrefillTargetFrames(drb.CapacityFrames);
-            if (HasPendingControl() || (!decodeEof && drb.AvailableFrames < target))
+            if (HasPendingHardControl() || (!decodeEof && drb.AvailableFrames < target))
                 awaitingPrefill = true;
         }
         else
         {
             var rb = ringBuffer;
             int target = GetPrefillTargetFrames(rb.CapacityFrames);
-            if (HasPendingControl() || (!decodeEof && rb.AvailableFrames < target))
+            if (HasPendingHardControl() || (!decodeEof && rb.AvailableFrames < target))
                 awaitingPrefill = true;
         }
         playing = true;
@@ -240,6 +255,7 @@ internal sealed class DecodedAudioDeck : IDisposable
                         : Math.Max(64, outputSampleRate * 15 / 1000);
                     Volatile.Write(ref vocalMixRampFrames, ramp);
                     Volatile.Write(ref targetVocalMixGain, ModeToMixGain(newAccompanimentMode.Value));
+                    workerWake.Set();
                 }
                 return;
             }
@@ -281,6 +297,7 @@ internal sealed class DecodedAudioDeck : IDisposable
         workerWake.Set();
     }
 
+    // Hot-updates pitch shift without pausing, clearing buffers, or seeking decoders.
     public void SetKeyShift(int semitones)
     {
         if (disposed || !enablePitchShift) return;
@@ -290,7 +307,6 @@ internal sealed class DecodedAudioDeck : IDisposable
             if (keyShiftSemitones == clamped && !pendingKeyShiftChange) return;
             pendingSemitones = clamped;
             pendingKeyShiftChange = true;
-            awaitingPrefill = true;
         }
         workerWake.Set();
     }
@@ -336,7 +352,7 @@ internal sealed class DecodedAudioDeck : IDisposable
         if (awaitingPrefill)
         {
             int prefillTarget = GetPrefillTargetFrames(rb.CapacityFrames);
-            if (HasPendingControl() || (!decodeEof && rb.AvailableFrames < prefillTarget))
+            if (HasPendingHardControl() || (!decodeEof && rb.AvailableFrames < prefillTarget))
             {
                 stereoDestination.Clear();
                 workerWake.Set();
@@ -430,7 +446,7 @@ internal sealed class DecodedAudioDeck : IDisposable
         if (awaitingPrefill)
         {
             int prefillTarget = GetPrefillTargetFrames(drb.CapacityFrames);
-            if (HasPendingControl() || (!decodeEof && drb.AvailableFrames < prefillTarget))
+            if (HasPendingHardControl() || (!decodeEof && drb.AvailableFrames < prefillTarget))
             {
                 stereoDestination.Clear();
                 workerWake.Set();
@@ -500,34 +516,36 @@ internal sealed class DecodedAudioDeck : IDisposable
 
     private void WorkerLoop()
     {
-        float[] chunk = new float[DecodeChunkFrames * 2];
-        float[] instChunk = new float[DecodeChunkFrames * 2];
-        float[] quadIn = new float[DecodeChunkFrames * 4];
-        float[] quadOut = new float[DecodeChunkFrames * 8];
-        float[] pitchOut = new float[DecodeChunkFrames * 4];
-        float[] fadeOld = new float[9600 * 2];
-        float[] fadeNew = new float[9600 * 2];
+        var scratch = new WorkerScratch(DecodeChunkFrames);
 
         try
         {
             while (!stopEvent.IsSet)
             {
-                ProcessControlRequests(fadeOld, fadeNew);
+                ProcessControlRequests(scratch);
 
-                int freeFrames = dualRingBuffer is { } activeDual
-                    ? activeDual.FreeFrames
+                int availableFrames = dualRingBuffer is { } activeDual
+                    ? activeDual.AvailableFrames
+                    : ringBuffer.AvailableFrames;
+                int freeFrames = dualRingBuffer is { } activeDualFree
+                    ? activeDualFree.FreeFrames
                     : ringBuffer.FreeFrames;
+                int capacityFrames = dualRingBuffer is { } activeDualCap
+                    ? activeDualCap.CapacityFrames
+                    : ringBuffer.CapacityFrames;
+                int fillTargetFrames = GetWorkerFillTargetFrames(capacityFrames);
 
-                if (decodeEof || freeFrames < DecodeChunkFrames)
+                bool throttled = enablePitchShift && !awaitingPrefill && availableFrames >= fillTargetFrames;
+                if (decodeEof || freeFrames < DecodeChunkFrames || throttled)
                 {
                     Interlocked.Exchange(ref workerWaiting, 1);
                     try
                     {
-                        freeFrames = dualRingBuffer is { } recheckDual
-                            ? recheckDual.FreeFrames
-                            : ringBuffer.FreeFrames;
-                        if (decodeEof || freeFrames < DecodeChunkFrames)
-                            WaitHandle.WaitAny([stopEvent.WaitHandle, workerWake], 25);
+                        if (!HasPendingControl())
+                        {
+                            int waitMs = decodeEof ? 25 : throttled ? 10 : 25;
+                            WaitHandle.WaitAny([stopEvent.WaitHandle, workerWake], waitMs);
+                        }
                     }
                     finally
                     {
@@ -536,90 +554,28 @@ internal sealed class DecodedAudioDeck : IDisposable
                     continue;
                 }
 
-                if (useAiBlendActive && aiBlendDecoder is not null)
+                // Hot-update formant compensation strength when switching Original / GuideVocal25 / Instrumental while pitch-shifted.
+                if (pitchPipelineActive && !pitchExiting && keyShiftSemitones != 0)
                 {
-                    int origRead = primaryDecoder.ReadStereoFrames(chunk.AsSpan(0, DecodeChunkFrames * 2));
-                    int instRead = aiBlendDecoder.ReadStereoFrames(instChunk.AsSpan(0, DecodeChunkFrames * 2));
-                    int maxRead = Math.Max(origRead, instRead);
+                    float desiredFormant = ComputeFormantStrength(accompanimentMode);
+                    if (MathF.Abs(pitchShift.FormantCompensationStrength - desiredFormant) > 1e-4f)
+                        pitchShift.SetPitchAndFormant(keyShiftSemitones, desiredFormant);
+                }
 
-                    if (maxRead > 0)
-                    {
-                        if (origRead < maxRead)
-                            chunk.AsSpan(origRead * 2, (maxRead - origRead) * 2).Clear();
-                        if (instRead < maxRead)
-                            instChunk.AsSpan(instRead * 2, (maxRead - instRead) * 2).Clear();
-
-                        for (int i = 0; i < maxRead; i++)
-                        {
-                            int s = i * 2;
-                            int q = i * 4;
-                            quadIn[q] = chunk[s];
-                            quadIn[q + 1] = chunk[s + 1];
-                            quadIn[q + 2] = instChunk[s];
-                            quadIn[q + 3] = instChunk[s + 1];
-                        }
-
-                        ReadOnlySpan<float> readyQuad;
-                        int readyFrames;
-                        if (outputSampleRate == MdxStftProcessor.TargetSampleRate || blendResampler is null)
-                        {
-                            readyQuad = quadIn.AsSpan(0, maxRead * 4);
-                            readyFrames = maxRead;
-                        }
-                        else
-                        {
-                            int neededOut = (int)Math.Ceiling(maxRead * (double)outputSampleRate / MdxStftProcessor.TargetSampleRate) + 64;
-                            if (quadOut.Length < neededOut * 4)
-                                quadOut = new float[neededOut * 4];
-                            readyFrames = blendResampler.Convert(quadIn.AsSpan(0, maxRead * 4), maxRead, quadOut);
-                            readyQuad = quadOut.AsSpan(0, readyFrames * 4);
-                        }
-
-                        if (readyFrames > 0)
-                            EmitDualBlendFrames(readyQuad, readyFrames, chunk, pitchOut);
-                    }
-                    else
-                    {
-                        if (blendResampler is not null && !HasPendingControl())
-                        {
-                            int flushed = blendResampler.Flush(quadOut);
-                            if (flushed > 0)
-                                EmitDualBlendFrames(quadOut.AsSpan(0, flushed * 4), flushed, chunk, pitchOut);
-                        }
-                        if (!pitchShift.IsBypassed && !HasPendingControl())
-                        {
-                            pitchShift.Flush();
-                            DrainPitchShift(pitchOut);
-                        }
-                        if (!HasPendingControl()) decodeEof = true;
-                    }
+                if (pitchPipelineActive && pitchNeedsPrime)
+                {
+                    PrimePitchLookahead(scratch);
+                    pitchNeedsPrime = false;
                     continue;
                 }
 
-                int read = ReadFromActiveSource(chunk.AsSpan(0, DecodeChunkFrames * 2));
-                if (read > 0)
+                if (useAiBlendActive && aiBlendDecoder is not null)
                 {
-                    if (!useExternalActive && channelMode != StereoChannelMode.Stereo)
-                        StereoChannelProcessor.ProcessInPlace(chunk.AsSpan(0, read * 2), channelMode);
-
-                    if (pitchShift.IsBypassed)
-                    {
-                        WriteToRingBufferWait(chunk.AsSpan(0, read * 2));
-                    }
-                    else
-                    {
-                        pitchShift.PutStereoFrames(chunk, read);
-                        DrainPitchShift(pitchOut);
-                    }
+                    ProcessAiBlendStep(scratch);
                 }
                 else
                 {
-                    if (!pitchShift.IsBypassed && !HasPendingControl())
-                    {
-                        pitchShift.Flush();
-                        DrainPitchShift(pitchOut);
-                    }
-                    if (!HasPendingControl()) decodeEof = true;
+                    ProcessSingleSourceStep(scratch);
                 }
             }
         }
@@ -635,18 +591,423 @@ internal sealed class DecodedAudioDeck : IDisposable
         }
     }
 
-    private void EmitDualBlendFrames(ReadOnlySpan<float> quad, int frames, float[] stereoScratch, float[] pitchOut)
+    private void ProcessAiBlendStep(WorkerScratch scratch)
     {
-        if (pitchShift.IsBypassed && dualRingBuffer is { } drb)
+        if (pitchPipelineActive)
         {
-            WriteToDualRingBufferWait(drb, quad[..(frames * 4)]);
+            int readyFrames;
+            if (sourceEofReached)
+            {
+                if (rawPendingStereo.Count == 0)
+                {
+                    if (!HasPendingHardControl()) decodeEof = true;
+                    return;
+                }
+                readyFrames = Math.Min(DecodeChunkFrames, rawPendingStereo.Count);
+                scratch.EnsureStereo(readyFrames);
+                scratch.EnsureQuad(readyFrames);
+                scratch.Chunk.AsSpan(0, readyFrames * 2).Clear();
+                scratch.QuadOut.AsSpan(0, readyFrames * 4).Clear();
+                EmitPitchPipelineChunk(scratch, readyFrames, isAiBlend: true, isZeroPad: true);
+                return;
+            }
+
+            readyFrames = DecodeAiBlendQuad(scratch, DecodeChunkFrames, out bool hitEof);
+            if (hitEof) sourceEofReached = true;
+            if (readyFrames > 0)
+            {
+                scratch.EnsureStereo(readyFrames);
+                MixQuadToStereo(scratch.QuadOut.AsSpan(0, readyFrames * 4), scratch.Chunk.AsSpan(0, readyFrames * 2), readyFrames);
+                EmitPitchPipelineChunk(scratch, readyFrames, isAiBlend: true, isZeroPad: false);
+            }
+            else if (rawPendingStereo.Count > 0)
+            {
+                int drainFrames = Math.Min(DecodeChunkFrames, rawPendingStereo.Count);
+                scratch.EnsureStereo(drainFrames);
+                scratch.EnsureQuad(drainFrames);
+                scratch.Chunk.AsSpan(0, drainFrames * 2).Clear();
+                scratch.QuadOut.AsSpan(0, drainFrames * 4).Clear();
+                EmitPitchPipelineChunk(scratch, drainFrames, isAiBlend: true, isZeroPad: true);
+            }
+            else if (!HasPendingHardControl())
+            {
+                decodeEof = true;
+            }
             return;
         }
 
-        // Key-shifted AI blend mixes before SoundTouch so Original & Instrumental never drift apart in WSOLA.
-        if (stereoScratch.Length < frames * 2)
-            stereoScratch = new float[frames * 2];
+        int bypassFrames = DecodeAiBlendQuad(scratch, DecodeChunkFrames, out bool eof);
+        if (bypassFrames > 0)
+        {
+            if (enablePitchShift)
+            {
+                scratch.EnsureStereo(bypassFrames);
+                MixQuadToStereo(scratch.QuadOut.AsSpan(0, bypassFrames * 4), scratch.Chunk.AsSpan(0, bypassFrames * 2), bypassFrames);
+                RecordRawHistory(scratch.Chunk.AsSpan(0, bypassFrames * 2), bypassFrames);
+            }
+            if (dualRingBuffer is { } drb)
+                WriteToDualRingBufferWait(drb, scratch.QuadOut.AsSpan(0, bypassFrames * 4));
+            else
+            {
+                scratch.EnsureStereo(bypassFrames);
+                MixQuadToStereo(scratch.QuadOut.AsSpan(0, bypassFrames * 4), scratch.Chunk.AsSpan(0, bypassFrames * 2), bypassFrames);
+                WriteToRingBufferWait(scratch.Chunk.AsSpan(0, bypassFrames * 2));
+            }
+        }
+        else if (eof && !HasPendingHardControl())
+        {
+            decodeEof = true;
+        }
+    }
 
+    private void ProcessSingleSourceStep(WorkerScratch scratch)
+    {
+        if (pitchPipelineActive)
+        {
+            if (sourceEofReached)
+            {
+                if (rawPendingStereo.Count == 0)
+                {
+                    if (!HasPendingHardControl()) decodeEof = true;
+                    return;
+                }
+                int drainFrames = Math.Min(DecodeChunkFrames, rawPendingStereo.Count);
+                scratch.EnsureStereo(drainFrames);
+                scratch.Chunk.AsSpan(0, drainFrames * 2).Clear();
+                EmitPitchPipelineChunk(scratch, drainFrames, isAiBlend: false, isZeroPad: true);
+                return;
+            }
+
+            int read = ReadFromActiveSource(scratch.Chunk.AsSpan(0, DecodeChunkFrames * 2));
+            if (read > 0)
+            {
+                if (!useExternalActive && channelMode != StereoChannelMode.Stereo)
+                    StereoChannelProcessor.ProcessInPlace(scratch.Chunk.AsSpan(0, read * 2), channelMode);
+                EmitPitchPipelineChunk(scratch, read, isAiBlend: false, isZeroPad: false);
+            }
+            else
+            {
+                sourceEofReached = true;
+                if (rawPendingStereo.Count == 0 && !HasPendingHardControl())
+                    decodeEof = true;
+            }
+            return;
+        }
+
+        int rawRead = ReadFromActiveSource(scratch.Chunk.AsSpan(0, DecodeChunkFrames * 2));
+        if (rawRead > 0)
+        {
+            if (!useExternalActive && channelMode != StereoChannelMode.Stereo)
+                StereoChannelProcessor.ProcessInPlace(scratch.Chunk.AsSpan(0, rawRead * 2), channelMode);
+            if (enablePitchShift)
+                RecordRawHistory(scratch.Chunk.AsSpan(0, rawRead * 2), rawRead);
+            WriteToRingBufferWait(scratch.Chunk.AsSpan(0, rawRead * 2));
+        }
+        else if (!HasPendingHardControl())
+        {
+            decodeEof = true;
+        }
+    }
+
+    private void EmitPitchPipelineChunk(WorkerScratch scratch, int frames, bool isAiBlend, bool isZeroPad)
+    {
+        scratch.EnsureStereo(frames);
+        scratch.EnsurePitchOut(frames);
+        scratch.EnsureRawPop(frames);
+
+        if (!isZeroPad)
+        {
+            rawPendingStereo.Enqueue(scratch.Chunk.AsSpan(0, frames * 2), frames);
+            if (isAiBlend)
+                rawPendingQuad.Enqueue(scratch.QuadOut.AsSpan(0, frames * 4), frames);
+        }
+
+        int processed = pitchShift.ProcessStereoFrames(
+            scratch.Chunk.AsSpan(0, frames * 2),
+            scratch.PitchOut.AsSpan(0, frames * 2),
+            frames);
+        if (processed <= 0) return;
+
+        int rawCount = rawPendingStereo.Dequeue(scratch.RawPop.AsSpan(0, processed * 2), processed);
+        int rawQuadCount = 0;
+        if (isAiBlend)
+        {
+            scratch.EnsureRawQuadPop(processed);
+            rawQuadCount = rawPendingQuad.Dequeue(scratch.RawQuadPop.AsSpan(0, processed * 4), processed);
+        }
+
+        if (rawCount < processed)
+            scratch.RawPop.AsSpan(rawCount * 2, (processed - rawCount) * 2).Clear();
+
+        if (pitchEnterCrossfadeDone < pitchEnterCrossfadeTotal)
+        {
+            for (int i = 0; i < processed; i++)
+            {
+                if (pitchEnterCrossfadeDone < pitchEnterCrossfadeTotal)
+                {
+                    pitchEnterCrossfadeDone++;
+                    float alpha = (float)pitchEnterCrossfadeDone / pitchEnterCrossfadeTotal;
+                    float inv = 1f - alpha;
+                    int idx = i * 2;
+                    scratch.PitchOut[idx] = scratch.RawPop[idx] * inv + scratch.PitchOut[idx] * alpha;
+                    scratch.PitchOut[idx + 1] = scratch.RawPop[idx + 1] * inv + scratch.PitchOut[idx + 1] * alpha;
+                }
+            }
+        }
+        else if (pitchExiting)
+        {
+            int emitFrames = 0;
+            bool completedExit = false;
+            for (int i = 0; i < processed; i++)
+            {
+                if (pitchExitCrossfadeDone < pitchExitCrossfadeTotal)
+                {
+                    pitchExitCrossfadeDone++;
+                    float alpha = (float)pitchExitCrossfadeDone / pitchExitCrossfadeTotal;
+                    float inv = 1f - alpha;
+                    int idx = i * 2;
+                    scratch.PitchOut[idx] = scratch.PitchOut[idx] * inv + scratch.RawPop[idx] * alpha;
+                    scratch.PitchOut[idx + 1] = scratch.PitchOut[idx + 1] * inv + scratch.RawPop[idx + 1] * alpha;
+                    emitFrames++;
+                    if (pitchExitCrossfadeDone >= pitchExitCrossfadeTotal)
+                    {
+                        completedExit = true;
+                        break;
+                    }
+                }
+            }
+
+            if (emitFrames > 0)
+            {
+                WriteStereoToLiveRing(scratch.PitchOut.AsSpan(0, emitFrames * 2), emitFrames, scratch, isAiBlend);
+            }
+
+            if (completedExit)
+            {
+                // Flush the remaining time-aligned raw tail from this chunk and from pending FIFO.
+                int remainder = processed - emitFrames;
+                if (remainder > 0)
+                {
+                    if (isAiBlend && dualRingBuffer is { } drb && rawQuadCount >= processed)
+                    {
+                        WriteToDualRingBufferWait(drb, scratch.RawQuadPop.AsSpan(emitFrames * 4, remainder * 4));
+                        RecordRawHistory(scratch.RawPop.AsSpan(emitFrames * 2, remainder * 2), remainder);
+                    }
+                    else
+                    {
+                        var tailSpan = scratch.RawPop.AsSpan(emitFrames * 2, remainder * 2);
+                        RecordRawHistory(tailSpan, remainder);
+                        WriteStereoToLiveRing(tailSpan, remainder, scratch, isAiBlend);
+                    }
+                }
+
+                FlushPendingRawBackToBypass(scratch, isAiBlend);
+                pitchPipelineActive = false;
+                pitchExiting = false;
+                pitchNeedsPrime = false;
+                pitchExitCrossfadeTotal = 0;
+                pitchExitCrossfadeDone = 0;
+                pitchEnterCrossfadeTotal = 0;
+                pitchEnterCrossfadeDone = 0;
+                pitchShift.SetPitchAndFormant(0, PitchShiftProcessor.InstrumentalFormantStrength);
+                if (isAiBlend)
+                    Volatile.Write(ref currentVocalMixGain, workerVocalMixGain);
+                if (sourceEofReached && !HasPendingHardControl())
+                    decodeEof = true;
+            }
+            return;
+        }
+
+        WriteStereoToLiveRing(scratch.PitchOut.AsSpan(0, processed * 2), processed, scratch, isAiBlend);
+    }
+
+    private void FlushPendingRawBackToBypass(WorkerScratch scratch, bool isAiBlend)
+    {
+        if (rawPendingStereo.Count == 0)
+        {
+            rawPendingQuad.Clear();
+            return;
+        }
+
+        while (rawPendingStereo.Count > 0 && !stopEvent.IsSet && !HasPendingHardControl())
+        {
+            int batch = Math.Min(DecodeChunkFrames, rawPendingStereo.Count);
+            scratch.EnsureRawPop(batch);
+            int popped = rawPendingStereo.Dequeue(scratch.RawPop.AsSpan(0, batch * 2), batch);
+            if (popped <= 0) break;
+
+            RecordRawHistory(scratch.RawPop.AsSpan(0, popped * 2), popped);
+
+            if (isAiBlend && dualRingBuffer is { } drb && rawPendingQuad.Count >= popped)
+            {
+                scratch.EnsureRawQuadPop(popped);
+                int qPopped = rawPendingQuad.Dequeue(scratch.RawQuadPop.AsSpan(0, popped * 4), popped);
+                if (qPopped > 0)
+                    WriteToDualRingBufferWait(drb, scratch.RawQuadPop.AsSpan(0, qPopped * 4));
+            }
+            else
+            {
+                WriteStereoToLiveRing(scratch.RawPop.AsSpan(0, popped * 2), popped, scratch, isAiBlend);
+            }
+        }
+
+        rawPendingStereo.Clear();
+        rawPendingQuad.Clear();
+    }
+
+    private void WriteStereoToLiveRing(ReadOnlySpan<float> interleavedStereo, int frames, WorkerScratch scratch, bool isAiBlend)
+    {
+        if (isAiBlend && dualRingBuffer is { } drb)
+        {
+            scratch.EnsureQuadOut(frames);
+            for (int i = 0; i < frames; i++)
+            {
+                int s = i * 2;
+                int q = i * 4;
+                float l = interleavedStereo[s];
+                float r = interleavedStereo[s + 1];
+                scratch.QuadOut[q] = l;
+                scratch.QuadOut[q + 1] = r;
+                scratch.QuadOut[q + 2] = l;
+                scratch.QuadOut[q + 3] = r;
+            }
+            WriteToDualRingBufferWait(drb, scratch.QuadOut.AsSpan(0, frames * 4));
+            return;
+        }
+
+        WriteToRingBufferWait(interleavedStereo[..(frames * 2)]);
+    }
+
+    private void WarmUpPitchFromHistory(WorkerScratch scratch)
+    {
+        int histFrames = rawHistory.Count;
+        if (histFrames <= 0) return;
+
+        scratch.EnsureRawPop(histFrames);
+        scratch.EnsurePitchOut(histFrames);
+        int read = rawHistory.Dequeue(scratch.RawPop.AsSpan(0, histFrames * 2), histFrames);
+        if (read > 0)
+            pitchShift.ProcessStereoFrames(scratch.RawPop.AsSpan(0, read * 2), scratch.PitchOut.AsSpan(0, read * 2), read);
+        rawHistory.Clear();
+    }
+
+    private void PrimePitchLookahead(WorkerScratch scratch)
+    {
+        int latency = pitchShift.TotalLatencyFrames;
+        rawPendingStereo.Clear();
+        rawPendingQuad.Clear();
+        if (latency <= 0) return;
+
+        int remaining = latency;
+        while (remaining > 0 && !stopEvent.IsSet && !HasPendingHardControl())
+        {
+            int batch = Math.Min(DecodeChunkFrames, remaining);
+            scratch.EnsureStereo(batch);
+            scratch.EnsurePitchOut(batch);
+
+            if (useAiBlendActive && aiBlendDecoder is not null)
+            {
+                scratch.EnsureQuadOut(batch);
+                bool hitEof = false;
+                int read = sourceEofReached ? 0 : DecodeAiBlendQuad(scratch, batch, out hitEof);
+                if (hitEof) sourceEofReached = true;
+                if (read > 0)
+                {
+                    MixQuadToStereo(scratch.QuadOut.AsSpan(0, read * 4), scratch.Chunk.AsSpan(0, read * 2), read);
+                }
+                if (read < batch)
+                {
+                    sourceEofReached = true;
+                    scratch.Chunk.AsSpan(read * 2, (batch - read) * 2).Clear();
+                    scratch.QuadOut.AsSpan(read * 4, (batch - read) * 4).Clear();
+                }
+
+                rawPendingStereo.Enqueue(scratch.Chunk.AsSpan(0, batch * 2), batch);
+                rawPendingQuad.Enqueue(scratch.QuadOut.AsSpan(0, batch * 4), batch);
+                pitchShift.ProcessStereoFrames(scratch.Chunk.AsSpan(0, batch * 2), scratch.PitchOut.AsSpan(0, batch * 2), batch);
+            }
+            else
+            {
+                int read = sourceEofReached ? 0 : ReadFromActiveSource(scratch.Chunk.AsSpan(0, batch * 2));
+                if (read > 0 && !useExternalActive && channelMode != StereoChannelMode.Stereo)
+                    StereoChannelProcessor.ProcessInPlace(scratch.Chunk.AsSpan(0, read * 2), channelMode);
+                if (read < batch)
+                {
+                    sourceEofReached = true;
+                    scratch.Chunk.AsSpan(read * 2, (batch - read) * 2).Clear();
+                }
+
+                rawPendingStereo.Enqueue(scratch.Chunk.AsSpan(0, batch * 2), batch);
+                pitchShift.ProcessStereoFrames(scratch.Chunk.AsSpan(0, batch * 2), scratch.PitchOut.AsSpan(0, batch * 2), batch);
+            }
+
+            remaining -= batch;
+        }
+    }
+
+    private int DecodeAiBlendQuad(WorkerScratch scratch, int maxFrames, out bool hitEof)
+    {
+        hitEof = false;
+        if (aiBlendDecoder is null)
+        {
+            hitEof = true;
+            return 0;
+        }
+
+        scratch.EnsureStereo(maxFrames);
+        scratch.EnsureInst(maxFrames);
+        scratch.EnsureQuadIn(maxFrames);
+
+        int origRead = primaryDecoder.ReadStereoFrames(scratch.Chunk.AsSpan(0, maxFrames * 2));
+        int instRead = aiBlendDecoder.ReadStereoFrames(scratch.InstChunk.AsSpan(0, maxFrames * 2));
+        int maxRead = Math.Max(origRead, instRead);
+
+        if (maxRead <= 0)
+        {
+            if (blendResampler is not null && !HasPendingHardControl())
+            {
+                int neededFlush = 4096;
+                scratch.EnsureQuadOut(neededFlush);
+                int flushed = blendResampler.Flush(scratch.QuadOut.AsSpan(0, neededFlush * 4));
+                if (flushed > 0)
+                {
+                    hitEof = true;
+                    return flushed;
+                }
+            }
+            hitEof = true;
+            return 0;
+        }
+
+        if (origRead < maxRead)
+            scratch.Chunk.AsSpan(origRead * 2, (maxRead - origRead) * 2).Clear();
+        if (instRead < maxRead)
+            scratch.InstChunk.AsSpan(instRead * 2, (maxRead - instRead) * 2).Clear();
+
+        for (int i = 0; i < maxRead; i++)
+        {
+            int s = i * 2;
+            int q = i * 4;
+            scratch.QuadIn[q] = scratch.Chunk[s];
+            scratch.QuadIn[q + 1] = scratch.Chunk[s + 1];
+            scratch.QuadIn[q + 2] = scratch.InstChunk[s];
+            scratch.QuadIn[q + 3] = scratch.InstChunk[s + 1];
+        }
+
+        if (outputSampleRate == MdxStftProcessor.TargetSampleRate || blendResampler is null)
+        {
+            scratch.EnsureQuadOut(maxRead);
+            scratch.QuadIn.AsSpan(0, maxRead * 4).CopyTo(scratch.QuadOut.AsSpan(0, maxRead * 4));
+            return maxRead;
+        }
+
+        int neededOut = (int)Math.Ceiling(maxRead * (double)outputSampleRate / MdxStftProcessor.TargetSampleRate) + 64;
+        scratch.EnsureQuadOut(neededOut);
+        return blendResampler.Convert(scratch.QuadIn.AsSpan(0, maxRead * 4), maxRead, scratch.QuadOut);
+    }
+
+    private void MixQuadToStereo(ReadOnlySpan<float> quad, Span<float> dstStereo, int frames)
+    {
         float targetMix = Volatile.Read(ref targetVocalMixGain);
         float mixStep = 1f / Math.Max(64, Volatile.Read(ref vocalMixRampFrames));
         float mix = workerVocalMixGain;
@@ -657,16 +1018,48 @@ internal sealed class DecodedAudioDeck : IDisposable
 
             int q = i * 4;
             float invMix = 1f - mix;
-            stereoScratch[i * 2] = quad[q] * mix + quad[q + 2] * invMix;
-            stereoScratch[i * 2 + 1] = quad[q + 1] * mix + quad[q + 3] * invMix;
+            dstStereo[i * 2] = quad[q] * mix + quad[q + 2] * invMix;
+            dstStereo[i * 2 + 1] = quad[q + 1] * mix + quad[q + 3] * invMix;
         }
         workerVocalMixGain = mix;
-
-        pitchShift.PutStereoFrames(stereoScratch, frames);
-        DrainPitchShift(pitchOut);
     }
 
-    private void ProcessControlRequests(float[] fadeOld, float[] fadeNew)
+    private void RecordRawHistory(ReadOnlySpan<float> interleavedStereo, int frames)
+    {
+        int maxFrames = pitchShift.TotalLatencyFrames;
+        if (maxFrames <= 0 || frames <= 0) return;
+        rawHistory.EnqueueCapped(interleavedStereo[..(frames * 2)], frames, maxFrames);
+    }
+
+    private void ResetPitchStateForHardTransition()
+    {
+        rawHistory.Clear();
+        rawPendingStereo.Clear();
+        rawPendingQuad.Clear();
+        sourceEofReached = false;
+        pitchExiting = false;
+        pitchEnterCrossfadeTotal = 0;
+        pitchEnterCrossfadeDone = 0;
+        pitchExitCrossfadeTotal = 0;
+        pitchExitCrossfadeDone = 0;
+
+        pitchShift.Reset();
+        if (enablePitchShift && keyShiftSemitones != 0)
+        {
+            pitchShift.SetPitchAndFormant(keyShiftSemitones, ComputeFormantStrength(accompanimentMode));
+            pitchPipelineActive = true;
+            pitchNeedsPrime = true;
+        }
+        else
+        {
+            pitchShift.SetPitchAndFormant(0, PitchShiftProcessor.InstrumentalFormantStrength);
+            pitchPipelineActive = false;
+            pitchNeedsPrime = false;
+        }
+        UpdatePitchLatency();
+    }
+
+    private void ProcessControlRequests(WorkerScratch scratch)
     {
         bool doSeek = false;
         double seekTarget = 0;
@@ -722,7 +1115,7 @@ internal sealed class DecodedAudioDeck : IDisposable
                     blendResampler?.Dispose();
                     blendResampler = null;
                 }
-                dualRingBuffer = pitchShift.IsBypassed ? CreateDualRingBuffer(newRate) : null;
+                dualRingBuffer = CreateDualRingBuffer(newRate);
             }
             else
             {
@@ -730,10 +1123,10 @@ internal sealed class DecodedAudioDeck : IDisposable
                 externalDecoder?.UpdateOutputSampleRate(newRate);
                 dualRingBuffer = null;
             }
-            pitchShift.Configure(newRate, keyShiftSemitones);
-            UpdatePitchLatency();
+            pitchShift.Configure(newRate, keyShiftSemitones, ComputeFormantStrength(accompanimentMode));
             ringBuffer = CreateRingBuffer(newRate);
             SeekDecodersInternal(anchorPos);
+            ResetPitchStateForHardTransition();
             playing = wasPlaying;
         }
 
@@ -743,10 +1136,9 @@ internal sealed class DecodedAudioDeck : IDisposable
             playing = false;
             awaitingPrefill = true;
             ringBuffer = CreateRingBuffer(outputSampleRate);
-            dualRingBuffer = useAiBlendActive && pitchShift.IsBypassed ? CreateDualRingBuffer(outputSampleRate) : null;
-            pitchShift.Reset();
-            UpdatePitchLatency();
+            dualRingBuffer = useAiBlendActive ? CreateDualRingBuffer(outputSampleRate) : null;
             SeekDecodersInternal(seekTarget);
+            ResetPitchStateForHardTransition();
             playing = wasPlaying;
         }
 
@@ -757,7 +1149,7 @@ internal sealed class DecodedAudioDeck : IDisposable
             playing = false;
             awaitingPrefill = true;
             ringBuffer = CreateRingBuffer(outputSampleRate);
-            dualRingBuffer = pitchShift.IsBypassed ? CreateDualRingBuffer(outputSampleRate) : null;
+            dualRingBuffer = CreateDualRingBuffer(outputSampleRate);
             aiBlendDecoder?.Dispose();
             aiBlendDecoder = null;
             aiBlendPath = nextRebindPath;
@@ -765,8 +1157,7 @@ internal sealed class DecodedAudioDeck : IDisposable
             {
                 aiBlendDecoder = OpenAiDecoder(nextRebindPath);
                 SeekDecodersInternal(anchorPos);
-                pitchShift.Reset();
-                UpdatePitchLatency();
+                ResetPitchStateForHardTransition();
             }
             catch (Exception ex)
             {
@@ -776,6 +1167,7 @@ internal sealed class DecodedAudioDeck : IDisposable
                 dualRingBuffer = null;
                 primaryDecoder.UpdateOutputSampleRate(outputSampleRate);
                 SeekDecodersInternal(anchorPos);
+                ResetPitchStateForHardTransition();
                 string err = ex.Message;
                 dispatcher.TryEnqueue(() => { if (!disposed) Failed?.Invoke($"无法重绑定 AI 伴奏：{err}"); });
             }
@@ -784,37 +1176,98 @@ internal sealed class DecodedAudioDeck : IDisposable
 
         if (doSwitch)
         {
-            ApplySourceSwitch(nextTrack, nextChannel, nextAccomp, nextExternal, nextAiSynced, nextSlowFade, fadeOld, fadeNew);
+            ApplySourceSwitch(nextTrack, nextChannel, nextAccomp, nextExternal, nextAiSynced, nextSlowFade, scratch);
         }
 
-        if (doKeyShift)
+        if (doKeyShift && enablePitchShift)
         {
-            double anchorPos = Position.TotalSeconds;
-            bool wasPlaying = playing;
-            playing = false;
-            awaitingPrefill = true;
-            ringBuffer = CreateRingBuffer(outputSampleRate);
-            keyShiftSemitones = nextSemitones;
-            pitchShift.Configure(outputSampleRate, keyShiftSemitones);
-            UpdatePitchLatency();
-            if (useAiBlendActive)
-            {
-                float syncMix = Volatile.Read(ref targetVocalMixGain);
-                currentVocalMixGain = syncMix;
-                workerVocalMixGain = syncMix;
-                dualRingBuffer = pitchShift.IsBypassed ? CreateDualRingBuffer(outputSampleRate) : null;
-            }
-            else
-            {
-                dualRingBuffer = null;
-            }
-            SeekDecodersInternal(anchorPos);
-            playing = wasPlaying;
+            ApplyHotKeyShift(nextSemitones, scratch);
         }
+    }
+
+    private void ApplyHotKeyShift(int nextSemitones, WorkerScratch scratch)
+    {
+        if (nextSemitones == keyShiftSemitones && !pitchExiting)
+            return;
+
+        if (!pitchPipelineActive)
+        {
+            keyShiftSemitones = nextSemitones;
+            if (nextSemitones == 0 || decodeEof || pitchShift.TotalLatencyFrames <= 0)
+            {
+                UpdatePitchLatency();
+                return;
+            }
+
+            pitchShift.Reset();
+            pitchShift.SetPitchAndFormant(nextSemitones, ComputeFormantStrength(accompanimentMode));
+            workerVocalMixGain = Volatile.Read(ref targetVocalMixGain);
+            WarmUpPitchFromHistory(scratch);
+            PrimePitchLookahead(scratch);
+            pitchPipelineActive = true;
+            pitchNeedsPrime = false;
+            pitchExiting = false;
+            pitchEnterCrossfadeTotal = Math.Max(64, outputSampleRate * PitchCrossfadeMs / 1000);
+            pitchEnterCrossfadeDone = 0;
+            pitchExitCrossfadeTotal = 0;
+            pitchExitCrossfadeDone = 0;
+            UpdatePitchLatency();
+            return;
+        }
+
+        // Currently pitchPipelineActive == true.
+        if (nextSemitones != 0)
+        {
+            keyShiftSemitones = nextSemitones;
+            pitchShift.SetPitchAndFormant(nextSemitones, ComputeFormantStrength(accompanimentMode));
+            if (pitchExiting)
+            {
+                pitchExiting = false;
+                pitchExitCrossfadeTotal = 0;
+                pitchExitCrossfadeDone = 0;
+                pitchEnterCrossfadeTotal = Math.Max(64, outputSampleRate * PitchCrossfadeMs / 1000);
+                pitchEnterCrossfadeDone = 0;
+            }
+            UpdatePitchLatency();
+            return;
+        }
+
+        // Transitioning non-0 -> 0.
+        keyShiftSemitones = 0;
+        if (pitchNeedsPrime)
+        {
+            pitchPipelineActive = false;
+            pitchNeedsPrime = false;
+            pitchExiting = false;
+            rawPendingStereo.Clear();
+            rawPendingQuad.Clear();
+            pitchShift.SetPitchAndFormant(0, PitchShiftProcessor.InstrumentalFormantStrength);
+            UpdatePitchLatency();
+            return;
+        }
+
+        if (!pitchExiting)
+        {
+            int fadeFrames = Math.Max(64, outputSampleRate * PitchCrossfadeMs / 1000);
+            pitchExiting = true;
+            pitchEnterCrossfadeTotal = 0;
+            pitchEnterCrossfadeDone = 0;
+            pitchExitCrossfadeTotal = Math.Max(1, Math.Min(fadeFrames, Math.Max(1, rawPendingStereo.Count)));
+            pitchExitCrossfadeDone = 0;
+        }
+        UpdatePitchLatency();
     }
 
     private int GetPrefillTargetFrames(int bufferCapacityFrames) =>
         Math.Min(Math.Max(512, Volatile.Read(ref outputSampleRate) * StartupPrefillMs / 1000), Math.Max(512, bufferCapacityFrames / 2));
+
+    private int GetWorkerFillTargetFrames(int bufferCapacityFrames)
+    {
+        if (!enablePitchShift) return bufferCapacityFrames - DecodeChunkFrames;
+        int rate = Volatile.Read(ref outputSampleRate);
+        int target = Math.Max(StartupPrefillMs + 40, PitchActiveRingFillMs);
+        return Math.Min(Math.Max(1024, rate * target / 1000), Math.Max(1024, bufferCapacityFrames - DecodeChunkFrames));
+    }
 
     private static LockFreeStereoRingBuffer CreateRingBuffer(int sampleRate) =>
         new(Math.Max(8192, sampleRate * RingBufferMs / 1000));
@@ -827,6 +1280,13 @@ internal sealed class DecodedAudioDeck : IDisposable
         AccompanimentMode.Original => 1.0f,
         AccompanimentMode.GuideVocal25 => 0.25f,
         _ => 0.0f
+    };
+
+    private static float ComputeFormantStrength(AccompanimentMode mode) => mode switch
+    {
+        AccompanimentMode.Original => PitchShiftProcessor.OriginalFormantStrength,
+        AccompanimentMode.GuideVocal25 => PitchShiftProcessor.GuideVocalFormantStrength,
+        _ => PitchShiftProcessor.InstrumentalFormantStrength
     };
 
     private FfmpegAudioDecoder OpenAiDecoder(string path)
@@ -849,8 +1309,7 @@ internal sealed class DecodedAudioDeck : IDisposable
         string? nextExternal,
         bool nextAiSynced,
         bool nextSlowFade,
-        float[] fadeOld,
-        float[] fadeNew)
+        WorkerScratch scratch)
     {
         bool wantsAiBlend = nextAiSynced
             && !string.IsNullOrWhiteSpace(nextExternal)
@@ -884,7 +1343,7 @@ internal sealed class DecodedAudioDeck : IDisposable
 
         // Capture a short crossfade tail only when already playing (not on pre-start source configuration).
         bool wasPlaying = playing;
-        int fadeFrames = Math.Min(fadeOld.Length / 2, Math.Max(128, outputSampleRate * CrossfadeMs / 1000));
+        int fadeFrames = Math.Min(scratch.FadeOld.Length / 2, Math.Max(128, outputSampleRate * CrossfadeMs / 1000));
         double currentPos = Position.TotalSeconds;
         int capturedOld = 0;
 
@@ -895,19 +1354,19 @@ internal sealed class DecodedAudioDeck : IDisposable
         {
             if (useAiBlendActive && aiBlendDecoder is not null)
             {
-                capturedOld = ReadBlendedTailForCrossfade(fadeOld, fadeFrames);
+                capturedOld = ReadBlendedTailForCrossfade(scratch.FadeOld, fadeFrames);
             }
             else
             {
                 int bufferedOld = ringBuffer.AvailableFrames >= 64
-                    ? ringBuffer.Read(fadeOld.AsSpan(0, fadeFrames * 2))
+                    ? ringBuffer.Read(scratch.FadeOld.AsSpan(0, fadeFrames * 2))
                     : 0;
                 int shortfall = fadeFrames - bufferedOld;
                 int decodedTail = shortfall > 0
-                    ? ReadFromActiveSource(fadeOld.AsSpan(bufferedOld * 2, shortfall * 2))
+                    ? ReadFromActiveSource(scratch.FadeOld.AsSpan(bufferedOld * 2, shortfall * 2))
                     : 0;
                 if (decodedTail > 0 && !useExternalActive && channelMode != StereoChannelMode.Stereo)
-                    StereoChannelProcessor.ProcessInPlace(fadeOld.AsSpan(bufferedOld * 2, decodedTail * 2), channelMode);
+                    StereoChannelProcessor.ProcessInPlace(scratch.FadeOld.AsSpan(bufferedOld * 2, decodedTail * 2), channelMode);
                 capturedOld = bufferedOld + decodedTail;
             }
         }
@@ -1031,38 +1490,35 @@ internal sealed class DecodedAudioDeck : IDisposable
         if (trackChanged || aiChanged || externalChanged || useAiBlendActive)
         {
             SeekDecodersInternal(currentPos);
-            pitchShift.Reset();
-            UpdatePitchLatency();
-            dualRingBuffer = useAiBlendActive && pitchShift.IsBypassed ? CreateDualRingBuffer(outputSampleRate) : null;
+            ResetPitchStateForHardTransition();
+            dualRingBuffer = useAiBlendActive ? CreateDualRingBuffer(outputSampleRate) : null;
 
-            if (capturedOld > 0 && !useAiBlendActive)
+            if (capturedOld > 0 && !useAiBlendActive && !pitchPipelineActive)
             {
-                int capturedNew = ReadFromActiveSource(fadeNew.AsSpan(0, capturedOld * 2));
+                int capturedNew = ReadFromActiveSource(scratch.FadeNew.AsSpan(0, capturedOld * 2));
                 if (capturedNew > 0 && !useExternalActive && channelMode != StereoChannelMode.Stereo)
-                    StereoChannelProcessor.ProcessInPlace(fadeNew.AsSpan(0, capturedNew * 2), channelMode);
+                    StereoChannelProcessor.ProcessInPlace(scratch.FadeNew.AsSpan(0, capturedNew * 2), channelMode);
 
                 int blendCount = Math.Min(capturedOld, capturedNew);
                 for (int i = 0; i < blendCount; i++)
                 {
                     float alpha = (float)(i + 1) / blendCount;
                     float inv = 1f - alpha;
-                    fadeNew[i * 2] = fadeOld[i * 2] * inv + fadeNew[i * 2] * alpha;
-                    fadeNew[i * 2 + 1] = fadeOld[i * 2 + 1] * inv + fadeNew[i * 2 + 1] * alpha;
+                    scratch.FadeNew[i * 2] = scratch.FadeOld[i * 2] * inv + scratch.FadeNew[i * 2] * alpha;
+                    scratch.FadeNew[i * 2 + 1] = scratch.FadeOld[i * 2 + 1] * inv + scratch.FadeNew[i * 2 + 1] * alpha;
                 }
                 if (blendCount > 0)
                 {
-                    if (pitchShift.IsBypassed)
-                        WriteToRingBufferWait(fadeNew.AsSpan(0, blendCount * 2));
-                    else
-                        pitchShift.PutStereoFrames(fadeNew, blendCount);
+                    if (enablePitchShift)
+                        RecordRawHistory(scratch.FadeNew.AsSpan(0, blendCount * 2), blendCount);
+                    WriteToRingBufferWait(scratch.FadeNew.AsSpan(0, blendCount * 2));
                 }
             }
         }
         else if (channelChanged)
         {
             SeekDecodersInternal(currentPos);
-            pitchShift.Reset();
-            UpdatePitchLatency();
+            ResetPitchStateForHardTransition();
         }
 
         playing = wasPlaying;
@@ -1110,6 +1566,7 @@ internal sealed class DecodedAudioDeck : IDisposable
         ResetClockAnchor(seconds);
         decodeEof = false;
         endedRaised = false;
+        sourceEofReached = false;
     }
 
     private void ResetClockAnchor(double seconds)
@@ -1118,12 +1575,8 @@ internal sealed class DecodedAudioDeck : IDisposable
         Interlocked.Exchange(ref playedOutputFrames, 0);
     }
 
-    private void UpdatePitchLatency()
-    {
-        int rate = Volatile.Read(ref outputSampleRate);
-        double latency = pitchShift.IsBypassed || rate <= 0 ? 0.0 : pitchShift.InitialLatencyFrames / (double)rate;
-        Volatile.Write(ref pitchLatencySeconds, latency);
-    }
+    // Lookahead priming keeps ring-buffer timestamps 1:1 with the source clock in all pitch modes.
+    private void UpdatePitchLatency() => Volatile.Write(ref pitchLatencySeconds, 0.0);
 
     private int ReadFromActiveSource(Span<float> dst)
     {
@@ -1132,25 +1585,17 @@ internal sealed class DecodedAudioDeck : IDisposable
         return primaryDecoder.ReadStereoFrames(dst);
     }
 
-    private bool HasPendingControl() =>
-        pendingSeek || pendingSampleRateUpdate || pendingSwitchSource || pendingKeyShiftChange || pendingRebindAi;
+    private bool HasPendingHardControl() =>
+        pendingSeek || pendingSampleRateUpdate || pendingSwitchSource || pendingRebindAi;
 
-    private void DrainPitchShift(float[] pitchOut)
-    {
-        int maxFrames = pitchOut.Length / 2;
-        while (!stopEvent.IsSet && !HasPendingControl())
-        {
-            int received = pitchShift.ReceiveStereoFrames(pitchOut, maxFrames);
-            if (received <= 0) break;
-            WriteToRingBufferWait(pitchOut.AsSpan(0, received * 2));
-        }
-    }
+    private bool HasPendingControl() =>
+        HasPendingHardControl() || pendingKeyShiftChange;
 
     private void WriteToRingBufferWait(ReadOnlySpan<float> interleaved)
     {
         int offsetFrames = 0;
         int totalFrames = interleaved.Length / 2;
-        while (offsetFrames < totalFrames && !stopEvent.IsSet && !HasPendingControl())
+        while (offsetFrames < totalFrames && !stopEvent.IsSet && !HasPendingHardControl())
         {
             int wrote = ringBuffer.Write(interleaved.Slice(offsetFrames * 2));
             if (wrote > 0)
@@ -1166,7 +1611,7 @@ internal sealed class DecodedAudioDeck : IDisposable
     {
         int offsetFrames = 0;
         int totalFrames = interleavedQuad.Length / 4;
-        while (offsetFrames < totalFrames && !stopEvent.IsSet && !HasPendingControl())
+        while (offsetFrames < totalFrames && !stopEvent.IsSet && !HasPendingHardControl())
         {
             int wrote = drb.Write(interleavedQuad.Slice(offsetFrames * 4));
             if (wrote > 0)
@@ -1186,11 +1631,153 @@ internal sealed class DecodedAudioDeck : IDisposable
         stopEvent.Set();
         workerWake.Set();
         workerThread?.Join(TimeSpan.FromSeconds(2));
+        pitchShift.Dispose();
         primaryDecoder.Dispose();
         externalDecoder?.Dispose();
         aiBlendDecoder?.Dispose();
         blendResampler?.Dispose();
         workerWake.Dispose();
         stopEvent.Dispose();
+    }
+
+    private sealed class WorkerScratch(int baseFrames)
+    {
+        public float[] Chunk = new float[baseFrames * 2];
+        public float[] InstChunk = new float[baseFrames * 2];
+        public float[] QuadIn = new float[baseFrames * 4];
+        public float[] QuadOut = new float[baseFrames * 8];
+        public float[] PitchOut = new float[baseFrames * 4];
+        public float[] RawPop = new float[baseFrames * 4];
+        public float[] RawQuadPop = new float[baseFrames * 8];
+        public readonly float[] FadeOld = new float[9600 * 2];
+        public readonly float[] FadeNew = new float[9600 * 2];
+
+        public void EnsureStereo(int frames)
+        {
+            if (Chunk.Length < frames * 2) Chunk = new float[frames * 2];
+        }
+
+        public void EnsureInst(int frames)
+        {
+            if (InstChunk.Length < frames * 2) InstChunk = new float[frames * 2];
+        }
+
+        public void EnsureQuadIn(int frames)
+        {
+            if (QuadIn.Length < frames * 4) QuadIn = new float[frames * 4];
+        }
+
+        public void EnsureQuadOut(int frames)
+        {
+            if (QuadOut.Length < frames * 4) QuadOut = new float[frames * 4];
+        }
+
+        public void EnsureQuad(int frames)
+        {
+            EnsureQuadOut(frames);
+        }
+
+        public void EnsurePitchOut(int frames)
+        {
+            if (PitchOut.Length < frames * 2) PitchOut = new float[frames * 2];
+        }
+
+        public void EnsureRawPop(int frames)
+        {
+            if (RawPop.Length < frames * 2) RawPop = new float[frames * 2];
+        }
+
+        public void EnsureRawQuadPop(int frames)
+        {
+            if (RawQuadPop.Length < frames * 4) RawQuadPop = new float[frames * 4];
+        }
+    }
+
+    private sealed class FloatFrameQueue(int stride)
+    {
+        private float[] buffer = new float[Math.Max(1024, 4096) * stride];
+        private int head;
+        private int count;
+
+        public int Count => count;
+
+        private int CapacityFrames => buffer.Length / stride;
+
+        public void Clear()
+        {
+            head = 0;
+            count = 0;
+        }
+
+        public void Enqueue(ReadOnlySpan<float> interleaved, int frames)
+        {
+            if (frames <= 0) return;
+            EnsureCapacity(count + frames);
+            int cap = CapacityFrames;
+            int tail = (head + count) % cap;
+            int first = Math.Min(frames, cap - tail);
+            interleaved[..(first * stride)].CopyTo(buffer.AsSpan(tail * stride, first * stride));
+            int second = frames - first;
+            if (second > 0)
+                interleaved.Slice(first * stride, second * stride).CopyTo(buffer.AsSpan(0, second * stride));
+            count += frames;
+        }
+
+        public void EnqueueCapped(ReadOnlySpan<float> interleaved, int frames, int maxFrames)
+        {
+            if (frames <= 0 || maxFrames <= 0) return;
+            if (frames >= maxFrames)
+            {
+                Clear();
+                int skip = frames - maxFrames;
+                Enqueue(interleaved.Slice(skip * stride, maxFrames * stride), maxFrames);
+                return;
+            }
+            int overflow = count + frames - maxFrames;
+            if (overflow > 0) DropOldest(overflow);
+            Enqueue(interleaved, frames);
+        }
+
+        public int Dequeue(Span<float> destination, int maxFrames)
+        {
+            int toRead = Math.Min(count, maxFrames);
+            if (toRead <= 0) return 0;
+            int cap = CapacityFrames;
+            int first = Math.Min(toRead, cap - head);
+            buffer.AsSpan(head * stride, first * stride).CopyTo(destination[..(first * stride)]);
+            int second = toRead - first;
+            if (second > 0)
+                buffer.AsSpan(0, second * stride).CopyTo(destination.Slice(first * stride, second * stride));
+            head = (head + toRead) % cap;
+            count -= toRead;
+            if (count == 0) head = 0;
+            return toRead;
+        }
+
+        private void DropOldest(int frames)
+        {
+            int drop = Math.Min(count, frames);
+            head = (head + drop) % CapacityFrames;
+            count -= drop;
+            if (count == 0) head = 0;
+        }
+
+        private void EnsureCapacity(int requiredFrames)
+        {
+            int cap = CapacityFrames;
+            if (requiredFrames <= cap) return;
+            int newCap = Math.Max(cap * 2, requiredFrames);
+            var next = new float[newCap * stride];
+            if (count > 0)
+            {
+                int first = Math.Min(count, cap - head);
+                buffer.AsSpan(head * stride, first * stride).CopyTo(next.AsSpan(0, first * stride));
+                int second = count - first;
+                if (second > 0)
+                    buffer.AsSpan(0, second * stride).CopyTo(next.AsSpan(first * stride, second * stride));
+            }
+            buffer = next;
+            head = 0;
+        }
     }
 }
