@@ -36,6 +36,7 @@ public sealed partial class MainWindow : Window
     private nint taskbarIconHandle;
     private nint titleBarIconHandle;
     private bool windowActive = true;
+    private IVesperSystemBackdrop? activeThemedBackdrop;
 
     public MainWindow()
     {
@@ -59,14 +60,22 @@ public sealed partial class MainWindow : Window
         InitializeSearchPresentation();
         viewModel.HideUnavailable = preferences.HideUnavailable;
         InitializeB1Preferences(preferences);
+        string appThemeMode = NormalizeAppThemeMode(preferences.AppTheme);
+        ThemeSystem.IsChecked = appThemeMode == "System";
+        ThemeLight.IsChecked = appThemeMode == "Light";
+        ThemeDark.IsChecked = appThemeMode == "Dark";
+        bool initialDark = ResolveTargetDarkTheme();
+        Root.RequestedTheme = initialDark ? ElementTheme.Dark : ElementTheme.Light;
         string backdropMode = NormalizeBackdropMode(preferences.WindowBackdrop);
         BackdropAuto.IsChecked = backdropMode == "Auto";
         BackdropAcrylic.IsChecked = backdropMode == "Acrylic";
         BackdropSolid.IsChecked = backdropMode == "Solid";
-        ApplyWindowBackdrop(backdropMode);
+        ApplyWindowBackdrop(backdropMode, initialDark);
         ExtendsContentIntoTitleBar = true;
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
         SetTitleBar(AppTitleBar);
+        ApplyWindowImmersiveDarkMode(initialDark);
+        ApplyTitleBarButtonColors(initialDark);
         InitializeWin10WindowChrome();
         InitializeBrowserCardTransition();
         ApplyWindowIcons();
@@ -106,8 +115,6 @@ public sealed partial class MainWindow : Window
         activityDisplay.IsPaneOpen = Navigation.IsPaneOpen;
         Navigation.SelectedItem = HomeItem;
         if (Navigation.SettingsItem is NavigationViewItem settingsItem) settingsItem.Content = "设置";
-        VesperAccent.IsChecked = !preferences.SystemAccent;
-        SystemAccent.IsChecked = preferences.SystemAccent;
         CloseToTraySwitch.IsOn = preferences.CloseToTray;
         ready = true;
         InitializeTrayIcon();
@@ -119,10 +126,12 @@ public sealed partial class MainWindow : Window
             SavePreferences();
         });
         systemUi.ColorValuesChanged += OnSystemColorsChanged;
-        Closed += (_, _) => { closed = true; DisposeWin10WindowChrome(); DisposeTrayIcon(); DisposeWindowIcons(); ResetBrowserCardTransition(); responsivenessTrace?.Dispose(); systemUi.ColorValuesChanged -= OnSystemColorsChanged; CloseSearchPresentation(); CloseQueuePresentation(); CloseOverviewScrollbars(); CloseLibraryPresentation(); };
+        Closed += (_, _) => { closed = true; activeThemedBackdrop = null; DisposeWin10WindowChrome(); DisposeTrayIcon(); DisposeWindowIcons(); ResetBrowserCardTransition(); responsivenessTrace?.Dispose(); systemUi.ColorValuesChanged -= OnSystemColorsChanged; CloseSearchPresentation(); CloseQueuePresentation(); CloseOverviewScrollbars(); CloseLibraryPresentation(); };
         Activated += (_, args) =>
         {
+            if (closed) return;
             windowActive = args.WindowActivationState != WindowActivationState.Deactivated;
+            activeThemedBackdrop?.SetInputActive(windowActive);
             if (windowActive) ApplyTheme();
             UpdateHomeConsoleActiveState();
             UpdateSingingPreviewFluidActive();
@@ -207,34 +216,94 @@ public sealed partial class MainWindow : Window
     private void OnSystemColorsChanged(UISettings sender, object args) => DispatcherQueue.TryEnqueue(() =>
     { if (!closed) ApplyTheme(); });
 
-    private void ApplyTheme()
+    private string CurrentAppThemeMode => ThemeLight.IsChecked == true ? "Light"
+        : ThemeDark.IsChecked == true ? "Dark" : "System";
+
+    private static string NormalizeAppThemeMode(string? mode) => mode switch
     {
-        if (!ready) return;
-        themeSignals++;
+        "Light" => "Light",
+        "Dark" => "Dark",
+        _ => "System"
+    };
+
+    private static bool IsSystemDarkTheme()
+    {
         object? light = Microsoft.Win32.Registry.GetValue(
             @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1);
-        bool dark = light is int value && value == 0;
-        Windows.UI.Color accent = SystemAccent.IsChecked == true
-            ? systemUi.GetColorValue(UIColorType.Accent) : Windows.UI.Color.FromArgb(255, 0x39, 0xC5, 0xBB);
+        return light is int value && value == 0;
+    }
+
+    private bool ResolveTargetDarkTheme() => CurrentAppThemeMode switch
+    {
+        "Dark" => true,
+        "Light" => false,
+        _ => IsSystemDarkTheme()
+    };
+
+    private void ApplyTheme()
+    {
+        if (!ready || closed) return;
+        themeSignals++;
+        bool dark = ResolveTargetDarkTheme();
+        Windows.UI.Color accent = systemUi.GetColorValue(UIColorType.Accent);
         if (themeApplied && dark == appliedDark && accent.Equals(appliedAccent)) return;
         themeRepaints++;
         if (!themeApplied || dark != appliedDark)
         {
+            activeThemedBackdrop?.SetTheme(dark);
             Root.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
-            AppWindow.TitleBar.ButtonForegroundColor = dark ? Colors.White : Colors.Black;
-            AppWindow.TitleBar.ButtonInactiveForegroundColor = dark ? Colors.Gray : Colors.DimGray;
+            ApplyWindowImmersiveDarkMode(dark);
+            ApplyTitleBarButtonColors(dark);
             ApplyOverviewTheme(dark);
-            RefreshRightPanelChrome();
+            RefreshRightPanelChrome(themeOverride: dark ? ElementTheme.Dark : ElementTheme.Light);
         }
         if (Navigation.Resources["NavigationViewSelectionIndicatorForeground"] is SolidColorBrush accentBrush)
             accentBrush.Color = accent;
         else Navigation.Resources["NavigationViewSelectionIndicatorForeground"] = new SolidColorBrush(accent);
+        if (Application.Current?.Resources["AccentBrush"] is SolidColorBrush appAccentBrush)
+            appAccentBrush.Color = accent;
         themeApplied = true; appliedDark = dark; appliedAccent = accent;
         RefreshSingingPinVisual();
         RefreshQueueRowPalette();
     }
 
-    private void OnAccentChanged(object sender, RoutedEventArgs e)
+    private void ApplyTitleBarButtonColors(bool dark)
+    {
+        AppWindowTitleBar titleBar = AppWindow.TitleBar;
+        titleBar.ButtonBackgroundColor = Colors.Transparent;
+        titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
+        if (dark)
+        {
+            titleBar.ButtonForegroundColor = Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF);
+            titleBar.ButtonHoverForegroundColor = Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF);
+            titleBar.ButtonPressedForegroundColor = Windows.UI.Color.FromArgb(0xC8, 0xFF, 0xFF, 0xFF);
+            titleBar.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF);
+            titleBar.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF);
+            titleBar.ButtonPressedBackgroundColor = Windows.UI.Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF);
+        }
+        else
+        {
+            titleBar.ButtonForegroundColor = Windows.UI.Color.FromArgb(0xE4, 0x00, 0x00, 0x00);
+            titleBar.ButtonHoverForegroundColor = Windows.UI.Color.FromArgb(0xFF, 0x00, 0x00, 0x00);
+            titleBar.ButtonPressedForegroundColor = Windows.UI.Color.FromArgb(0x9E, 0x00, 0x00, 0x00);
+            titleBar.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(0x70, 0x00, 0x00, 0x00);
+            titleBar.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(0x1A, 0x00, 0x00, 0x00);
+            titleBar.ButtonPressedBackgroundColor = Windows.UI.Color.FromArgb(0x28, 0x00, 0x00, 0x00);
+        }
+    }
+
+    private void ApplyWindowImmersiveDarkMode(bool dark)
+    {
+        const int DwmwaUseImmersiveDarkMode = 20;
+        const int DwmwaUseImmersiveDarkModeBefore20H1 = 19;
+        nint hwnd = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
+        if (hwnd == 0) return;
+        int enabled = dark ? 1 : 0;
+        if (DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref enabled, sizeof(int)) != 0)
+            _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkModeBefore20H1, ref enabled, sizeof(int));
+    }
+
+    private void OnAppThemeChanged(object sender, RoutedEventArgs e)
     { if (ready) { ApplyTheme(); SavePreferences(); } }
 
     private string CurrentBackdropMode => BackdropAcrylic.IsChecked == true ? "Acrylic"
@@ -247,21 +316,23 @@ public sealed partial class MainWindow : Window
         _ => "Auto"
     };
 
-    private void ApplyWindowBackdrop(string? mode)
+    private void ApplyWindowBackdrop(string? mode, bool? darkOverride = null)
     {
+        bool dark = darkOverride ?? (themeApplied ? appliedDark : ResolveTargetDarkTheme());
         SystemBackdrop? backdrop = NormalizeBackdropMode(mode) switch
         {
             "Auto" => MicaController.IsSupported()
-                ? new MicaBackdrop { Kind = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621) ? MicaKind.BaseAlt : MicaKind.Base }
+                ? new VesperMicaBackdrop(OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621) ? MicaKind.BaseAlt : MicaKind.Base, dark)
                 : DesktopAcrylicController.IsSupported()
-                    ? new VesperAcrylicBackdrop()
+                    ? new VesperAcrylicBackdrop(dark)
                     : null,
-            "Acrylic" => DesktopAcrylicController.IsSupported() ? new VesperAcrylicBackdrop() : null,
+            "Acrylic" => DesktopAcrylicController.IsSupported() ? new VesperAcrylicBackdrop(dark) : null,
             _ => null
         };
+        activeThemedBackdrop = backdrop as IVesperSystemBackdrop;
         SystemBackdrop = backdrop;
         SolidBackdropLayer.Visibility = backdrop is null ? Visibility.Visible : Visibility.Collapsed;
-        RefreshRightPanelChrome();
+        RefreshRightPanelChrome(themeOverride: dark ? ElementTheme.Dark : ElementTheme.Light);
     }
 
     private void OnBackdropChanged(object sender, RoutedEventArgs e)
@@ -366,7 +437,7 @@ public sealed partial class MainWindow : Window
             savedAudioPrefs = (monitoring.BgmVolume, monitoring.VocalVolume, monitoring.ReverbPreset, monitoring.ReverbIntensity,
                 monitoring.HowlingProtectionEnabled, monitoring.PreferredInputId, monitoring.PreferredOutputId, monitoring.SelectedMode);
             File.WriteAllText(temporary, JsonSerializer.Serialize(new ShellPreferences(Navigation.IsPaneOpen,
-                SystemAccent.IsChecked == true, viewModel.HideUnavailable, SeekDuringSingingSwitch.IsOn,
+                SystemAccent: true, viewModel.HideUnavailable, SeekDuringSingingSwitch.IsOn,
                 LinkRightPanels: LinkRightPanelsSwitch.IsOn, 0.382,
                 monitoring.BgmVolume, monitoring.VocalVolume, HomeBentoOrder: null, CloseToTraySwitch.IsOn,
                 WindowBackdrop: CurrentBackdropMode, RightPanelsLinked: LinkRightPanelsSwitch.IsOn, PinSingingCard: singingPanelPinned,
@@ -395,7 +466,8 @@ public sealed partial class MainWindow : Window
                 OfflineMode: offlineMode,
                 PreferOnlineArtworkOverLocal: preferOnlineArtworkOverLocal,
                 AutoCheckUpdates: autoCheckUpdates,
-                IgnoredUpdateVersion: ignoredUpdateVersion)));
+                IgnoredUpdateVersion: ignoredUpdateVersion,
+                AppTheme: CurrentAppThemeMode)));
             File.Move(temporary, preferencesPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -471,9 +543,9 @@ public sealed partial class MainWindow : Window
         PrepareOverviewBackground(key, songId);
         content.Visibility = Visibility.Visible;
         if (content is ScrollViewer settingsScroller && (key == "设置" || IsSettingsSubpageKey(key)))
-            UpdateSettingsPageWidth(settingsScroller, PageArea.ActualWidth);
+            UpdateSettingsPageWidth(settingsScroller, PageArea.ActualWidth, PageArea.ActualHeight);
         else if (content is ModelManagerView modelManager)
-            modelManager.UpdateResponsiveWidth(PageArea.ActualWidth);
+            modelManager.UpdateResponsiveWidth(PageArea.ActualWidth, PageArea.ActualHeight);
         if (songId is null) content.DataContext = viewModel;
         page.Content = content;
         pageOwners[key] = page;
@@ -604,4 +676,7 @@ public sealed partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     private static extern int GetSystemMetricsForDpi(int nIndex, uint dpi);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint hwnd, int attr, ref int attrValue, int attrSize);
 }

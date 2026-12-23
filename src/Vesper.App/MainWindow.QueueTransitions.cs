@@ -135,15 +135,16 @@ public sealed partial class MainWindow
         BrowserCardHost.Margin = new Thickness(0, 0, QueueSidebarWidth + QueueCardGutter + squeeze, 0);
     }
 
-    private void RefreshRightPanelChrome(bool singingActive = false, bool queueActive = false)
+    private void RefreshRightPanelChrome(bool singingActive = false, bool queueActive = false, ElementTheme? themeOverride = null)
     {
         bool overlayMode = Grid.GetColumnSpan(BrowserCardHost) == 2;
         bool solid = CurrentBackdropMode == "Solid";
+        ElementTheme theme = themeOverride ?? Root.ActualTheme;
         if (overlayMode && (singingPanelOpen || singingActive))
-            SingingShellChrome.Background = PreviewTransport.FrostedPanel(Root.ActualTheme, alwaysUseFallback: solid);
+            SingingShellChrome.Background = PreviewTransport.FrostedPanel(theme, alwaysUseFallback: solid);
         else SingingShellChrome.ClearValue(Border.BackgroundProperty);
         if (overlayMode && (queuePanelOpen || queueActive))
-            QueueShellChrome.Background = PreviewTransport.FrostedPanel(Root.ActualTheme, alwaysUseFallback: solid);
+            QueueShellChrome.Background = PreviewTransport.FrostedPanel(theme, alwaysUseFallback: solid);
         else QueueShellChrome.ClearValue(Border.BackgroundProperty);
     }
 

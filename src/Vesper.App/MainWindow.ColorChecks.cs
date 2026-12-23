@@ -128,7 +128,6 @@ public sealed partial class MainWindow
                 if (dark) await SavePreview("colors-dark-library", neutralCapture);
 
                 var accent = appliedAccent;
-                var accentOption = SystemAccent.IsChecked;
                 album.ApplyHeroPalette(dark, cool);
                 artist.ApplyHeroPalette(dark, warm);
                 await Navigate(albumKey, album);
@@ -142,8 +141,8 @@ public sealed partial class MainWindow
                 Check(ReferenceEquals(OverviewBackdrop.Background, album.HeroBackground)
                     && ReferenceEquals(GetOverviewHeroBrush(album.SongList), album.HeroBackground),
                     theme + ": the album and the navigation backdrop share the exact gradient instance.");
-                Check(appliedAccent == accent && SystemAccent.IsChecked == accentOption,
-                    theme + ": artwork tinting preserves the user's control-accent choice.");
+                Check(appliedAccent == accent,
+                    theme + ": artwork tinting preserves the system control-accent color.");
                 var coloredCapture = await Capture();
                 int[] coloredTop = Pixel(coloredCapture, album.PageGrid, new Point(8, 20));
                 Check(Difference(coloredTop, CompositeOverRoot(coolPalette.Top, HeroTopAlpha(dark), dark)) <= 5 && Difference(coloredTop, neutralTop) >= 3,

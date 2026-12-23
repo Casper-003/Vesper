@@ -32,6 +32,8 @@ public sealed partial class ModelManagerView : UserControl
     private readonly MainWindow host;
     private readonly Dictionary<string, ModelCardRow> cardRows = new(StringComparer.OrdinalIgnoreCase);
 
+    private double lastAppliedScale = -1;
+
     public ModelManagerView(MainWindow host)
     {
         this.host = host;
@@ -42,29 +44,43 @@ public sealed partial class ModelManagerView : UserControl
         {
             BuildModelCards();
             RefreshAll();
+            lastAppliedScale = -1;
+            UpdateResponsiveWidth(ModelManagerScroll.ActualWidth, ModelManagerScroll.ActualHeight);
         };
-        UpdateResponsiveWidth(host.GetSettingsViewportWidth());
+        UpdateResponsiveWidth(host.GetSettingsViewportWidth(), host.GetSettingsViewportHeight());
     }
 
-    internal void UpdateResponsiveWidth(double viewportWidth)
+    internal void UpdateResponsiveWidth(double viewportWidth, double viewportHeight = 0)
     {
         if (viewportWidth <= 0)
             viewportWidth = ModelManagerScroll.ActualWidth > 0 ? ModelManagerScroll.ActualWidth : host.GetSettingsViewportWidth();
+        if (viewportHeight <= 0)
+            viewportHeight = ModelManagerScroll.ActualHeight > 0 ? ModelManagerScroll.ActualHeight : host.GetSettingsViewportHeight();
         if (viewportWidth <= 0) return;
 
         double targetWidth = MainWindow.ComputeSettingsContentWidth(viewportWidth);
         if (double.IsNaN(ModelManagerRoot.Width) || Math.Abs(ModelManagerRoot.Width - targetWidth) >= 0.5)
             ModelManagerRoot.Width = targetWidth;
+
+        if (ModelManagerScroll.IsLoaded)
+        {
+            double scaleT = MainWindow.ComputeSettingsScaleFactor(viewportWidth, viewportHeight);
+            if (ModelManagerScroll.Content is Grid outerGrid && Math.Abs(lastAppliedScale - scaleT) >= 0.008)
+            {
+                lastAppliedScale = scaleT;
+                MainWindow.ApplySettingsResponsiveMetrics(outerGrid, ModelManagerRoot, scaleT);
+            }
+        }
     }
 
     private void OnModelManagerScrollSizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (e.NewSize.Width > 0)
-            UpdateResponsiveWidth(e.NewSize.Width);
+            UpdateResponsiveWidth(e.NewSize.Width, e.NewSize.Height);
     }
 
     private void OnModelManagerScrollLoaded(object sender, RoutedEventArgs e) =>
-        UpdateResponsiveWidth(ModelManagerScroll.ActualWidth);
+        UpdateResponsiveWidth(ModelManagerScroll.ActualWidth, ModelManagerScroll.ActualHeight);
 
     private void BuildModelCards()
     {
@@ -87,8 +103,8 @@ public sealed partial class ModelManagerView : UserControl
             Padding = new Thickness(18, 16, 18, 16),
             BorderThickness = new Thickness(1)
         };
-        if (TryGetBrush("CardBackgroundFillColorDefaultBrush", out var cardBg)) cardBorder.Background = cardBg;
-        if (TryGetBrush("CardStrokeColorDefaultBrush", out var cardStroke)) cardBorder.BorderBrush = cardStroke;
+        if (TryGetThemeBrush("CardBackgroundFillColorDefaultBrush", out var cardBg)) cardBorder.Background = cardBg;
+        if (TryGetThemeBrush("CardStrokeColorDefaultBrush", out var cardStroke)) cardBorder.BorderBrush = cardStroke;
 
         var rootStack = new StackPanel { Spacing = 10 };
 
@@ -178,7 +194,7 @@ public sealed partial class ModelManagerView : UserControl
             FontSize = 13,
             TextWrapping = TextWrapping.Wrap
         };
-        if (TryGetBrush("TextFillColorSecondaryBrush", out var secBrush)) descText.Foreground = secBrush;
+        if (TryGetThemeBrush("TextFillColorSecondaryBrush", out var secBrush)) descText.Foreground = secBrush;
         rootStack.Children.Add(descText);
 
         // Metadata line
@@ -187,7 +203,7 @@ public sealed partial class ModelManagerView : UserControl
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap
         };
-        if (TryGetBrush("TextFillColorTertiaryBrush", out var tertBrush)) metaText.Foreground = tertBrush;
+        if (TryGetThemeBrush("TextFillColorTertiaryBrush", out var tertBrush)) metaText.Foreground = tertBrush;
         rootStack.Children.Add(metaText);
 
         // Progress / error area
@@ -437,7 +453,7 @@ public sealed partial class ModelManagerView : UserControl
         host.OpenModelsDirectory();
     }
 
-    private static Border CreatePillBadge(string text, string bgKey, string fgKey)
+    private Border CreatePillBadge(string text, string bgKey, string fgKey)
     {
         var badge = new Border
         {
@@ -445,7 +461,7 @@ public sealed partial class ModelManagerView : UserControl
             Padding = new Thickness(7, 2, 7, 2),
             VerticalAlignment = VerticalAlignment.Center
         };
-        if (TryGetBrush(bgKey, out var bg)) badge.Background = bg;
+        if (TryGetThemeBrush(bgKey, out var bg)) badge.Background = bg;
 
         var label = new TextBlock
         {
@@ -455,19 +471,49 @@ public sealed partial class ModelManagerView : UserControl
             TextWrapping = TextWrapping.NoWrap,
             MaxLines = 1
         };
-        if (TryGetBrush(fgKey, out var fg)) label.Foreground = fg;
+        if (TryGetThemeBrush(fgKey, out var fg)) label.Foreground = fg;
 
         badge.Child = label;
         return badge;
     }
 
-    private static bool TryGetBrush(string key, out Brush? brush)
+    private bool TryGetThemeBrush(string key, out Brush? brush)
     {
+        string themeKey = ActualTheme == ElementTheme.Light ? "Light" : "Dark";
+        if (TryFindThemeResource(Application.Current?.Resources, themeKey, key, out brush))
+            return true;
         if (Application.Current?.Resources.TryGetValue(key, out object? obj) == true && obj is Brush b)
         {
             brush = b;
             return true;
         }
+        brush = null;
+        return false;
+    }
+
+    private static bool TryFindThemeResource(ResourceDictionary? dict, string themeKey, string key, out Brush? brush)
+    {
+        if (dict is null)
+        {
+            brush = null;
+            return false;
+        }
+
+        if (dict.ThemeDictionaries.TryGetValue(themeKey, out object? themeObj)
+            && themeObj is ResourceDictionary themeDict
+            && themeDict.TryGetValue(key, out object? val)
+            && val is Brush found)
+        {
+            brush = found;
+            return true;
+        }
+
+        for (int i = dict.MergedDictionaries.Count - 1; i >= 0; i--)
+        {
+            if (TryFindThemeResource(dict.MergedDictionaries[i], themeKey, key, out brush))
+                return true;
+        }
+
         brush = null;
         return false;
     }

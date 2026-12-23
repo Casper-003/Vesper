@@ -42,7 +42,8 @@ public sealed partial class HomeContent
 
     private void OnCardPointerExited(int index, PointerRoutedEventArgs e)
     {
-        if (!initialized || IsPointerInsideCard(index, e)) return;
+        if (!initialized) return;
+        if (!ReferenceEquals(cards[index], SingingPreviewBorder) && IsPointerInsideCard(index, e)) return;
         if (hoveredCardIndex == index)
         {
             hoveredCardIndex = null;
@@ -52,7 +53,8 @@ public sealed partial class HomeContent
 
     private void OnCardPointerCaptureLost(int index, PointerRoutedEventArgs e)
     {
-        if (!initialized || IsPointerInsideCard(index, e)) return;
+        if (!initialized) return;
+        if (!ReferenceEquals(cards[index], SingingPreviewBorder) && IsPointerInsideCard(index, e)) return;
         if (hoveredCardIndex == index)
         {
             hoveredCardIndex = null;

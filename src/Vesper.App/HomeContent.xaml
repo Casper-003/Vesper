@@ -1083,7 +1083,9 @@
               BorderBrush="#24FFFFFF"
               Background="#0F1116"
               PointerEntered="OnStagePointerEntered"
-              PointerExited="OnStagePointerExited">
+              PointerExited="OnStagePointerExited"
+              PointerCanceled="OnStagePointerCanceled"
+              PointerCaptureLost="OnStagePointerCanceled">
             <Grid x:Name="StageScreenClip">
               <Grid x:Name="StageColorWash" IsHitTestVisible="False" Opacity="0"/>
 

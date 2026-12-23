@@ -390,16 +390,20 @@ public sealed partial class MainWindow
             Check(Current() == "设置" && ReferenceEquals(Navigation.SelectedItem, Navigation.SettingsItem),
                 "Returning to Settings root did not activate Settings overview page.");
 
-            // Verify responsive proportional centered width curve and live container alignment.
+            // Verify responsive proportional centered width curve, large-window scale curve, and live container alignment.
             double w600 = ComputeSettingsContentWidth(600);
             double w900 = ComputeSettingsContentWidth(900);
             double w1656 = ComputeSettingsContentWidth(1656);
             double w2460 = ComputeSettingsContentWidth(2460);
             double w3840 = ComputeSettingsContentWidth(3840);
+            double sBase = ComputeSettingsScaleFactor(1120, 720);
+            double sMid = ComputeSettingsScaleFactor(1680, 1000);
+            double sLarge = ComputeSettingsScaleFactor(2460, 1360);
             Check(Math.Abs(w600 - 544) < 0.01 && Math.Abs(w900 - 844) < 0.01
-                && w1656 > 1300 && w2460 > 1800 && Math.Abs(w3840 - 1920) < 0.01
-                && w600 < w900 && w900 < w1656 && w1656 < w2460 && w2460 < w3840,
-                $"Unexpected ComputeSettingsContentWidth curve: 600={w600}, 900={w900}, 1656={w1656}, 2460={w2460}, 3840={w3840}");
+                && w1656 > 1400 && w2460 > 2000 && Math.Abs(w3840 - 2200) < 0.01
+                && w600 < w900 && w900 < w1656 && w1656 < w2460 && w2460 < w3840
+                && Math.Abs(sBase) < 0.001 && sMid > 0.3 && sLarge > 0.95 && sBase < sMid && sMid < sLarge,
+                $"Unexpected settings responsive curve: widths=({w600},{w900},{w1656},{w2460},{w3840}) scales=({sBase:F2},{sMid:F2},{sLarge:F2})");
             Check(AppearanceContentHost.HorizontalAlignment == HorizontalAlignment.Center
                 && AppearanceContentHost.Width > 0
                 && Math.Abs(AppearanceContentHost.Width - ComputeSettingsContentWidth(AppearancePanel.ActualWidth)) < 2.0,

@@ -463,6 +463,60 @@ public sealed partial class MainWindow
                 Check(Math.Abs(p0.R - p1.R) <= 15 && Math.Abs(p0.G - p1.G) <= 15 && Math.Abs(p0.B - p1.B) <= 15,
                     $"Restored mode: top row RGB({p0.R},{p0.G},{p0.B}) matches row 1 RGB({p1.R},{p1.G},{p1.B}).");
             }
+
+            static double AvgLuma(ChromeStateSnapshot snap, int clientY)
+            {
+                var p = snap.Pixels.FirstOrDefault(x => x.ClientY == clientY);
+                return p is null ? double.NaN : (p.R + p.G + p.B) / 3.0;
+            }
+
+            OpenSettingsSubpage("General");
+            await Task.Delay(250);
+            BackdropAuto.IsChecked = true;
+            await Task.Delay(250);
+
+            ThemeDark.IsChecked = true;
+            await Task.Delay(400);
+            var themeDark = CaptureChromeState("ThemeDark", 16);
+            snapshots.Add(themeDark);
+            var td = themeDark.Pixels.FirstOrDefault(p => p.ClientY == 16);
+            Check(themeDark.PrintWindowSucceeded && td is not null && td.R <= 95 && td.G <= 95 && td.B <= 95,
+                $"ThemeDark (Auto backdrop): y=16 RGB({td?.R},{td?.G},{td?.B}) is dark (<=95).");
+
+            ThemeLight.IsChecked = true;
+            await Task.Delay(400);
+            var themeLight = CaptureChromeState("ThemeLight", 16);
+            snapshots.Add(themeLight);
+            var tl = themeLight.Pixels.FirstOrDefault(p => p.ClientY == 16);
+            double deltaToLight = AvgLuma(themeLight, 16) - AvgLuma(themeDark, 16);
+            Check(themeLight.PrintWindowSucceeded && tl is not null && tl.R >= 170 && tl.G >= 170 && tl.B >= 170 && deltaToLight >= 110,
+                $"ThemeLight (Auto backdrop): y=16 RGB({tl?.R},{tl?.G},{tl?.B}) is light (>=170), delta={deltaToLight:F1}.");
+
+            ThemeDark.IsChecked = true;
+            await Task.Delay(400);
+            var themeDarkAgain = CaptureChromeState("ThemeDarkAgain", 16);
+            snapshots.Add(themeDarkAgain);
+            var tda = themeDarkAgain.Pixels.FirstOrDefault(p => p.ClientY == 16);
+            double deltaToDark = AvgLuma(themeLight, 16) - AvgLuma(themeDarkAgain, 16);
+            Check(themeDarkAgain.PrintWindowSucceeded && tda is not null && tda.R <= 95 && tda.G <= 95 && tda.B <= 95 && deltaToDark >= 110,
+                $"ThemeDarkAgain (Auto backdrop): y=16 RGB({tda?.R},{tda?.G},{tda?.B}) is dark (<=95), delta={deltaToDark:F1}.");
+
+            BackdropSolid.IsChecked = true;
+            ThemeLight.IsChecked = true;
+            await Task.Delay(300);
+            var solidLight = CaptureChromeState("SolidLight", 16);
+            snapshots.Add(solidLight);
+            var sl = solidLight.Pixels.FirstOrDefault(p => p.ClientY == 16);
+            Check(solidLight.PrintWindowSucceeded && sl is not null && sl.R >= 180 && sl.G >= 180 && sl.B >= 180,
+                $"SolidLight: y=16 RGB({sl?.R},{sl?.G},{sl?.B}) is light (>=180).");
+
+            ThemeDark.IsChecked = true;
+            await Task.Delay(300);
+            var solidDark = CaptureChromeState("SolidDark", 16);
+            snapshots.Add(solidDark);
+            var sd = solidDark.Pixels.FirstOrDefault(p => p.ClientY == 16);
+            Check(solidDark.PrintWindowSucceeded && sd is not null && sd.R <= 80 && sd.G <= 80 && sd.B <= 80,
+                $"SolidDark: y=16 RGB({sd?.R},{sd?.G},{sd?.B}) is dark (<=80).");
         }
         catch (Exception ex)
         {

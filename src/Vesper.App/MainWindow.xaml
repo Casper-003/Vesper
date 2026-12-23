@@ -592,7 +592,7 @@
                   <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
                 <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
-                  <Viewbox Width="44" Height="44" VerticalAlignment="Center">
+                  <Viewbox x:Name="SettingsHeroLogo" Width="44" Height="44" VerticalAlignment="Center">
                     <Canvas Width="256" Height="256">
                       <Path Fill="#FFF2C8" Data="M11,38 H29 V56 H11 Z M29,38 H47 V56 H29 Z M29,56 H47 V74 H29 Z M47,74 H65 V92 H47 Z M47,92 H65 V110 H47 Z M65,110 H83 V128 H65 Z M65,128 H83 V146 H65 Z M83,146 H101 V164 H83 Z M83,164 H101 V182 H83 Z M101,182 H119 V200 H101 Z"/>
                       <Path Fill="#FFE29C" Data="M47,38 H65 V56 H47 Z M191,38 H209 V56 H191 Z M209,38 H227 V56 H209 Z M47,56 H65 V74 H47 Z M65,56 H83 V74 H65 Z M173,56 H191 V74 H173 Z M191,56 H209 V74 H191 Z"/>
@@ -642,7 +642,7 @@
                     <FontIcon Grid.Column="0" Glyph="&#xE790;" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
                     <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                       <TextBlock Text="常规与外观" FontSize="14" FontWeight="Normal"/>
-                      <TextBlock Text="强调色、窗口材质、右侧双栏联动与托盘行为" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                      <TextBlock Text="应用主题、窗口材质、右侧双栏联动与托盘行为" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
                     <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                   </Grid>
@@ -746,15 +746,16 @@
                 <Border CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Padding="18,14">
                   <Grid ColumnSpacing="16">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                    <FontIcon Grid.Column="0" Glyph="&#xE790;" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+                    <FontIcon Grid.Column="0" Glyph="&#xE793;" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
                     <StackPanel Grid.Column="1" Spacing="8">
                       <StackPanel Spacing="2">
-                        <TextBlock Text="强调色" FontSize="14"/>
-                        <TextBlock Text="选择界面控件强调色；大面积背景仍遵循中性或封面配色。" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                        <TextBlock Text="应用主题" FontSize="14"/>
+                        <TextBlock Text="切换浅色或深色外观；默认跟随 Windows 系统主题自动切换。" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                       </StackPanel>
                       <StackPanel Orientation="Horizontal" Spacing="24">
-                        <RadioButton x:Name="VesperAccent" Content="Vesper（Miku 蓝）" GroupName="Accent" MinWidth="0" Checked="OnAccentChanged"/>
-                        <RadioButton x:Name="SystemAccent" Content="跟随 Windows 系统强调色" GroupName="Accent" MinWidth="0" Checked="OnAccentChanged"/>
+                        <RadioButton x:Name="ThemeSystem" Content="跟随系统（默认）" GroupName="AppTheme" MinWidth="0" Checked="OnAppThemeChanged"/>
+                        <RadioButton x:Name="ThemeLight" Content="浅色" GroupName="AppTheme" MinWidth="0" Checked="OnAppThemeChanged"/>
+                        <RadioButton x:Name="ThemeDark" Content="深色" GroupName="AppTheme" MinWidth="0" Checked="OnAppThemeChanged"/>
                       </StackPanel>
                     </StackPanel>
                   </Grid>

@@ -27,4 +27,5 @@ public sealed record ShellPreferences(bool PaneOpen = true, bool SystemAccent = 
     bool OfflineMode = false,
     bool PreferOnlineArtworkOverLocal = false,
     bool AutoCheckUpdates = true,
-    string IgnoredUpdateVersion = "");
+    string IgnoredUpdateVersion = "",
+    string AppTheme = "System");

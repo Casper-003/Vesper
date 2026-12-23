@@ -194,7 +194,13 @@ public sealed partial class HomeContent : UserControl
     internal void SetActive(bool active)
     {
         homeActive = active;
-        if (!active) ClearCardHoverState();
+        if (!active)
+        {
+            ClearCardHoverState();
+            stagePointerInside = false;
+            stageButtonFocused = false;
+            RefreshStageEnterButtonVisibility();
+        }
         controller?.SetHomePageActive(active);
         if (active) _ = controller?.EnsureDevicesLoadedAsync();
         SyncMeterTimer();
@@ -493,9 +499,16 @@ public sealed partial class HomeContent : UserControl
     private void OnStagePointerExited(object sender, PointerRoutedEventArgs e)
     {
         if (!initialized) return;
-        Point point = e.GetCurrentPoint(StageScreenBorder).Position;
-        if (point.X >= 0 && point.Y >= 0 && point.X <= StageScreenBorder.ActualWidth && point.Y <= StageScreenBorder.ActualHeight)
-            return;
+        // WinUI 3 only fires PointerExited on StageScreenBorder once the pointer actually
+        // leaves the border (and its children). Do NOT guard with unscaled ActualWidth/ActualHeight
+        // because SingingPreviewBorder uses Composition Translation + Scale during scroll.
+        stagePointerInside = false;
+        RefreshStageEnterButtonVisibility();
+    }
+
+    private void OnStagePointerCanceled(object sender, PointerRoutedEventArgs e)
+    {
+        if (!initialized) return;
         stagePointerInside = false;
         RefreshStageEnterButtonVisibility();
     }
@@ -503,8 +516,10 @@ public sealed partial class HomeContent : UserControl
     private void OnStageButtonFocusChanged(object sender, RoutedEventArgs e)
     {
         if (!initialized) return;
-        stageButtonFocused = StageEnterButton.FocusState != FocusState.Unfocused
-            || StagePauseButton.FocusState != FocusState.Unfocused;
+        // Only keep the center action buttons visible for keyboard focus; pointer clicks
+        // must release back to the idle logo/preview once the cursor leaves the screen.
+        stageButtonFocused = StageEnterButton.FocusState == FocusState.Keyboard
+            || StagePauseButton.FocusState == FocusState.Keyboard;
         RefreshStageEnterButtonVisibility();
     }
 
@@ -1445,9 +1460,12 @@ public sealed partial class HomeContent : UserControl
             return;
         }
 
-        if (Application.Current?.Resources.TryGetValue("SystemFillColorSuccessBrush", out object? okBrush) == true && okBrush is Brush b)
-            HomeAiModelActionIcon.Foreground = b;
-        if (Application.Current?.Resources.TryGetValue("TextFillColorSecondaryBrush", out object? secBrush) == true && secBrush is Brush sb)
-            HomeAiModelActionText.Foreground = sb;
+        bool dark = ActualTheme != ElementTheme.Light;
+        HomeAiModelActionIcon.Foreground = new SolidColorBrush(dark
+            ? Color.FromArgb(0xFF, 0x6C, 0xCB, 0x5F)
+            : Color.FromArgb(0xFF, 0x0F, 0x7B, 0x0F));
+        HomeAiModelActionText.Foreground = new SolidColorBrush(dark
+            ? Color.FromArgb(0xC5, 0xFF, 0xFF, 0xFF)
+            : Color.FromArgb(0x9E, 0x00, 0x00, 0x00));
     }
 }
