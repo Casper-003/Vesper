@@ -66,7 +66,7 @@ public sealed partial class MainWindow
     private void OnFullscreenSingingVisibilityChangedForUpdates()
     {
         if (closed) return;
-        RefreshUpdateBanner();
+        RefreshBackgroundActivity();
     }
 
     internal AppUpdateDownloadProgress? GetActiveAppUpdateDownload()
@@ -139,44 +139,35 @@ public sealed partial class MainWindow
     private void RefreshUpdateUi()
     {
         if (closed || updateCoordinator is null) return;
-        RefreshUpdateBanner();
         RefreshUpdateSettingsUi();
+        RefreshBackgroundActivity();
     }
 
-    private void RefreshUpdateBanner()
+    internal ActivityUpdateCardState? BuildActivityUpdateCardState()
     {
-        if (closed || AppUpdateInfoBar is null || updateCoordinator is null) return;
+        if (closed || updateCoordinator is null || updateApplyInProgress || IsIsolatedUiCheck())
+            return null;
 
-        // FULLSCREEN SINGING RED LINE: never show update banner while fullscreen singing is active.
-        if (singingVisible || updateApplyInProgress || IsIsolatedUiCheck())
-        {
-            AppUpdateInfoBar.IsOpen = false;
-            return;
-        }
+        // While actively downloading/verifying, the active AppUpdateDownload task row already displays progress.
+        if (updateCoordinator.DownloadProgress is { IsActive: true })
+            return null;
 
         if (updateCoordinator.ActiveNotice is { } notice)
         {
-            AppUpdateInfoBar.Severity = notice.IsError ? InfoBarSeverity.Warning : InfoBarSeverity.Informational;
-            AppUpdateInfoBar.Title = notice.Title;
-            AppUpdateInfoBar.Message = notice.Message;
-
-            if (notice.SuggestManualDownloadPage)
-            {
-                AppUpdatePrimaryButton.Content = "前往下载页";
-                AppUpdatePrimaryButton.Tag = "open-release";
-                AppUpdatePrimaryButton.Visibility = Visibility.Visible;
-                AppUpdatePrimaryButton.IsEnabled = true;
-            }
-            else
-            {
-                AppUpdatePrimaryButton.Visibility = Visibility.Collapsed;
-            }
-
-            AppUpdateCancelButton.Visibility = Visibility.Collapsed;
-            AppUpdateChangelogButton.Visibility = Visibility.Collapsed;
-            AppUpdateIgnoreButton.Visibility = Visibility.Collapsed;
-            AppUpdateInfoBar.IsOpen = true;
-            return;
+            return new ActivityUpdateCardState(
+                Title: notice.Title,
+                Message: notice.Message,
+                Glyph: notice.IsError ? "\uE7BA" : "\uE777",
+                IsError: notice.IsError,
+                IsReady: false,
+                PrimaryActionText: notice.SuggestManualDownloadPage ? "前往下载页" : "",
+                PrimaryActionTag: "open-release",
+                ShowPrimaryAction: notice.SuggestManualDownloadPage,
+                ShowChangelogAction: false,
+                ShowIgnoreAction: false,
+                ShowDismissAction: true,
+                SlotLabel: notice.IsError ? "更新异常" : "更新提示",
+                SlotTooltip: $"{notice.Title}\n{notice.Message}");
         }
 
         if (updateCoordinator.HasReadyPackage && !updateCoordinator.BannerDismissedForSession)
@@ -184,218 +175,202 @@ public sealed partial class MainWindow
             string ver = updateCoordinator.AvailableRelease?.Version.NormalizedTag
                 ?? updateCoordinator.DownloadProgress?.VersionTag
                 ?? "新版本";
-            AppUpdateInfoBar.Severity = InfoBarSeverity.Success;
-            AppUpdateInfoBar.Title = $"新版本 {ver} 已下载并校验完成";
-            AppUpdateInfoBar.Message = "安装包已通过 SHA-256 完整性校验，点击即可安全退出并完成原地更新。";
-            AppUpdatePrimaryButton.Content = "立即重启更新";
-            AppUpdatePrimaryButton.Tag = "apply-ready";
-            AppUpdatePrimaryButton.Visibility = Visibility.Visible;
-            AppUpdatePrimaryButton.IsEnabled = !updateApplyInProgress;
-            AppUpdateCancelButton.Visibility = Visibility.Collapsed;
-            AppUpdateChangelogButton.Content = "查看更新日志";
-            AppUpdateChangelogButton.Visibility = Visibility.Visible;
-            AppUpdateIgnoreButton.Visibility = Visibility.Collapsed;
-            AppUpdateInfoBar.IsOpen = true;
-            return;
-        }
-
-        if (updateCoordinator.DownloadProgress is { IsActive: true } dl && !updateCoordinator.BannerDismissedForSession)
-        {
-            AppUpdateInfoBar.Severity = InfoBarSeverity.Informational;
-            AppUpdateInfoBar.Title = dl.Stage == AppUpdateDownloadStage.Verifying
-                ? $"正在校验更新 {dl.VersionTag}"
-                : $"正在下载更新 {dl.VersionTag}";
-            AppUpdateInfoBar.Message = dl.StatusText;
-            AppUpdatePrimaryButton.Visibility = Visibility.Collapsed;
-            AppUpdateCancelButton.Visibility = Visibility.Visible;
-            AppUpdateCancelButton.IsEnabled = dl.Stage == AppUpdateDownloadStage.Downloading;
-            AppUpdateChangelogButton.Content = "查看更新日志";
-            AppUpdateChangelogButton.Visibility = Visibility.Visible;
-            AppUpdateIgnoreButton.Visibility = Visibility.Collapsed;
-            AppUpdateInfoBar.IsOpen = true;
-            return;
+            return new ActivityUpdateCardState(
+                Title: $"新版本 {ver} 已就绪",
+                Message: "已通过 SHA-256 校验，点击安全退出并完成原地更新。",
+                Glyph: "\uE73E",
+                IsError: false,
+                IsReady: true,
+                PrimaryActionText: "立即重启更新",
+                PrimaryActionTag: "apply-ready",
+                ShowPrimaryAction: !singingVisible,
+                ShowChangelogAction: true,
+                ShowIgnoreAction: false,
+                ShowDismissAction: true,
+                SlotLabel: "重启更新",
+                SlotTooltip: $"新版本 {ver} 已下载并校验完成，点击重启更新。");
         }
 
         if (updateCoordinator.AvailableRelease is { } release && !updateCoordinator.BannerDismissedForSession)
         {
-            AppUpdateInfoBar.Severity = InfoBarSeverity.Informational;
-            AppUpdateInfoBar.Title = $"发现新版本 {release.Version.NormalizedTag}";
-            AppUpdateInfoBar.Message = release.ReleaseNotesSummary;
+            bool canInPlace = !updateCoordinator.IsPackaged && release.CanInPlaceUpdate;
+            string primaryText = canInPlace
+                ? "立即更新"
+                : updateCoordinator.IsPackaged ? "前往商店更新" : "前往下载页";
+            string primaryTag = canInPlace ? "start-download" : "open-release";
 
-            if (!updateCoordinator.IsPackaged && release.CanInPlaceUpdate)
-            {
-                AppUpdatePrimaryButton.Content = "立即更新";
-                AppUpdatePrimaryButton.Tag = "start-download";
-                AppUpdatePrimaryButton.Visibility = Visibility.Visible;
-                AppUpdatePrimaryButton.IsEnabled = true;
-                AppUpdateChangelogButton.Content = "查看更新日志";
-                AppUpdateChangelogButton.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                AppUpdatePrimaryButton.Content = updateCoordinator.IsPackaged ? "前往商店更新" : "前往下载页";
-                AppUpdatePrimaryButton.Tag = "open-release";
-                AppUpdatePrimaryButton.Visibility = Visibility.Visible;
-                AppUpdatePrimaryButton.IsEnabled = true;
-                AppUpdateChangelogButton.Visibility = Visibility.Collapsed;
-            }
-
-            AppUpdateCancelButton.Visibility = Visibility.Collapsed;
-            AppUpdateIgnoreButton.Visibility = Visibility.Visible;
-            AppUpdateInfoBar.IsOpen = true;
-            return;
+            return new ActivityUpdateCardState(
+                Title: $"发现新版本 {release.Version.NormalizedTag}",
+                Message: release.ReleaseNotesSummary,
+                Glyph: "\uE777",
+                IsError: false,
+                IsReady: false,
+                PrimaryActionText: primaryText,
+                PrimaryActionTag: primaryTag,
+                ShowPrimaryAction: true,
+                ShowChangelogAction: canInPlace,
+                ShowIgnoreAction: true,
+                ShowDismissAction: true,
+                SlotLabel: $"新版 {release.Version.NormalizedTag}",
+                SlotTooltip: $"发现新版本 {release.Version.NormalizedTag}，点击左下角查看并更新。");
         }
 
-        AppUpdateInfoBar.IsOpen = false;
+        return null;
     }
 
     private void RefreshUpdateSettingsUi()
     {
         if (closed || updateCoordinator is null || SettingsUpdateVersionText is null) return;
 
-        SettingsUpdateVersionText.Text = $"当前版本：{updateCoordinator.FormatVersionBadge()}";
-        bool busy = updateCoordinator.IsChecking || updateCoordinator.IsDownloading || updateApplyInProgress;
-        SettingsCheckUpdatesButton.IsEnabled = !busy;
-        SettingsCheckUpdatesButton.Content = updateCoordinator.IsChecking ? "正在检查…" : "检查更新";
-
-        var dl = updateCoordinator.DownloadProgress;
-        if (dl is { IsActive: true })
+        try
         {
-            SettingsUpdateProgressPanel.Visibility = Visibility.Visible;
-            SettingsUpdateProgressText.Text = dl.Stage == AppUpdateDownloadStage.Verifying
-                ? $"正在校验 {dl.VersionTag} 的 SHA-256 摘要…"
-                : $"正在下载 {dl.VersionTag} · {dl.StatusText}";
-            if (dl.Progress01 is { } p)
+            SettingsUpdateVersionText.Text = $"当前版本：{updateCoordinator.FormatVersionBadge()}";
+            bool busy = updateCoordinator.IsChecking || updateCoordinator.IsDownloading || updateApplyInProgress;
+            SettingsCheckUpdatesButton.IsEnabled = !busy;
+            SettingsCheckUpdatesButton.Content = updateCoordinator.IsChecking ? "正在检查…" : "检查更新";
+
+            var dl = updateCoordinator.DownloadProgress;
+            if (dl is { IsActive: true })
             {
-                SettingsUpdateProgressBar.IsIndeterminate = false;
-                SettingsUpdateProgressBar.Value = Math.Clamp(p * 100.0, 0.0, 100.0);
-            }
-            else
-            {
-                SettingsUpdateProgressBar.IsIndeterminate = true;
-            }
-            SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
-            SettingsCancelUpdateButton.Visibility = Visibility.Visible;
-            SettingsCancelUpdateButton.IsEnabled = dl.Stage == AppUpdateDownloadStage.Downloading;
-            SettingsOpenReleasePageButton.Content = "查看更新日志";
-            SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
-            SettingsUpdateStatusText.Text = dl.StatusText;
-            SettingsUpdateNoticeBar.IsOpen = false;
-            return;
-        }
-
-        SettingsUpdateProgressPanel.Visibility = Visibility.Collapsed;
-        SettingsCancelUpdateButton.Visibility = Visibility.Collapsed;
-
-        if (updateCoordinator.ActiveNotice is { } notice)
-        {
-            SettingsUpdateNoticeBar.Severity = notice.IsError ? InfoBarSeverity.Warning : InfoBarSeverity.Informational;
-            SettingsUpdateNoticeBar.Title = notice.Title;
-            SettingsUpdateNoticeBar.Message = notice.Message;
-            SettingsUpdateNoticeBar.IsOpen = true;
-            SettingsUpdateStatusText.Text = notice.Message;
-            SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
-            SettingsOpenReleasePageButton.Content = "前往下载页";
-            SettingsOpenReleasePageButton.Visibility = notice.SuggestManualDownloadPage ? Visibility.Visible : Visibility.Collapsed;
-            return;
-        }
-
-        if (updateCoordinator.HasReadyPackage)
-        {
-            string ver = updateCoordinator.AvailableRelease?.Version.NormalizedTag ?? "新版本";
-            SettingsInstallUpdateButton.Content = "立即重启更新";
-            SettingsInstallUpdateButton.Tag = "apply-ready";
-            SettingsInstallUpdateButton.Visibility = Visibility.Visible;
-            SettingsInstallUpdateButton.IsEnabled = !updateApplyInProgress;
-            SettingsOpenReleasePageButton.Content = "查看更新日志";
-            SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
-            SettingsUpdateStatusText.Text = $"新版本 {ver} 已通过 SHA-256 校验，随时可以重启应用更新。";
-            SettingsUpdateNoticeBar.IsOpen = false;
-            return;
-        }
-
-        var lastCheck = updateCoordinator.LastCheckResult;
-        if (lastCheck is null)
-        {
-            SettingsUpdateNoticeBar.IsOpen = false;
-            SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
-            SettingsOpenReleasePageButton.Visibility = Visibility.Collapsed;
-            SettingsUpdateStatusText.Text = updateCoordinator.IsPackaged
-                ? "当前为 Microsoft Store 打包版，更新将由商店渠道管理。"
-                : "点击「检查更新」可立即获取最新正式版信息。";
-            return;
-        }
-
-        switch (lastCheck.Status)
-        {
-            case AppUpdateCheckStatus.SkippedOffline:
-                SettingsUpdateNoticeBar.Severity = InfoBarSeverity.Warning;
-                SettingsUpdateNoticeBar.Title = "离线模式已开启";
-                SettingsUpdateNoticeBar.Message = AppUpdateConstants.OfflineModeBlockedMessage;
-                SettingsUpdateNoticeBar.IsOpen = true;
-                SettingsUpdateStatusText.Text = AppUpdateConstants.OfflineModeBlockedMessage;
-                SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
-                SettingsOpenReleasePageButton.Visibility = Visibility.Collapsed;
-                break;
-
-            case AppUpdateCheckStatus.UpToDate:
-                SettingsUpdateNoticeBar.IsOpen = false;
-                SettingsUpdateStatusText.Text = lastCheck.Message ?? $"已是最新版本（{updateCoordinator.CurrentVersion.NormalizedTag}）";
-                SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
-                SettingsOpenReleasePageButton.Visibility = Visibility.Collapsed;
-                break;
-
-            case AppUpdateCheckStatus.UpdateAvailable when lastCheck.Release is { } release:
-                SettingsUpdateNoticeBar.IsOpen = false;
-                SettingsUpdateStatusText.Text = $"发现新版本 {release.Version.NormalizedTag}：{release.ReleaseNotesSummary}";
-                if (!updateCoordinator.IsPackaged && release.CanInPlaceUpdate)
+                SettingsUpdateProgressPanel.Visibility = Visibility.Visible;
+                SettingsUpdateProgressText.Text = dl.Stage == AppUpdateDownloadStage.Verifying
+                    ? $"正在校验 {dl.VersionTag} 的 SHA-256 摘要…"
+                    : $"正在下载 {dl.VersionTag} · {dl.StatusText}";
+                if (dl.Progress01 is { } p)
                 {
-                    SettingsInstallUpdateButton.Content = "立即更新";
-                    SettingsInstallUpdateButton.Tag = "start-download";
-                    SettingsInstallUpdateButton.Visibility = Visibility.Visible;
-                    SettingsInstallUpdateButton.IsEnabled = true;
-                    SettingsOpenReleasePageButton.Content = "查看更新日志";
-                    SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
+                    SettingsUpdateProgressBar.IsIndeterminate = false;
+                    SettingsUpdateProgressBar.Value = Math.Clamp(p * 100.0, 0.0, 100.0);
                 }
                 else
                 {
-                    SettingsInstallUpdateButton.Content = updateCoordinator.IsPackaged ? "前往商店更新" : "前往下载页";
-                    SettingsInstallUpdateButton.Tag = "open-release";
-                    SettingsInstallUpdateButton.Visibility = Visibility.Visible;
-                    SettingsInstallUpdateButton.IsEnabled = true;
-                    SettingsOpenReleasePageButton.Visibility = Visibility.Collapsed;
+                    SettingsUpdateProgressBar.IsIndeterminate = true;
                 }
-                break;
-
-            case AppUpdateCheckStatus.Ignored when lastCheck.Release is { } ignoredRelease:
-                SettingsUpdateNoticeBar.IsOpen = false;
-                SettingsUpdateStatusText.Text = $"已忽略版本 {ignoredRelease.Version.NormalizedTag}（点击「检查更新」可重新获取）。";
                 SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
+                SettingsCancelUpdateButton.Visibility = Visibility.Visible;
+                SettingsCancelUpdateButton.IsEnabled = dl.Stage == AppUpdateDownloadStage.Downloading;
                 SettingsOpenReleasePageButton.Content = "查看更新日志";
                 SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
-                break;
-
-            case AppUpdateCheckStatus.UnsupportedInCurrentMode:
+                SettingsUpdateStatusText.Text = dl.StatusText;
                 SettingsUpdateNoticeBar.IsOpen = false;
-                SettingsUpdateStatusText.Text = lastCheck.Message ?? "当前为 Microsoft Store 打包版，更新将由商店渠道管理。";
-                SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
-                SettingsOpenReleasePageButton.Visibility = Visibility.Collapsed;
-                break;
+                return;
+            }
 
-            default:
-                SettingsUpdateNoticeBar.Severity = InfoBarSeverity.Warning;
-                SettingsUpdateNoticeBar.Title = "检查更新失败";
-                SettingsUpdateNoticeBar.Message = lastCheck.Message ?? "无法连接到更新服务器，请稍后重试。";
+            SettingsUpdateProgressPanel.Visibility = Visibility.Collapsed;
+            SettingsCancelUpdateButton.Visibility = Visibility.Collapsed;
+
+            if (updateCoordinator.ActiveNotice is { } notice)
+            {
+                SettingsUpdateNoticeBar.Severity = notice.IsError ? InfoBarSeverity.Warning : InfoBarSeverity.Informational;
+                SettingsUpdateNoticeBar.Title = notice.Title;
+                SettingsUpdateNoticeBar.Message = notice.Message;
                 SettingsUpdateNoticeBar.IsOpen = true;
-                SettingsUpdateStatusText.Text = string.IsNullOrWhiteSpace(lastCheck.ErrorDetail)
-                    ? (lastCheck.Message ?? "检查更新失败")
-                    : $"{lastCheck.Message}（{lastCheck.ErrorDetail}）";
+                SettingsUpdateStatusText.Text = notice.Message;
                 SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
                 SettingsOpenReleasePageButton.Content = "前往下载页";
+                SettingsOpenReleasePageButton.Visibility = notice.SuggestManualDownloadPage ? Visibility.Visible : Visibility.Collapsed;
+                return;
+            }
+
+            if (updateCoordinator.HasReadyPackage)
+            {
+                string ver = updateCoordinator.AvailableRelease?.Version.NormalizedTag ?? "新版本";
+                SettingsInstallUpdateButton.Content = "立即重启更新";
+                SettingsInstallUpdateButton.Tag = "apply-ready";
+                SettingsInstallUpdateButton.Visibility = Visibility.Visible;
+                SettingsInstallUpdateButton.IsEnabled = !updateApplyInProgress;
+                SettingsOpenReleasePageButton.Content = "查看更新日志";
                 SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
-                break;
+                SettingsUpdateStatusText.Text = $"新版本 {ver} 已通过 SHA-256 校验，随时可以重启应用更新。";
+                SettingsUpdateNoticeBar.IsOpen = false;
+                return;
+            }
+
+            var lastCheck = updateCoordinator.LastCheckResult;
+            if (lastCheck is null)
+            {
+                SettingsUpdateNoticeBar.IsOpen = false;
+                SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
+                SettingsOpenReleasePageButton.Visibility = Visibility.Collapsed;
+                SettingsUpdateStatusText.Text = updateCoordinator.IsPackaged
+                    ? "当前通过 Microsoft Store 分发与更新。"
+                    : "点击「检查更新」可立即获取最新正式版信息。";
+                return;
+            }
+
+            switch (lastCheck.Status)
+            {
+                case AppUpdateCheckStatus.SkippedOffline:
+                    SettingsUpdateNoticeBar.Severity = InfoBarSeverity.Warning;
+                    SettingsUpdateNoticeBar.Title = "离线模式已开启";
+                    SettingsUpdateNoticeBar.Message = AppUpdateConstants.OfflineModeBlockedMessage;
+                    SettingsUpdateNoticeBar.IsOpen = true;
+                    SettingsUpdateStatusText.Text = AppUpdateConstants.OfflineModeBlockedMessage;
+                    SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
+                    SettingsOpenReleasePageButton.Visibility = Visibility.Collapsed;
+                    break;
+
+                case AppUpdateCheckStatus.UpToDate:
+                    SettingsUpdateNoticeBar.IsOpen = false;
+                    SettingsUpdateStatusText.Text = lastCheck.Message ?? $"已是最新版本（{updateCoordinator.CurrentVersion.NormalizedTag}）";
+                    SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
+                    SettingsOpenReleasePageButton.Visibility = Visibility.Collapsed;
+                    break;
+
+                case AppUpdateCheckStatus.UpdateAvailable when lastCheck.Release is { } release:
+                    SettingsUpdateNoticeBar.IsOpen = false;
+                    SettingsUpdateStatusText.Text = $"发现新版本 {release.Version.NormalizedTag}：{release.ReleaseNotesSummary}";
+                    if (!updateCoordinator.IsPackaged && release.CanInPlaceUpdate)
+                    {
+                        SettingsInstallUpdateButton.Content = "立即更新";
+                        SettingsInstallUpdateButton.Tag = "start-download";
+                        SettingsInstallUpdateButton.Visibility = Visibility.Visible;
+                        SettingsInstallUpdateButton.IsEnabled = true;
+                        SettingsOpenReleasePageButton.Content = "查看更新日志";
+                        SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
+                    }
+                    else
+                    {
+                        SettingsInstallUpdateButton.Content = updateCoordinator.IsPackaged ? "前往商店更新" : "前往下载页";
+                        SettingsInstallUpdateButton.Tag = "open-release";
+                        SettingsInstallUpdateButton.Visibility = Visibility.Visible;
+                        SettingsInstallUpdateButton.IsEnabled = true;
+                        SettingsOpenReleasePageButton.Visibility = Visibility.Collapsed;
+                    }
+                    break;
+
+                case AppUpdateCheckStatus.Ignored when lastCheck.Release is { } ignoredRelease:
+                    SettingsUpdateNoticeBar.IsOpen = false;
+                    SettingsUpdateStatusText.Text = $"已忽略版本 {ignoredRelease.Version.NormalizedTag}（点击「检查更新」可重新获取）。";
+                    SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
+                    SettingsOpenReleasePageButton.Content = "查看更新日志";
+                    SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
+                    break;
+
+                case AppUpdateCheckStatus.UnsupportedInCurrentMode:
+                    SettingsUpdateNoticeBar.IsOpen = false;
+                    SettingsUpdateStatusText.Text = lastCheck.Message ?? "当前通过 Microsoft Store 分发与更新。";
+                    SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
+                    SettingsOpenReleasePageButton.Visibility = Visibility.Collapsed;
+                    break;
+
+                default:
+                    SettingsUpdateNoticeBar.Severity = InfoBarSeverity.Warning;
+                    SettingsUpdateNoticeBar.Title = "检查更新失败";
+                    SettingsUpdateNoticeBar.Message = lastCheck.Message ?? "无法连接到更新服务器，请稍后重试。";
+                    SettingsUpdateNoticeBar.IsOpen = true;
+                    SettingsUpdateStatusText.Text = string.IsNullOrWhiteSpace(lastCheck.ErrorDetail)
+                        ? (lastCheck.Message ?? "检查更新失败")
+                        : $"{lastCheck.Message}（{lastCheck.ErrorDetail}）";
+                    SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
+                    SettingsOpenReleasePageButton.Content = "前往下载页";
+                    SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
+                    break;
+            }
         }
-        RefreshSettingsHeroSummary();
+        finally
+        {
+            RefreshSettingsHeroSummary();
+        }
     }
 
     private void OnSettingsAutoCheckUpdatesToggled(object sender, RoutedEventArgs e)
@@ -418,12 +393,14 @@ public sealed partial class MainWindow
 
         if (string.Equals(action, "open-release", StringComparison.Ordinal))
         {
+            if (activityFlyoutOpen) ActivityFlyout.Hide();
             OpenExternalUpdateUrl(updateCoordinator.GetBestReleasePageUrl());
             return;
         }
 
         if (string.Equals(action, "apply-ready", StringComparison.Ordinal) || updateCoordinator.HasReadyPackage)
         {
+            if (activityFlyoutOpen) ActivityFlyout.Hide();
             await TryApplyReadyUpdateAsync();
             return;
         }
@@ -440,6 +417,7 @@ public sealed partial class MainWindow
     private void OnAppUpdateChangelogClicked(object sender, RoutedEventArgs e)
     {
         if (closed || updateCoordinator is null) return;
+        if (activityFlyoutOpen) ActivityFlyout.Hide();
         OpenExternalUpdateUrl(updateCoordinator.GetBestReleasePageUrl());
     }
 
@@ -453,9 +431,9 @@ public sealed partial class MainWindow
         }
     }
 
-    private void OnAppUpdateBannerClosed(InfoBar sender, object args)
+    private void OnActivityUpdateDismissClicked(object sender, RoutedEventArgs e)
     {
-        if (closed || singingVisible) return;
+        if (closed) return;
         updateCoordinator?.DismissBannerForSession();
     }
 

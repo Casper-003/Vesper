@@ -211,6 +211,8 @@
                 <ProgressRing Width="16" Height="16" Foreground="{TemplateBinding Foreground}" IsIndeterminate="True" IsActive="{Binding IsIndeterminateBusy}" Visibility="{Binding IsIndeterminateBusy, Converter={StaticResource BoolVisibility}}"/>
                 <ProgressRing Width="16" Height="16" Foreground="{TemplateBinding Foreground}" Background="{ThemeResource ControlStrokeColorDefaultBrush}" IsIndeterminate="False" Minimum="0" Maximum="100" Value="{Binding ProgressPercent}" Visibility="{Binding IsDeterminateBusy, Converter={StaticResource BoolVisibility}}"/>
                 <FontIcon Glyph="{Binding Glyph}" FontSize="16" Foreground="{TemplateBinding Foreground}" Visibility="{Binding Idle, Converter={StaticResource BoolVisibility}}"/>
+                <Border Width="6" Height="6" CornerRadius="3" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,9,11,0" Background="{ThemeResource AccentFillColorDefaultBrush}" Visibility="{Binding ShowAccentBadge, Converter={StaticResource BoolVisibility}}"/>
+                <Border Width="6" Height="6" CornerRadius="3" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,9,11,0" Background="{ThemeResource SystemFillColorCautionBrush}" Visibility="{Binding ShowCautionBadge, Converter={StaticResource BoolVisibility}}"/>
               </Grid>
               <TextBlock Grid.Column="1" Margin="4,0,12,0" VerticalAlignment="Center" Text="{Binding Label}" TextTrimming="CharacterEllipsis" MaxLines="1" FontSize="{TemplateBinding FontSize}" FontWeight="{TemplateBinding FontWeight}" Foreground="{TemplateBinding Foreground}" IsHitTestVisible="False" Visibility="{Binding IsPaneOpen, Converter={StaticResource BoolVisibility}}"/>
             </Grid>
@@ -353,11 +355,12 @@
                 <Grid.RowDefinitions>
                   <RowDefinition Height="Auto"/>
                   <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="Auto"/>
                   <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
                 <Grid ColumnSpacing="8" Visibility="{Binding ShowHeader, Converter={StaticResource BoolVisibility}}">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                  <TextBlock Text="后台任务" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                  <TextBlock Text="{Binding HeaderTitle}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
                   <TextBlock Grid.Column="1" Text="{Binding HeaderSummary}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Visibility="{Binding HasHeaderSummary, Converter={StaticResource BoolVisibility}}"/>
                 </Grid>
                 <Border Grid.Row="1" Width="288" Padding="10,7" CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Visibility="{Binding HasProblemBanner, Converter={StaticResource BoolVisibility}}">
@@ -367,11 +370,38 @@
                     <TextBlock Grid.Column="1" Text="{Binding ProblemBannerText}" FontSize="12" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"/>
                   </Grid>
                 </Border>
-                <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" Padding="4,2" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding ShowEmptyState, Converter={StaticResource BoolVisibility}}">
+                <Border Grid.Row="2" Width="288" Padding="10,9" CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Visibility="{Binding HasUpdateCard, Converter={StaticResource BoolVisibility}}">
+                  <StackPanel Spacing="8">
+                    <Grid ColumnSpacing="6">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                      <Grid VerticalAlignment="Center">
+                        <FontIcon Glyph="{Binding UpdateCardGlyph}" FontSize="14" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Visibility="{Binding UpdateCardIsInfo, Converter={StaticResource BoolVisibility}}"/>
+                        <FontIcon Glyph="{Binding UpdateCardGlyph}" FontSize="14" Foreground="{ThemeResource SystemFillColorSuccessBrush}" Visibility="{Binding UpdateCardIsReady, Converter={StaticResource BoolVisibility}}"/>
+                        <FontIcon Glyph="{Binding UpdateCardGlyph}" FontSize="14" Foreground="{ThemeResource SystemFillColorCautionBrush}" Visibility="{Binding UpdateCardIsError, Converter={StaticResource BoolVisibility}}"/>
+                      </Grid>
+                      <TextBlock Grid.Column="1" Text="{Binding UpdateCardTitle}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                      <Button Grid.Column="2" Width="24" Height="24" Padding="0" Style="{StaticResource SubtleButtonStyle}" Click="OnActivityUpdateDismissClicked" Visibility="{Binding ShowUpdateDismissAction, Converter={StaticResource BoolVisibility}}" ToolTipService.ToolTip="关闭提示" AutomationProperties.Name="关闭更新提示">
+                        <FontIcon Glyph="&#xE711;" FontSize="11"/>
+                      </Button>
+                    </Grid>
+                    <TextBlock Text="{Binding UpdateCardMessage}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" Visibility="{Binding HasUpdateCardMessage, Converter={StaticResource BoolVisibility}}"/>
+                    <Grid ColumnSpacing="4" Visibility="{Binding ShowUpdateActionRow, Converter={StaticResource BoolVisibility}}">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                      <Button HorizontalAlignment="Left" Height="28" Padding="12,0" FontSize="12" Style="{StaticResource AccentButtonStyle}" Content="{Binding UpdatePrimaryActionText}" Tag="{Binding UpdatePrimaryActionTag}" Click="OnAppUpdatePrimaryClicked" Visibility="{Binding ShowUpdatePrimaryAction, Converter={StaticResource BoolVisibility}}"/>
+                      <Button Grid.Column="1" Width="28" Height="28" Padding="0" Style="{StaticResource SubtleButtonStyle}" Click="OnAppUpdateChangelogClicked" Visibility="{Binding ShowUpdateChangelogAction, Converter={StaticResource BoolVisibility}}" ToolTipService.ToolTip="查看更新日志" AutomationProperties.Name="查看更新日志">
+                        <FontIcon Glyph="&#xE8A7;" FontSize="12"/>
+                      </Button>
+                      <Button Grid.Column="2" Width="28" Height="28" Padding="0" Style="{StaticResource SubtleButtonStyle}" Click="OnAppUpdateIgnoreClicked" Visibility="{Binding ShowUpdateIgnoreAction, Converter={StaticResource BoolVisibility}}" ToolTipService.ToolTip="忽略此版本" AutomationProperties.Name="忽略此版本">
+                        <FontIcon Glyph="&#xED1A;" FontSize="12"/>
+                      </Button>
+                    </Grid>
+                  </StackPanel>
+                </Border>
+                <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" Padding="4,2" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding ShowEmptyState, Converter={StaticResource BoolVisibility}}">
                   <FontIcon Glyph="&#xE73E;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
                   <TextBlock Text="暂无任务" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
                 </StackPanel>
-                <ScrollViewer Grid.Row="2" Width="288" MaxHeight="340" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" Visibility="{Binding ShowHeader, Converter={StaticResource BoolVisibility}}">
+                <ScrollViewer Grid.Row="3" Width="288" MaxHeight="340" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" Visibility="{Binding ShowTasksScroll, Converter={StaticResource BoolVisibility}}">
                   <StackPanel Spacing="10">
                     <ItemsControl ItemsSource="{Binding ActiveTasks}" Visibility="{Binding HasActiveTasks, Converter={StaticResource BoolVisibility}}">
                       <ItemsControl.ItemTemplate>
@@ -1218,18 +1248,6 @@
               CloseButtonClick="OnProblemNoticeClosed" Severity="Warning" Message="{Binding Problem}"/>
         </StackPanel>
         <InfoBar x:Name="PreferenceNotice" VerticalAlignment="Bottom" Margin="24,0,24,12" Severity="Warning" IsOpen="False" Message="界面偏好未能保存，下次启动可能恢复默认。"/>
-        <InfoBar x:Name="AppUpdateInfoBar" VerticalAlignment="Top" HorizontalAlignment="Center" MaxWidth="720"
-            Margin="24,12,24,0" Canvas.ZIndex="15" Severity="Informational" IsOpen="False" IsClosable="True"
-            CloseButtonClick="OnAppUpdateBannerClosed">
-          <InfoBar.Content>
-            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,12">
-              <Button x:Name="AppUpdatePrimaryButton" Content="立即更新" Style="{StaticResource AccentButtonStyle}" Click="OnAppUpdatePrimaryClicked"/>
-              <Button x:Name="AppUpdateCancelButton" Content="取消下载" Visibility="Collapsed" Click="OnAppUpdateCancelClicked"/>
-              <Button x:Name="AppUpdateChangelogButton" Content="查看更新日志" Click="OnAppUpdateChangelogClicked"/>
-              <Button x:Name="AppUpdateIgnoreButton" Content="忽略此版本" Style="{StaticResource SubtleButtonStyle}" Click="OnAppUpdateIgnoreClicked"/>
-            </StackPanel>
-          </InfoBar.Content>
-        </InfoBar>
       </Grid>
       </Grid>
       </Grid>

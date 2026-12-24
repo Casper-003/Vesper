@@ -12,7 +12,24 @@ public sealed record ActivitySnapshot(
     string Glyph,
     bool IsIndeterminate = true,
     double ProgressPercent = 0,
-    string TaskKey = "");
+    string TaskKey = "",
+    bool ShowAccentBadge = false,
+    bool ShowCautionBadge = false);
+
+public sealed record ActivityUpdateCardState(
+    string Title,
+    string Message,
+    string Glyph,
+    bool IsError,
+    bool IsReady,
+    string PrimaryActionText,
+    string PrimaryActionTag,
+    bool ShowPrimaryAction,
+    bool ShowChangelogAction,
+    bool ShowIgnoreAction,
+    bool ShowDismissAction,
+    string SlotLabel,
+    string SlotTooltip);
 
 // 后台可频繁报告进度，界面只展示最新快照，每个已展示状态至少保持一秒；
 // 同一确定进度任务的百分比平滑推进，不打破跨任务切换的防抖保持。
@@ -34,6 +51,8 @@ public sealed class ActivityStatusPresenter : INotifyPropertyChanged
     public string Label => current.Label;
     public string Tooltip => current.Tooltip;
     public string Glyph => current.Glyph;
+    public bool ShowAccentBadge => !current.IsBusy && current.ShowAccentBadge;
+    public bool ShowCautionBadge => !current.IsBusy && current.ShowCautionBadge;
     public bool IsPaneOpen
     {
         get => isPaneOpen;
@@ -87,7 +106,9 @@ public sealed class ActivityStatusPresenter : INotifyPropertyChanged
             nameof(ProgressPercent),
             nameof(Label),
             nameof(Tooltip),
-            nameof(Glyph)
+            nameof(Glyph),
+            nameof(ShowAccentBadge),
+            nameof(ShowCautionBadge)
         })
         {
             Notify(property);
@@ -241,6 +262,7 @@ public sealed class ActivityFlyoutViewModel : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 
     private string problemBannerText = "";
+    private ActivityUpdateCardState? updateCard;
 
     public ObservableCollection<ActivityTaskRowModel> ActiveTasks { get; } = [];
     public ObservableCollection<ActivityTaskRowModel> RecentTasks { get; } = [];
@@ -248,16 +270,35 @@ public sealed class ActivityFlyoutViewModel : INotifyPropertyChanged
     public bool HasActiveTasks => ActiveTasks.Count > 0;
     public bool HasRecentTasks => RecentTasks.Count > 0;
     public bool HasProblemBanner => !string.IsNullOrWhiteSpace(problemBannerText);
-    public bool ShowEmptyState => ActiveTasks.Count == 0 && RecentTasks.Count == 0 && !HasProblemBanner;
+    public bool HasUpdateCard => updateCard is not null;
+    public bool ShowEmptyState => ActiveTasks.Count == 0 && RecentTasks.Count == 0 && !HasProblemBanner && !HasUpdateCard;
     public bool ShowHeader => !ShowEmptyState;
+    public bool ShowTasksScroll => HasActiveTasks || HasRecentTasks;
+    public string HeaderTitle => (HasActiveTasks || HasRecentTasks || HasProblemBanner) ? "后台任务" : "应用更新";
     public string ProblemBannerText => problemBannerText;
     public string HeaderSummary => ActiveTasks.Count > 0 ? $"{ActiveTasks.Count} 项" : "";
     public bool HasHeaderSummary => ActiveTasks.Count > 0;
 
+    public string UpdateCardTitle => updateCard?.Title ?? "";
+    public string UpdateCardMessage => updateCard?.Message ?? "";
+    public bool HasUpdateCardMessage => !string.IsNullOrWhiteSpace(updateCard?.Message);
+    public string UpdateCardGlyph => updateCard?.Glyph ?? "\uE777";
+    public bool UpdateCardIsError => updateCard?.IsError == true;
+    public bool UpdateCardIsReady => updateCard is { IsError: false, IsReady: true };
+    public bool UpdateCardIsInfo => updateCard is { IsError: false, IsReady: false };
+    public string UpdatePrimaryActionText => updateCard?.PrimaryActionText ?? "";
+    public string UpdatePrimaryActionTag => updateCard?.PrimaryActionTag ?? "";
+    public bool ShowUpdatePrimaryAction => updateCard?.ShowPrimaryAction == true;
+    public bool ShowUpdateChangelogAction => updateCard?.ShowChangelogAction == true;
+    public bool ShowUpdateIgnoreAction => updateCard?.ShowIgnoreAction == true;
+    public bool ShowUpdateDismissAction => updateCard?.ShowDismissAction == true;
+    public bool ShowUpdateActionRow => ShowUpdatePrimaryAction || ShowUpdateChangelogAction || ShowUpdateIgnoreAction;
+
     public void ApplySnapshot(
         IReadOnlyList<BackgroundTaskEntry> active,
         IReadOnlyList<BackgroundTaskEntry> recent,
-        string? problem)
+        string? problem,
+        ActivityUpdateCardState? nextUpdateCard = null)
     {
         bool activeChanged = Reconcile(ActiveTasks, active);
         bool recentChanged = Reconcile(RecentTasks, recent);
@@ -271,12 +312,35 @@ public sealed class ActivityFlyoutViewModel : INotifyPropertyChanged
             Notify(nameof(HasProblemBanner));
         }
 
-        if (activeChanged || recentChanged || problemChanged)
+        bool updateChanged = !Equals(updateCard, nextUpdateCard);
+        if (updateChanged)
+        {
+            updateCard = nextUpdateCard;
+            Notify(nameof(HasUpdateCard));
+            Notify(nameof(UpdateCardTitle));
+            Notify(nameof(UpdateCardMessage));
+            Notify(nameof(HasUpdateCardMessage));
+            Notify(nameof(UpdateCardGlyph));
+            Notify(nameof(UpdateCardIsError));
+            Notify(nameof(UpdateCardIsReady));
+            Notify(nameof(UpdateCardIsInfo));
+            Notify(nameof(UpdatePrimaryActionText));
+            Notify(nameof(UpdatePrimaryActionTag));
+            Notify(nameof(ShowUpdatePrimaryAction));
+            Notify(nameof(ShowUpdateChangelogAction));
+            Notify(nameof(ShowUpdateIgnoreAction));
+            Notify(nameof(ShowUpdateDismissAction));
+            Notify(nameof(ShowUpdateActionRow));
+        }
+
+        if (activeChanged || recentChanged || problemChanged || updateChanged)
         {
             Notify(nameof(HasActiveTasks));
             Notify(nameof(HasRecentTasks));
+            Notify(nameof(ShowTasksScroll));
             Notify(nameof(ShowEmptyState));
             Notify(nameof(ShowHeader));
+            Notify(nameof(HeaderTitle));
             Notify(nameof(HeaderSummary));
             Notify(nameof(HasHeaderSummary));
         }

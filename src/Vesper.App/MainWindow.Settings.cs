@@ -103,7 +103,7 @@ public sealed partial class MainWindow
             return;
 
         string arch = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "ARM64" : "x64";
-        string channel = updateCoordinator?.IsPackaged == true ? "商店版" : "便携版";
+        string channel = updateCoordinator?.IsPackaged == true ? "Microsoft Store" : "Portable";
         SettingsHeroVersionText.Text = $"{GetAppDisplayVersion()} · {arch} · {channel}";
 
         if (monitoring is not null)
