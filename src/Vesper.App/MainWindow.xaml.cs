@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using Vesper.App.Audio;
 using Vesper.Core;
 using Windows.Graphics;
 using Windows.UI.ViewManagement;
@@ -16,8 +17,7 @@ namespace Vesper.App;
 
 public sealed partial class MainWindow : Window
 {
-    private readonly string preferencesPath = Path.Combine(Environment.GetFolderPath(
-        Environment.SpecialFolder.LocalApplicationData), "Vesper", "shell-preferences.json");
+    private readonly string preferencesPath = AppStoragePaths.GetShellPreferencesPath();
     private readonly UISettings systemUi = new();
     private readonly Dictionary<string, FrameworkElement> pageContent = [];
     private readonly Dictionary<string, ShellPage> pageOwners = [];

@@ -7,6 +7,7 @@ using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.FileProperties;
 using Windows.Storage.Streams;
+using Vesper.App.Audio;
 using Vesper.Core;
 
 namespace Vesper.App;
@@ -53,7 +54,7 @@ public sealed partial class MainWindow
             ?? Environment.GetEnvironmentVariable("VESPER_COLOR_CHECK_PATH");
         if (report is { Length: > 0 })
             return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(report))!, "artwork-check-cache-" + Environment.ProcessId);
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Vesper", "Artwork");
+        return AppStoragePaths.GetArtworkCacheDirectory();
     }
 
     internal static Uri NormalizeThumbnailUri(Uri url) => AlbumArtwork.NormalizeThumbnailUri(url);

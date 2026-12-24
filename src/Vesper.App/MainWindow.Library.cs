@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.Windows.Storage.Pickers;
 using Windows.Storage;
+using Vesper.App.Audio;
 using Vesper.Core;
 
 namespace Vesper.App;
@@ -18,7 +19,7 @@ public sealed class BooleanToVisibilityConverter : IValueConverter
 
 public sealed partial class MainWindow
 {
-    private readonly MainViewModel viewModel = new(SearchCheckStorePath());
+    private readonly MainViewModel viewModel = new(SearchCheckStorePath() ?? AppStoragePaths.GetLibraryPath());
     private bool libraryInitialized;
     private bool pickingFolder;
     private readonly DispatcherTimer libraryFeedbackTimer = new() { Interval = TimeSpan.FromSeconds(4) };

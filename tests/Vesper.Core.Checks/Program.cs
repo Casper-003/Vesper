@@ -263,6 +263,7 @@ try
         "新路径已存在曲库时不回退或覆盖为旧 Prototype 记录");
 
     Vesper.Core.Checks.SingingSeparationWaitChecks.Run(Check);
+    Vesper.Core.Checks.StoragePathChecks.Run(root, Check);
     await Vesper.Core.Checks.AppUpdateChecks.RunAsync(root, Check);
 
     Console.WriteLine($"{count} checks passed.");
