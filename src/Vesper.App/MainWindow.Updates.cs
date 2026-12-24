@@ -31,7 +31,9 @@ public sealed partial class MainWindow
         updateCoordinator = new AppUpdateCoordinator(
             isOfflineModeProvider: () => IsOfflineMode,
             isAutoCheckEnabledProvider: () => autoCheckUpdates,
-            getIgnoredVersionProvider: () => ignoredUpdateVersion);
+            getIgnoredVersionProvider: () => ignoredUpdateVersion,
+            dispatcherQueue: DispatcherQueue,
+            windowHandleProvider: () => closed ? 0 : Microsoft.UI.Win32Interop.GetWindowFromWindowId(AppWindow.Id));
 
         updateCoordinator.StateChanged += OnUpdateCoordinatorStateChanged;
         updateCoordinator.DownloadStateChanged += OnUpdateDownloadStateChanged;
@@ -160,7 +162,9 @@ public sealed partial class MainWindow
                 Glyph: notice.IsError ? "\uE7BA" : "\uE777",
                 IsError: notice.IsError,
                 IsReady: false,
-                PrimaryActionText: notice.SuggestManualDownloadPage ? "前往下载页" : "",
+                PrimaryActionText: notice.SuggestManualDownloadPage
+                    ? (updateCoordinator.IsPackaged ? "打开 Microsoft Store" : "前往下载页")
+                    : "",
                 PrimaryActionTag: "open-release",
                 ShowPrimaryAction: notice.SuggestManualDownloadPage,
                 ShowChangelogAction: false,
@@ -172,6 +176,24 @@ public sealed partial class MainWindow
 
         if (updateCoordinator.HasReadyPackage && !updateCoordinator.BannerDismissedForSession)
         {
+            if (updateCoordinator.IsPackaged)
+            {
+                return new ActivityUpdateCardState(
+                    Title: "商店更新已就绪",
+                    Message: "已通过 Microsoft Store 下载完成，点击安全退出并完成增量更新。",
+                    Glyph: "\uE73E",
+                    IsError: false,
+                    IsReady: true,
+                    PrimaryActionText: "立即重启更新",
+                    PrimaryActionTag: "apply-ready",
+                    ShowPrimaryAction: !singingVisible,
+                    ShowChangelogAction: false,
+                    ShowIgnoreAction: false,
+                    ShowDismissAction: true,
+                    SlotLabel: "重启更新",
+                    SlotTooltip: "Microsoft Store 更新已下载完成，点击重启更新。");
+            }
+
             string ver = updateCoordinator.AvailableRelease?.Version.NormalizedTag
                 ?? updateCoordinator.DownloadProgress?.VersionTag
                 ?? "新版本";
@@ -193,10 +215,27 @@ public sealed partial class MainWindow
 
         if (updateCoordinator.AvailableRelease is { } release && !updateCoordinator.BannerDismissedForSession)
         {
-            bool canInPlace = !updateCoordinator.IsPackaged && release.CanInPlaceUpdate;
-            string primaryText = canInPlace
-                ? "立即更新"
-                : updateCoordinator.IsPackaged ? "前往商店更新" : "前往下载页";
+            if (updateCoordinator.IsPackaged)
+            {
+                bool canInApp = release.CanInPlaceUpdate;
+                return new ActivityUpdateCardState(
+                    Title: release.IsMandatory ? "发现重要商店更新" : "发现商店新版本",
+                    Message: release.ReleaseNotesSummary,
+                    Glyph: "\uE777",
+                    IsError: false,
+                    IsReady: false,
+                    PrimaryActionText: canInApp ? "立即更新" : "打开 Microsoft Store",
+                    PrimaryActionTag: canInApp ? "start-download" : "open-release",
+                    ShowPrimaryAction: true,
+                    ShowChangelogAction: false,
+                    ShowIgnoreAction: false,
+                    ShowDismissAction: true,
+                    SlotLabel: "商店更新",
+                    SlotTooltip: "Microsoft Store 有可用更新，点击左下角查看并更新。");
+            }
+
+            bool canInPlace = release.CanInPlaceUpdate;
+            string primaryText = canInPlace ? "立即更新" : "前往下载页";
             string primaryTag = canInPlace ? "start-download" : "open-release";
 
             return new ActivityUpdateCardState(
@@ -234,8 +273,12 @@ public sealed partial class MainWindow
             {
                 SettingsUpdateProgressPanel.Visibility = Visibility.Visible;
                 SettingsUpdateProgressText.Text = dl.Stage == AppUpdateDownloadStage.Verifying
-                    ? $"正在校验 {dl.VersionTag} 的 SHA-256 摘要…"
-                    : $"正在下载 {dl.VersionTag} · {dl.StatusText}";
+                    ? (updateCoordinator.IsPackaged
+                        ? "正在由 Microsoft Store 安装更新…"
+                        : $"正在校验 {dl.VersionTag} 的 SHA-256 摘要…")
+                    : (updateCoordinator.IsPackaged
+                        ? $"正在从 Microsoft Store 下载更新 · {dl.StatusText}"
+                        : $"正在下载 {dl.VersionTag} · {dl.StatusText}");
                 if (dl.Progress01 is { } p)
                 {
                     SettingsUpdateProgressBar.IsIndeterminate = false;
@@ -248,8 +291,15 @@ public sealed partial class MainWindow
                 SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
                 SettingsCancelUpdateButton.Visibility = Visibility.Visible;
                 SettingsCancelUpdateButton.IsEnabled = dl.Stage == AppUpdateDownloadStage.Downloading;
-                SettingsOpenReleasePageButton.Content = "查看更新日志";
-                SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
+                if (updateCoordinator.IsPackaged)
+                {
+                    SettingsOpenReleasePageButton.Visibility = Visibility.Collapsed;
+                }
+                else
+                {
+                    SettingsOpenReleasePageButton.Content = "查看更新日志";
+                    SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
+                }
                 SettingsUpdateStatusText.Text = dl.StatusText;
                 SettingsUpdateNoticeBar.IsOpen = false;
                 return;
@@ -266,21 +316,30 @@ public sealed partial class MainWindow
                 SettingsUpdateNoticeBar.IsOpen = true;
                 SettingsUpdateStatusText.Text = notice.Message;
                 SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
-                SettingsOpenReleasePageButton.Content = "前往下载页";
+                SettingsOpenReleasePageButton.Content = updateCoordinator.IsPackaged ? "打开 Microsoft Store" : "前往下载页";
                 SettingsOpenReleasePageButton.Visibility = notice.SuggestManualDownloadPage ? Visibility.Visible : Visibility.Collapsed;
                 return;
             }
 
             if (updateCoordinator.HasReadyPackage)
             {
-                string ver = updateCoordinator.AvailableRelease?.Version.NormalizedTag ?? "新版本";
                 SettingsInstallUpdateButton.Content = "立即重启更新";
                 SettingsInstallUpdateButton.Tag = "apply-ready";
                 SettingsInstallUpdateButton.Visibility = Visibility.Visible;
                 SettingsInstallUpdateButton.IsEnabled = !updateApplyInProgress;
-                SettingsOpenReleasePageButton.Content = "查看更新日志";
-                SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
-                SettingsUpdateStatusText.Text = $"新版本 {ver} 已通过 SHA-256 校验，随时可以重启应用更新。";
+                if (updateCoordinator.IsPackaged)
+                {
+                    SettingsOpenReleasePageButton.Content = "打开 Microsoft Store";
+                    SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
+                    SettingsUpdateStatusText.Text = "Microsoft Store 更新已下载完成，随时可以安全退出并完成增量更新。";
+                }
+                else
+                {
+                    string ver = updateCoordinator.AvailableRelease?.Version.NormalizedTag ?? "新版本";
+                    SettingsOpenReleasePageButton.Content = "查看更新日志";
+                    SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
+                    SettingsUpdateStatusText.Text = $"新版本 {ver} 已通过 SHA-256 校验，随时可以重启应用更新。";
+                }
                 SettingsUpdateNoticeBar.IsOpen = false;
                 return;
             }
@@ -292,7 +351,7 @@ public sealed partial class MainWindow
                 SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
                 SettingsOpenReleasePageButton.Visibility = Visibility.Collapsed;
                 SettingsUpdateStatusText.Text = updateCoordinator.IsPackaged
-                    ? "当前通过 Microsoft Store 分发与更新。"
+                    ? "点击「检查更新」可通过 Microsoft Store 检查并应用增量更新。"
                     : "点击「检查更新」可立即获取最新正式版信息。";
                 return;
             }
@@ -318,23 +377,47 @@ public sealed partial class MainWindow
 
                 case AppUpdateCheckStatus.UpdateAvailable when lastCheck.Release is { } release:
                     SettingsUpdateNoticeBar.IsOpen = false;
-                    SettingsUpdateStatusText.Text = $"发现新版本 {release.Version.NormalizedTag}：{release.ReleaseNotesSummary}";
-                    if (!updateCoordinator.IsPackaged && release.CanInPlaceUpdate)
+                    if (updateCoordinator.IsPackaged)
                     {
-                        SettingsInstallUpdateButton.Content = "立即更新";
-                        SettingsInstallUpdateButton.Tag = "start-download";
-                        SettingsInstallUpdateButton.Visibility = Visibility.Visible;
-                        SettingsInstallUpdateButton.IsEnabled = true;
-                        SettingsOpenReleasePageButton.Content = "查看更新日志";
-                        SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
+                        SettingsUpdateStatusText.Text = release.ReleaseNotesSummary;
+                        if (release.CanInPlaceUpdate)
+                        {
+                            SettingsInstallUpdateButton.Content = "立即更新";
+                            SettingsInstallUpdateButton.Tag = "start-download";
+                            SettingsInstallUpdateButton.Visibility = Visibility.Visible;
+                            SettingsInstallUpdateButton.IsEnabled = true;
+                            SettingsOpenReleasePageButton.Content = "打开 Microsoft Store";
+                            SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
+                        }
+                        else
+                        {
+                            SettingsInstallUpdateButton.Content = "打开 Microsoft Store";
+                            SettingsInstallUpdateButton.Tag = "open-release";
+                            SettingsInstallUpdateButton.Visibility = Visibility.Visible;
+                            SettingsInstallUpdateButton.IsEnabled = true;
+                            SettingsOpenReleasePageButton.Visibility = Visibility.Collapsed;
+                        }
                     }
                     else
                     {
-                        SettingsInstallUpdateButton.Content = updateCoordinator.IsPackaged ? "前往商店更新" : "前往下载页";
-                        SettingsInstallUpdateButton.Tag = "open-release";
-                        SettingsInstallUpdateButton.Visibility = Visibility.Visible;
-                        SettingsInstallUpdateButton.IsEnabled = true;
-                        SettingsOpenReleasePageButton.Visibility = Visibility.Collapsed;
+                        SettingsUpdateStatusText.Text = $"发现新版本 {release.Version.NormalizedTag}：{release.ReleaseNotesSummary}";
+                        if (release.CanInPlaceUpdate)
+                        {
+                            SettingsInstallUpdateButton.Content = "立即更新";
+                            SettingsInstallUpdateButton.Tag = "start-download";
+                            SettingsInstallUpdateButton.Visibility = Visibility.Visible;
+                            SettingsInstallUpdateButton.IsEnabled = true;
+                            SettingsOpenReleasePageButton.Content = "查看更新日志";
+                            SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
+                        }
+                        else
+                        {
+                            SettingsInstallUpdateButton.Content = "前往下载页";
+                            SettingsInstallUpdateButton.Tag = "open-release";
+                            SettingsInstallUpdateButton.Visibility = Visibility.Visible;
+                            SettingsInstallUpdateButton.IsEnabled = true;
+                            SettingsOpenReleasePageButton.Visibility = Visibility.Collapsed;
+                        }
                     }
                     break;
 
@@ -350,7 +433,8 @@ public sealed partial class MainWindow
                     SettingsUpdateNoticeBar.IsOpen = false;
                     SettingsUpdateStatusText.Text = lastCheck.Message ?? "当前通过 Microsoft Store 分发与更新。";
                     SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
-                    SettingsOpenReleasePageButton.Visibility = Visibility.Collapsed;
+                    SettingsOpenReleasePageButton.Content = "打开 Microsoft Store";
+                    SettingsOpenReleasePageButton.Visibility = updateCoordinator.IsPackaged ? Visibility.Visible : Visibility.Collapsed;
                     break;
 
                 default:
@@ -362,7 +446,7 @@ public sealed partial class MainWindow
                         ? (lastCheck.Message ?? "检查更新失败")
                         : $"{lastCheck.Message}（{lastCheck.ErrorDetail}）";
                     SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
-                    SettingsOpenReleasePageButton.Content = "前往下载页";
+                    SettingsOpenReleasePageButton.Content = updateCoordinator.IsPackaged ? "打开 Microsoft Store" : "前往下载页";
                     SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
                     break;
             }
@@ -452,7 +536,7 @@ public sealed partial class MainWindow
         if (singingVisible)
             return;
 
-        string targetVersion = updateCoordinator.AvailableRelease?.Version.NormalizedTag
+        string targetVersion = updateCoordinator.AvailableRelease?.DisplayVersionLabel
             ?? updateCoordinator.DownloadProgress?.VersionTag
             ?? "新版本";
 
@@ -460,11 +544,14 @@ public sealed partial class MainWindow
         if (activeActivities.Count > 0 && Root.XamlRoot is not null)
         {
             string summary = string.Join("、", activeActivities);
+            string dialogContent = updateCoordinator.IsPackaged
+                ? $"当前正在进行：{summary}。\n立即更新将安全停止音频与后台任务，并交由 Microsoft Store 完成增量安装与重启（个人曲库与设置将被完整保留）。"
+                : $"当前正在进行：{summary}。\n立即更新将安全停止音频与后台任务，退出程序并原地升级至 {targetVersion}（个人曲库、设置与目录内自建文件将被完整保留）。";
             var dialog = new ContentDialog
             {
                 XamlRoot = Root.XamlRoot,
                 Title = "确认退出并更新？",
-                Content = $"当前正在进行：{summary}。\n立即更新将安全停止音频与后台任务，退出程序并原地升级至 {targetVersion}（个人曲库、设置与目录内自建文件将被完整保留）。",
+                Content = dialogContent,
                 PrimaryButtonText = "停止并立即更新",
                 CloseButtonText = "稍后再说",
                 DefaultButton = ContentDialogButton.Close
@@ -487,6 +574,40 @@ public sealed partial class MainWindow
             await viewModel.FlushBackgroundMetadataAsync();
             await viewModel.FlushQueueAsync();
             SavePreferences();
+
+            if (updateCoordinator.IsPackaged)
+            {
+                // Reversibly stop active playback, mic monitoring, and separation so canceling the OS Store prompt
+                // leaves the app cleanly usable without permanently disposing window-owned controllers.
+                try { preview?.Close(); } catch { }
+                try { singing?.Playback.Pause(); } catch { }
+                if (monitoring?.IsMonitoringActive == true || monitoring?.IsStarting == true)
+                {
+                    try { await monitoring.SetMonitoringEnabledAsync(false); } catch { }
+                }
+                if (separationCoordinator is not null)
+                {
+                    try { await separationCoordinator.CancelAllJobsAsync(); } catch { }
+                }
+
+                // Allow OS-initiated shutdown during Store deployment without minimize-to-tray interception.
+                trayExitRequested = true;
+                windowHiddenToTray = false;
+                queueCloseApproved = true;
+
+                await updateCoordinator.InstallReadyStoreUpdateAsync();
+
+                if (!closed)
+                {
+                    trayExitRequested = false;
+                    queueCloseApproved = false;
+                    Root.IsHitTestVisible = true;
+                    updateApplyInProgress = false;
+                    StartLibraryEnrichment();
+                    RefreshUpdateUi();
+                }
+                return;
+            }
 
             if (!updateCoordinator.TryLaunchExternalUpdater(out string? launchError))
             {
@@ -555,8 +676,8 @@ public sealed partial class MainWindow
 
     private void OpenExternalUpdateUrl(string url)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
-            uri = new Uri(AppUpdateConstants.ReleasesPageUrl);
+        if (!AppUpdateConstants.TryNormalizeAllowedExternalUpdateUri(url, out var uri))
+            uri = AppUpdateConstants.ResolveFallbackExternalUpdateUri(updateCoordinator?.IsPackaged == true);
 
         try
         {
@@ -564,7 +685,19 @@ public sealed partial class MainWindow
         }
         catch (Exception ex)
         {
-            viewModel.ReportProblem($"无法打开浏览器：{ex.Message}");
+            if (string.Equals(uri.Scheme, "ms-windows-store", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo(AppUpdateConstants.MicrosoftStoreWebUrl) { UseShellExecute = true });
+                    return;
+                }
+                catch
+                {
+                    // Fall through to report original error.
+                }
+            }
+            viewModel.ReportProblem($"无法打开外部商店或浏览器页面：{ex.Message}");
         }
     }
 }

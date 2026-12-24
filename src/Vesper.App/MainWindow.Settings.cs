@@ -123,9 +123,15 @@ public sealed partial class MainWindow
         {
             SettingsHeroUpdateStatusText.Text = "正在下载更新…";
         }
+        else if (updateCoordinator?.HasReadyPackage == true)
+        {
+            SettingsHeroUpdateStatusText.Text = "更新已就绪";
+        }
         else if (updateCoordinator?.AvailableRelease is { } release)
         {
-            SettingsHeroUpdateStatusText.Text = $"发现新版 {release.Version.NormalizedTag}";
+            SettingsHeroUpdateStatusText.Text = release.HasKnownVersion
+                ? $"发现新版 {release.Version.NormalizedTag}"
+                : "发现商店更新";
         }
         else if (updateCoordinator?.LastCheckResult?.Status == AppUpdateCheckStatus.UpToDate)
         {
