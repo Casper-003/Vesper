@@ -14,7 +14,7 @@
   1. ~~**批次 A（2026-12-15 打 `v0.1.3` 检查点）**~~：~~`A1`~~（[M01](docs/modules/M01.md)） → ~~`A2`~~（[M03](docs/modules/M03.md)） → ~~`A3`~~（[M04](docs/modules/M04.md)）。
   2. ~~**批次 B（2026-12-16 完结并打 `v0.1.4` 检查点）**~~：~~`B1`~~（[M02](docs/modules/M02.md)／[M01](docs/modules/M01.md)） → ~~`B2`~~ 便携版应用内检查与原地覆盖更新（[M01](docs/modules/M01.md)）。
   3. ~~**批次 C（2026-12-20 完结并打 `v0.1.5` 检查点）**~~：~~`C1`~~ 原生 MIT C++ `Signalsmith Stretch` 热移调（[M08](docs/modules/M08.md)） → ~~`C2`~~ Win11 设置分层钻取与自适应居中重构（[M01](docs/modules/M01.md)）。
-  4. **批次 D（当前激活 · 商店上架收官）**：~~`D1` 单工程便携 ZIP＋MSIX `.msixupload` 双模式打包~~（**2026-12-24 已合入 `main` 销账**，Partner Center 已保留 **`Vesper KTV`** / `Casper-3.VesperKTV` / `9NMDTF6BWJFN`，并迁出顶部更新弹窗至左下角状态区）→ **`D2` 沙盒兼容与合规（当前激活）** → `D3` 商店版 `StoreContext` 更新接入 → `D4` 1 小时真机烤机并提交 Microsoft Store 发布 `0.2.0`。
+  4. **批次 D（当前激活 · 商店上架收官）**：~~`D1` 双模式打包~~（2026-12-24 已销账，`Vesper KTV` / `Casper-3.VesperKTV` / `9NMDTF6BWJFN`，更新提示迁至左下角）→ ~~`D2` 全沙盒隔离与隐私合规~~（2026-12-24 已销账，`LocalFolder`+`LocalCacheFolder` 全沙盒零残留＋首次单向继承）→ **`D3` 商店版 `StoreContext` 更新接入（当前激活）** → `D4` 1 小时真机烤机并提交 Microsoft Store 发布 `0.2.0`。
 - **延后至 `0.3.0+` / 搁置**：ASIO（`O5.1`）、FFT 频谱与曲库进阶评估（`O5.2-ext`/`O5.3`）、新想法候补收容池、M06 手机点歌与「创作」页。
 
 ## 规则入口
