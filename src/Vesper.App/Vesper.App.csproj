@@ -74,6 +74,27 @@
     <!-- Only MSIX visual assets enter PRI indexing; runtime assets flow cleanly via Publish/MsixContent without PRI qualifier parsing. -->
     <Content Include="Assets\Msix\**\*.png" />
   </ItemGroup>
+  <Target Name="InvalidatePriCacheOnPackageModeChange"
+          BeforeTargets="GenerateProjectPriFile;_GenerateProjectPriConfigurationFiles;PrepareMsixPackage"
+          Condition="'$(IntermediateOutputPath)' != ''">
+    <PropertyGroup>
+      <_PackageModeMarkerFile>$(IntermediateOutputPath).vesper-package-mode.txt</_PackageModeMarkerFile>
+      <_PreviousPackageMode Condition="Exists('$(_PackageModeMarkerFile)')">$([System.IO.File]::ReadAllText('$(_PackageModeMarkerFile)').Trim())</_PreviousPackageMode>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_PreviousPackageMode)' != '$(WindowsPackageType)'">
+      <_StalePriFiles Include="$(IntermediateOutputPath)*resfiles*" />
+      <_StalePriFiles Include="$(IntermediateOutputPath)priconfig.xml*" />
+      <_StalePriFiles Include="$(IntermediateOutputPath)qualifiers.txt*" />
+      <_StalePriFiles Include="$(TargetDir)resources.pri" />
+      <_StalePriFiles Include="$(TargetDir)$(TargetName).pri" />
+    </ItemGroup>
+    <Delete Files="@(_StalePriFiles)" Condition="'$(_PreviousPackageMode)' != '$(WindowsPackageType)' and '@(_StalePriFiles)' != ''" />
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <WriteLinesToFile File="$(_PackageModeMarkerFile)"
+                      Lines="$(WindowsPackageType)"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true" />
+  </Target>
   <Target Name="DeduplicateMsixNativePayload"
           AfterTargets="GetPackagingOutputs"
           BeforeTargets="_ComputeAppxPackagePayload"
