@@ -70,3 +70,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet build src/Vesper.App/Vesper.App.csproj -c Release -r win-arm64 -p:Platform=ARM64 -warnaserror /nr:false
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package and validate MSIX (win-x64, zero warnings)
+        shell: pwsh
+        run: pwsh -File scripts/package-msix.ps1 -Architectures x64 -SkipChecks -SkipEnsureNative -NoStoreUpload -OutputDir dist/ci-msix

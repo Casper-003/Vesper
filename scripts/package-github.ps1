@@ -190,6 +190,13 @@ foreach ($target in $targets) {
         }
     }
 
+    foreach ($forbidden in @('Package.appxmanifest', 'Assets\Msix')) {
+        $forbiddenFull = Join-Path $stageDir $forbidden
+        if (Test-Path $forbiddenFull) {
+            throw "Portable package ($($target.Rid)) unexpectedly contains MSIX-only item: $forbidden"
+        }
+    }
+
     $exePath = Join-Path $stageDir 'Vesper.App.exe'
     $productVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exePath).ProductVersion
     if ([string]::IsNullOrWhiteSpace($productVersion) -or -not $productVersion.StartsWith($Version, [System.StringComparison]::Ordinal)) {
