@@ -83,7 +83,7 @@ internal sealed class AppUpdateCoordinator : IDisposable
         this.getIgnoredVersionProvider = getIgnoredVersionProvider;
         this.appDirectory = Path.GetFullPath(appDirectory ?? AppContext.BaseDirectory);
         this.updatesRootDirectory = Path.GetFullPath(updatesRootDirectory
-            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Vesper", "Updates"));
+            ?? AppStoragePaths.GetUpdatesDirectory());
 
         if (updateService is not null)
         {

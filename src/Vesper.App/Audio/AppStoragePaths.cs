@@ -22,6 +22,20 @@ internal static class AppStoragePaths
         }
     }
 
+    private static string? TryGetPackageLocalStatePath()
+    {
+        if (!IsPackaged()) return null;
+        try
+        {
+            return ApplicationData.Current.LocalFolder.Path;
+        }
+        catch
+        {
+            // Fall back to standard LocalAppData if package context is unavailable.
+            return null;
+        }
+    }
+
     private static string? TryGetPackageLocalCachePath()
     {
         if (!IsPackaged()) return null;
@@ -35,6 +49,18 @@ internal static class AppStoragePaths
             return null;
         }
     }
+
+    public static string GetLibraryPath() =>
+        VesperStoragePathResolver.ResolveLibraryPath(IsPackaged(), TryGetPackageLocalStatePath());
+
+    public static string GetShellPreferencesPath() =>
+        VesperStoragePathResolver.ResolveShellPreferencesPath(IsPackaged(), TryGetPackageLocalStatePath());
+
+    public static string GetArtworkCacheDirectory() =>
+        VesperStoragePathResolver.ResolveArtworkCacheDirectory(IsPackaged(), TryGetPackageLocalCachePath());
+
+    public static string GetUpdatesDirectory() =>
+        VesperStoragePathResolver.ResolveUpdatesDirectory(IsPackaged(), TryGetPackageLocalCachePath());
 
     public static string GetFixedModelsDirectory() =>
         VesperStoragePathResolver.ResolveModelsDirectory(IsPackaged(), TryGetPackageLocalCachePath());

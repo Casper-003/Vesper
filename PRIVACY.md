@@ -10,7 +10,7 @@ Vesper 是一款面向 Windows 的开源本地家庭 KTV 软件（GNU AGPL-3.0�
 - **本地曲库与录音/演唱**：您添加到曲库的音频、视频文件，以及麦克风实时输入仅在您的设备上本地处理，**不会上传**到 Vesper 或任何第三方服务器。
 - **本机存储位置**：
   - 便携版（Portable）在 `%LocalAppData%\Vesper\` 下保存必要运行文件；
-  - **Microsoft Store（MSIX）打包版**中，`library.json`、`shell-preferences.json`、`Artwork\` 由 Windows MSIX VFS 兼容读取并写入独立应用沙盒，`WebView2\`、`Models\`、`SeparatedCache\` 与 `logs\` 则显式存放在应用私有 `LocalCacheFolder` 沙盒目录。卸载商店版仅清空应用沙盒，**绝不会修改或删除您硬盘上的本地音乐文件夹，亦不破坏既有便携版数据**。
+  - **Microsoft Store（MSIX）打包版**中，**全部**应用数据均显式保存在系统分配的独立应用沙盒内（`LocalFolder` 保存 `library.json` 与 `shell-preferences.json`；`LocalCacheFolder` 保存 `Artwork\`、`WebView2\`、`Models\`、`SeparatedCache\` 与 `logs\`）。若本机此前曾使用过便携版，首次启动商店版时会单向只读复制继承既有曲库与偏好，之后互不写回。卸载商店版会由 Windows 自动清空整个应用沙盒（全新安装卸载后不残留 `AppData\Local\Vesper`），**绝不会修改或删除您硬盘上的本地音乐文件夹，亦不触碰既有便携版数据**。
   - 具体运行文件包括：
     - `library.json`：您手动添加的曲库目录路径、歌曲元数据缓存、收藏与待播列表；
     - `shell-preferences.json`：主题、托盘驻留、音量与界面偏好；
@@ -52,7 +52,7 @@ Vesper is an open-source local home KTV application for Windows (GNU AGPL-3.0). 
 - **Media & Microphone Audio**: Your local audio/video files and microphone input are processed strictly on your device and are **never uploaded** to Vesper or third-party servers.
 - **On-Device Storage**:
   - The Portable edition stores runtime files under `%LocalAppData%\Vesper\`.
-  - In the **Microsoft Store (MSIX)** edition, `library.json`, `shell-preferences.json`, and `Artwork\` are stored via Windows MSIX VFS inside the package sandbox (preserving read compatibility with prior portable data), while `WebView2\`, `Models\`, `SeparatedCache\`, and `logs\` are placed explicitly under the package's private `LocalCacheFolder`. Uninstalling the Store app removes only its sandbox data and **never modifies or deletes your local music folders or existing portable data**.
+  - In the **Microsoft Store (MSIX)** edition, **all** app state and caches are stored explicitly inside the package sandbox (`LocalFolder` for `library.json` and `shell-preferences.json`; `LocalCacheFolder` for `Artwork\`, `WebView2\`, `Models\`, `SeparatedCache\`, and `logs\`). If prior portable-edition data exists on the device, first launch performs a one-time read-only copy into the Store sandbox and never writes back to `%LocalAppData%\Vesper\`. Uninstalling the Store app cleanly removes its entire sandbox (leaving zero `AppData\Local\Vesper` residue on a clean PC) and **never modifies or deletes your local music folders or existing portable data**.
   - Stored local files consist of:
     - `library.json` (user-selected folder paths, track metadata cache, favorites, and queue);
     - `shell-preferences.json` (UI, tray, and audio preferences);
