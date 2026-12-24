@@ -13,9 +13,12 @@
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and '$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <UseWinUI>true</UseWinUI>
-    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsPackageType Condition="'$(WindowsPackageType)' == ''">None</WindowsPackageType>
+    <EnableMsixTooling Condition="'$(EnableMsixTooling)' == '' and '$(WindowsPackageType)' != 'None'">true</EnableMsixTooling>
+    <DefaultLanguage>zh-CN</DefaultLanguage>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
+    <AppxBundlePlatforms Condition="'$(AppxBundlePlatforms)' == ''">x64|ARM64</AppxBundlePlatforms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -42,8 +45,8 @@
     <ProjectReference Include="../Vesper.Core/Vesper.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <Content Remove="Assets\FoliaStage\**;Assets\Vesper.ico;Assets\VesperMono.ico;Assets\VesperLogo.svg;Assets\VesperLogo.png" />
-    <None Remove="Assets\FoliaStage\**;Assets\Vesper.ico;Assets\VesperMono.ico;Assets\VesperLogo.svg;Assets\VesperLogo.png" />
+    <Content Remove="Assets\FoliaStage\**;Assets\Msix\**;Assets\Vesper.ico;Assets\VesperMono.ico;Assets\VesperLogo.svg;Assets\VesperLogo.png;Package.appxmanifest" />
+    <None Remove="Assets\FoliaStage\**;Assets\Msix\**;Assets\Vesper.ico;Assets\VesperMono.ico;Assets\VesperLogo.svg;Assets\VesperLogo.png;Package.appxmanifest" />
     <None Include="Assets\FoliaStage\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="Assets\Vesper.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="Assets\VesperMono.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
@@ -64,6 +67,65 @@
     <None Update="ThirdParty\DirectML.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="..\..\LICENSE" Link="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup Condition="'$(WindowsPackageType)' == 'None'">
+    <None Include="Package.appxmanifest" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(WindowsPackageType)' != 'None'">
+    <!-- Only MSIX visual assets enter PRI indexing; runtime assets flow cleanly via Publish/MsixContent without PRI qualifier parsing. -->
+    <Content Include="Assets\Msix\**\*.png" />
+  </ItemGroup>
+  <Target Name="InvalidatePriCacheOnPackageModeChange"
+          BeforeTargets="GenerateProjectPriFile;_GenerateProjectPriConfigurationFiles;PrepareMsixPackage"
+          Condition="'$(IntermediateOutputPath)' != ''">
+    <PropertyGroup>
+      <_PackageModeMarkerFile>$(IntermediateOutputPath).vesper-package-mode.txt</_PackageModeMarkerFile>
+      <_PreviousPackageMode Condition="Exists('$(_PackageModeMarkerFile)')">$([System.IO.File]::ReadAllText('$(_PackageModeMarkerFile)').Trim())</_PreviousPackageMode>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_PreviousPackageMode)' != '$(WindowsPackageType)'">
+      <_StalePriFiles Include="$(IntermediateOutputPath)*resfiles*" />
+      <_StalePriFiles Include="$(IntermediateOutputPath)priconfig.xml*" />
+      <_StalePriFiles Include="$(IntermediateOutputPath)qualifiers.txt*" />
+      <_StalePriFiles Include="$(TargetDir)resources.pri" />
+      <_StalePriFiles Include="$(TargetDir)$(TargetName).pri" />
+    </ItemGroup>
+    <Delete Files="@(_StalePriFiles)" Condition="'$(_PreviousPackageMode)' != '$(WindowsPackageType)' and '@(_StalePriFiles)' != ''" />
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <WriteLinesToFile File="$(_PackageModeMarkerFile)"
+                      Lines="$(WindowsPackageType)"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true" />
+  </Target>
+  <Target Name="DeduplicateMsixNativePayload"
+          AfterTargets="GetPackagingOutputs"
+          BeforeTargets="_ComputeAppxPackagePayload"
+          Condition="'$(WindowsPackageType)' != 'None'">
+    <ItemGroup>
+      <!-- Microsoft.ML.OnnxRuntime.DirectML adds native DLLs via NuGet PackagingOutputs while .NET publish also emits them into MsixContent; also strip link-only onnxruntime.lib. -->
+      <PackagingOutputs Remove="@(PackagingOutputs)"
+                        Condition="('%(PackagingOutputs.TargetPath)' == 'onnxruntime.dll' or '%(PackagingOutputs.TargetPath)' == 'onnxruntime_providers_shared.dll') and $([System.String]::Copy('%(PackagingOutputs.Identity)').ToLowerInvariant().Contains('onnxruntime.directml'))" />
+      <PackagingOutputs Remove="@(PackagingOutputs)"
+                        Condition="'%(PackagingOutputs.TargetPath)' == 'onnxruntime.lib'" />
+    </ItemGroup>
+  </Target>
+  <Target Name="ApplyMsixPackageVersionOverride"
+          BeforeTargets="_ValidatePresenceOfAppxManifestItems;_GenerateAppxManifest;PrepareMsixPackage"
+          Condition="'$(WindowsPackageType)' != 'None' and '$(MsixPackageVersion)' != ''">
+    <PropertyGroup>
+      <_VersionedAppxManifestPath>$(IntermediateOutputPath)Package.versioned.appxmanifest</_VersionedAppxManifestPath>
+    </PropertyGroup>
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <Copy SourceFiles="Package.appxmanifest" DestinationFiles="$(_VersionedAppxManifestPath)" OverwriteReadOnlyFiles="true" />
+    <XmlPoke XmlInputPath="$(_VersionedAppxManifestPath)"
+             Namespaces="&lt;Namespace Prefix='m' Uri='http://schemas.microsoft.com/appx/manifest/foundation/windows10' /&gt;"
+             Query="/m:Package/m:Identity/@Version"
+             Value="$(MsixPackageVersion)" />
+    <ItemGroup>
+      <AppxManifest Remove="@(AppxManifest)" />
+      <AppxManifest Include="$(_VersionedAppxManifestPath)">
+        <SubType>Designer</SubType>
+      </AppxManifest>
+    </ItemGroup>
+  </Target>
   <Target Name="EnsureFfmpegNativeBinaries" BeforeTargets="BeforeBuild">
     <Error Condition="!Exists('..\..\local-data\ffmpeg\$(RuntimeIdentifier)\avcodec-62.dll')"
            Text="Missing FFmpeg native DLLs for $(RuntimeIdentifier). Run: pwsh -File scripts/fetch-ffmpeg.ps1 -Architectures x64,arm64" />

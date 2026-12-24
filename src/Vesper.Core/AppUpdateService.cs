@@ -880,7 +880,7 @@ public sealed class StoreAppUpdateService : IAppUpdateService
         return Task.FromResult(new AppUpdateCheckResult(
             AppUpdateCheckStatus.UnsupportedInCurrentMode,
             CurrentVersion,
-            Message: "当前为 Microsoft Store 打包版，更新将由商店渠道管理。"));
+            Message: "当前通过 Microsoft Store 分发与更新。"));
     }
 
     public Task<AppUpdateDownloadResult> DownloadAndVerifyPackageAsync(
@@ -895,7 +895,7 @@ public sealed class StoreAppUpdateService : IAppUpdateService
             PackagePath: null,
             ExpectedSha256: null,
             ActualSha256: null,
-            ErrorMessage: "商店版请通过 Microsoft Store 完成更新。",
+            ErrorMessage: "请通过 Microsoft Store 完成更新。",
             SuggestManualDownloadPage: false));
     }
 }

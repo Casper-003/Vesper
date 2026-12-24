@@ -106,39 +106,43 @@ internal sealed class AppUpdateCoordinator : IDisposable
     public string FormatVersionBadge()
     {
         string modeLabel = IsPackaged
-            ? "商店版"
+            ? "Microsoft Store"
             : string.IsNullOrWhiteSpace(ArchitectureRid)
-                ? "便携版"
-                : $"便携版 · {ArchitectureRid}";
-        return $"{CurrentVersion.NormalizedTag}（{modeLabel}）";
+                ? "Portable"
+                : $"Portable · {ArchitectureRid}";
+        return $"{CurrentVersion.NormalizedTag} · {modeLabel}";
     }
 
     public void InitializeAfterStartup(bool skipNetworkChecks)
     {
         if (disposed) return;
 
-        // Clean up stale updater artifacts from earlier runs and surface any previous rollback error.
-        _ = Task.Run(() => PortableUpdateInstaller.CleanupStaleUpdateArtifacts(updatesRootDirectory));
-
-        var previousError = PortableUpdateInstaller.TryConsumeLastUpdateError(updatesRootDirectory);
-        if (previousError is not null)
+        // Portable-only: MSIX Store installs never use PortableUpdateInstaller and must not
+        // consume or display stale portable updater errors exposed via MSIX VFS.
+        if (!IsPackaged)
         {
-            string rollbackNote = previousError.RolledBack
-                ? "已自动回滚至原版本，您的曲库与文件未受影响。"
-                : "请前往下载页手动下载最新版覆盖。";
-            string targetPart = string.IsNullOrWhiteSpace(previousError.TargetVersion) ? "" : $"（目标版本 {previousError.TargetVersion}）";
-            SetNotice(new AppUpdateNotice(
-                Title: $"上次更新未完成{targetPart}",
-                Message: $"{previousError.Message} {rollbackNote}",
-                IsError: true,
-                SuggestManualDownloadPage: true,
-                ReleasePageUrl: string.IsNullOrWhiteSpace(previousError.ReleasePageUrl)
-                    ? AppUpdateConstants.ReleasesPageUrl
-                    : previousError.ReleasePageUrl));
-        }
+            _ = Task.Run(() => PortableUpdateInstaller.CleanupStaleUpdateArtifacts(updatesRootDirectory));
 
-        if (!skipNetworkChecks && !IsPackaged)
-            ScheduleStartupCheck();
+            var previousError = PortableUpdateInstaller.TryConsumeLastUpdateError(updatesRootDirectory);
+            if (previousError is not null)
+            {
+                string rollbackNote = previousError.RolledBack
+                    ? "已自动回滚至原版本，您的曲库与文件未受影响。"
+                    : "请前往下载页手动下载最新版覆盖。";
+                string targetPart = string.IsNullOrWhiteSpace(previousError.TargetVersion) ? "" : $"（目标版本 {previousError.TargetVersion}）";
+                SetNotice(new AppUpdateNotice(
+                    Title: $"上次更新未完成{targetPart}",
+                    Message: $"{previousError.Message} {rollbackNote}",
+                    IsError: true,
+                    SuggestManualDownloadPage: true,
+                    ReleasePageUrl: string.IsNullOrWhiteSpace(previousError.ReleasePageUrl)
+                        ? AppUpdateConstants.ReleasesPageUrl
+                        : previousError.ReleasePageUrl));
+            }
+
+            if (!skipNetworkChecks)
+                ScheduleStartupCheck();
+        }
     }
 
     public void ScheduleStartupCheck()
@@ -363,8 +367,8 @@ internal sealed class AppUpdateCoordinator : IDisposable
         if (IsPackaged)
         {
             SetNotice(new AppUpdateNotice(
-                Title: "商店版更新",
-                Message: "当前为 Microsoft Store 打包版，请通过商店完成更新。",
+                Title: "Microsoft Store",
+                Message: "当前通过 Microsoft Store 分发，请在商店中更新。",
                 IsError: false,
                 SuggestManualDownloadPage: false,
                 ReleasePageUrl: release.ReleasePageUrl));

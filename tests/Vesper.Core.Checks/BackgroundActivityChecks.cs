@@ -181,5 +181,42 @@ internal static class BackgroundActivityChecks
             && updateHistory.Record(updateDl with { Status = BackgroundTaskStatus.Completed, Detail = "下载完成，准备更新" })
             && updateHistory.Snapshot().Single().Kind == BackgroundTaskKind.AppUpdateDownload,
             "应用更新下载纳入重要最近任务历史，静默预热结果不写入历史");
+
+        var updateNoticeSlot = BackgroundActivityPlanner.BuildMainSlot(
+            [], [], false, "",
+            hasUpdateAttention: true,
+            updateLabel: "新版 v0.2.0",
+            updateTooltip: "发现新版本 v0.2.0",
+            updateIsError: false);
+        check(!updateNoticeSlot.IsBusy
+            && updateNoticeSlot.Glyph == "\uE777"
+            && updateNoticeSlot.Label == "新版 v0.2.0"
+            && updateNoticeSlot.ShowAccentBadge
+            && !updateNoticeSlot.ShowCautionBadge,
+            "空闲时发现新版在左下角状态位展示更新图标、短文案与强调色角标");
+
+        var updateErrorSlot = BackgroundActivityPlanner.BuildMainSlot(
+            [], [], false, "",
+            hasUpdateAttention: true,
+            updateLabel: "更新异常",
+            updateTooltip: "上次更新未完成",
+            updateIsError: true);
+        check(!updateErrorSlot.IsBusy
+            && updateErrorSlot.Glyph == "\uE7BA"
+            && updateErrorSlot.Label == "更新异常"
+            && !updateErrorSlot.ShowAccentBadge
+            && updateErrorSlot.ShowCautionBadge,
+            "空闲时更新异常在左下角状态位展示警告图标与警戒角标，不再弹窗覆盖主画布");
+
+        var busyOverridesUpdate = BackgroundActivityPlanner.BuildMainSlot(
+            [manual], [], false, "",
+            hasUpdateAttention: true,
+            updateLabel: "新版 v0.2.0",
+            updateTooltip: "发现新版本 v0.2.0",
+            updateIsError: false);
+        check(busyOverridesUpdate.IsBusy
+            && !busyOverridesUpdate.ShowAccentBadge
+            && !busyOverridesUpdate.ShowCautionBadge,
+            "存在显性进行中任务时优先展示任务进度圆环，不与更新角标冲突");
     }
 }

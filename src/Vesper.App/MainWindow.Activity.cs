@@ -79,12 +79,17 @@ public sealed partial class MainWindow
 
         var active = CollectActiveBackgroundTasks();
         var recent = activityHistory.Snapshot();
+        var updateCard = BuildActivityUpdateCardState();
 
         var mainSlot = BackgroundActivityPlanner.BuildMainSlot(
             active,
             recent,
             viewModel.HasProblem,
-            viewModel.Problem);
+            viewModel.Problem,
+            hasUpdateAttention: updateCard is not null,
+            updateLabel: updateCard?.SlotLabel,
+            updateTooltip: updateCard?.SlotTooltip,
+            updateIsError: updateCard?.IsError == true);
 
         activityDisplay.Request(
             new ActivitySnapshot(
@@ -94,13 +99,16 @@ public sealed partial class MainWindow
                 mainSlot.Glyph,
                 mainSlot.IsIndeterminate,
                 mainSlot.ProgressPercent,
-                mainSlot.TaskKey),
+                mainSlot.TaskKey,
+                mainSlot.ShowAccentBadge,
+                mainSlot.ShowCautionBadge),
             activityClock.Elapsed);
 
         activityFlyoutModel.ApplySnapshot(
             active,
             recent,
-            viewModel.HasProblem ? viewModel.Problem : null);
+            viewModel.HasProblem ? viewModel.Problem : null,
+            updateCard);
     }
 
     private IReadOnlyList<BackgroundTaskEntry> CollectActiveBackgroundTasks()

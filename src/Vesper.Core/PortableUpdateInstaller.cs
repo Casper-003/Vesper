@@ -575,6 +575,28 @@ public static class PortableUpdateInstaller
             }
         }
 
+        function Test-DirectoryProcessesAlive([string]$AppDir, [string]$ExeName) {
+            $baseName = [System.IO.Path]::GetFileNameWithoutExtension($ExeName)
+            $normRoot = [System.IO.Path]::GetFullPath($AppDir).TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+            $procs = @([System.Diagnostics.Process]::GetProcessesByName($baseName))
+            foreach ($p in $procs) {
+                try {
+                    if ($p.HasExited) { continue }
+                    $path = $null
+                    try { $path = $p.MainModule.FileName } catch { }
+                    if (-not [string]::IsNullOrWhiteSpace($path)) {
+                        $full = [System.IO.Path]::GetFullPath($path)
+                        if ($full.StartsWith($normRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+                            return $true
+                        }
+                    }
+                }
+                catch { }
+                finally { $p.Dispose() }
+            }
+            return $false
+        }
+
         function Test-ProcessAlive([int]$ProcessId) {
             if ($ProcessId -le 0) { return $false }
             try {
@@ -641,18 +663,18 @@ public static class PortableUpdateInstaller
         $applyStarted = $false
 
         try {
-            # 1. Wait for original Vesper.App.exe process to exit cleanly.
-            if ($targetPid -gt 0) {
-                $waitDeadline = [DateTime]::UtcNow.AddSeconds(30)
-                while ([DateTime]::UtcNow -lt $waitDeadline) {
-                    if (-not (Test-ProcessAlive $targetPid)) { break }
-                    [System.Threading.Thread]::Sleep(250)
-                }
-                if (Test-ProcessAlive $targetPid) {
-                    throw '等待旧版主程序退出超时（30 秒），已中止更新以避免文件损坏。'
-                }
-                [System.Threading.Thread]::Sleep(300)
+            # 1. Wait for original Vesper.App.exe and any same-directory child workers (e.g. separation worker) to exit cleanly.
+            $waitDeadline = [DateTime]::UtcNow.AddSeconds(30)
+            while ([DateTime]::UtcNow -lt $waitDeadline) {
+                $pidAlive = ($targetPid -gt 0) -and (Test-ProcessAlive $targetPid)
+                $dirAlive = Test-DirectoryProcessesAlive $appDir $relaunchExe
+                if (-not $pidAlive -and -not $dirAlive) { break }
+                [System.Threading.Thread]::Sleep(250)
             }
+            if (($targetPid -gt 0 -and (Test-ProcessAlive $targetPid)) -or (Test-DirectoryProcessesAlive $appDir $relaunchExe)) {
+                throw '等待旧版程序及后台子进程退出超时（30 秒），已中止更新以避免文件占用冲突。'
+            }
+            [System.Threading.Thread]::Sleep(350)
 
             # Verify primary exe file handle is released before modifying app directory.
             $primaryExePath = [System.IO.Path]::Combine($appDir, $relaunchExe)
@@ -805,7 +827,7 @@ public static class PortableUpdateInstaller
                 if (-not [string]::IsNullOrWhiteSpace($dstParent) -and -not [System.IO.Directory]::Exists($dstParent)) {
                     [System.IO.Directory]::CreateDirectory($dstParent) | Out-Null
                 }
-                Invoke-WithRetry -MaxAttempts 20 -DelayMs 200 -Action {
+                Invoke-WithRetry -MaxAttempts 40 -DelayMs 250 -Action {
                     [System.IO.File]::Copy($srcPath, $dstPath, $true)
                 }
                 if (-not $existedBefore) {

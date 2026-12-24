@@ -57,7 +57,9 @@ public sealed record BackgroundActivityMainSlot(
     string Glyph,
     bool IsIndeterminate,
     double ProgressPercent,
-    string TaskKey);
+    string TaskKey,
+    bool ShowAccentBadge = false,
+    bool ShowCautionBadge = false);
 
 public sealed class BackgroundActivityHistory
 {
@@ -149,7 +151,11 @@ public static class BackgroundActivityPlanner
         IReadOnlyList<BackgroundTaskEntry> activeTasks,
         IReadOnlyList<BackgroundTaskEntry> recentTasks,
         bool hasProblem,
-        string problem)
+        string problem,
+        bool hasUpdateAttention = false,
+        string? updateLabel = null,
+        string? updateTooltip = null,
+        bool updateIsError = false)
     {
         string glyph = hasProblem ? "\uE7BA" : "\uE73E";
         var sorted = SortActiveTasks(activeTasks);
@@ -188,13 +194,42 @@ public static class BackgroundActivityPlanner
                 TaskKey: taskKey);
         }
 
-        string idleLabel = hasProblem ? "需要注意" : "就绪";
-        string idleTooltip;
-        if (hasProblem && !string.IsNullOrWhiteSpace(problem))
+        if (hasProblem)
         {
-            idleTooltip = problem;
+            return new BackgroundActivityMainSlot(
+                IsBusy: false,
+                Label: "需要注意",
+                Tooltip: string.IsNullOrWhiteSpace(problem) ? "需要注意，点击查看。" : problem,
+                Glyph: "\uE7BA",
+                IsIndeterminate: true,
+                ProgressPercent: 0,
+                TaskKey: "idle:problem",
+                ShowCautionBadge: true);
         }
-        else if (recentTasks.Count > 0)
+
+        if (hasUpdateAttention)
+        {
+            string uLabel = string.IsNullOrWhiteSpace(updateLabel)
+                ? (updateIsError ? "更新异常" : "发现新版本")
+                : updateLabel.Trim();
+            string uTooltip = string.IsNullOrWhiteSpace(updateTooltip)
+                ? (updateIsError ? "上次应用更新未完成，点击查看详情。" : "发现新版本，点击查看并更新。")
+                : updateTooltip.Trim();
+
+            return new BackgroundActivityMainSlot(
+                IsBusy: false,
+                Label: uLabel,
+                Tooltip: uTooltip,
+                Glyph: updateIsError ? "\uE7BA" : "\uE777",
+                IsIndeterminate: true,
+                ProgressPercent: 0,
+                TaskKey: updateIsError ? "idle:update-error" : $"idle:update:{uLabel}",
+                ShowAccentBadge: !updateIsError,
+                ShowCautionBadge: updateIsError);
+        }
+
+        string idleTooltip;
+        if (recentTasks.Count > 0)
         {
             var latest = recentTasks[0];
             string prefix = latest.Status switch
@@ -216,12 +251,12 @@ public static class BackgroundActivityPlanner
 
         return new BackgroundActivityMainSlot(
             IsBusy: false,
-            Label: idleLabel,
+            Label: "就绪",
             Tooltip: idleTooltip,
-            Glyph: glyph,
+            Glyph: "\uE73E",
             IsIndeterminate: true,
             ProgressPercent: 0,
-            TaskKey: hasProblem ? "idle:problem" : "idle:ready");
+            TaskKey: "idle:ready");
     }
 
     public static string FormatScanFooter(ScanStatistics? stats)
