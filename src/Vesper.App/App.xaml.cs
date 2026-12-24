@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Vesper.App.Audio;
 
 namespace Vesper.App;
 
@@ -36,10 +37,7 @@ public partial class App : Application
     {
         try
         {
-            string logDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Vesper",
-                "logs");
+            string logDir = AppStoragePaths.GetLogsDirectory();
             Directory.CreateDirectory(logDir);
             string logPath = Path.Combine(logDir, "unhandled-exception.log");
             string entry = $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff zzz}] [{source}]{Environment.NewLine}"

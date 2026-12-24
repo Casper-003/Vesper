@@ -464,6 +464,19 @@ foreach ($target in $targets) {
             throw "Manifest PublisherDisplayName mismatch in $($target.Rid): '$($builtManifest.Package.Properties.PublisherDisplayName)' (expected '$expectedPublisherDisplayName')."
         }
 
+        # Verify Store compliance invariants (D2): desktop-only, zh-CN, minimal capabilities, no intrusive OS hooks.
+        $manifestRaw = $builtManifest.OuterXml
+        foreach ($forbiddenToken in @('broadFileSystemAccess', 'StartupTask', 'FileExplorerContextMenus', 'FileTypeAssociation', 'AppExecutionAlias', 'Windows.Universal')) {
+            if ($manifestRaw.IndexOf($forbiddenToken, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                throw "Manifest in $($target.Rid) MSIX contains forbidden Store-compliance token: $forbiddenToken"
+            }
+        }
+        foreach ($requiredToken in @('Windows.Desktop', 'internetClient', 'runFullTrust', 'microphone', 'ZH-CN')) {
+            if ($manifestRaw.IndexOf($requiredToken, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) {
+                throw "Manifest in $($target.Rid) MSIX is missing required compliance token: $requiredToken"
+            }
+        }
+
         # Verify resources.pri embeds compiled XBFs and MSIX visual assets
         $priProbeDir = Join-Path $stageRoot "pri-probe-$($target.Key)"
         New-Item -ItemType Directory -Path $priProbeDir -Force | Out-Null

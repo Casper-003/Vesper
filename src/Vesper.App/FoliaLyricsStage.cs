@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
+using Vesper.App.Audio;
 using Vesper.Core;
 using Windows.System;
 using Windows.UI;
@@ -247,14 +248,22 @@ internal sealed class FoliaLyricsStage : Grid, IDisposable
     {
         if (disposed) return;
 
-        string userDataFolder = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Vesper",
-            "WebView2");
+        string userDataFolder = AppStoragePaths.GetWebView2UserDataDirectory();
         Directory.CreateDirectory(userDataFolder);
         Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", userDataFolder);
 
-        await webView.EnsureCoreWebView2Async();
+        try
+        {
+            var env = await CoreWebView2Environment.CreateWithOptionsAsync(
+                browserExecutableFolder: null,
+                userDataFolder: userDataFolder,
+                options: null);
+            await webView.EnsureCoreWebView2Async(env);
+        }
+        catch
+        {
+            await webView.EnsureCoreWebView2Async();
+        }
         if (disposed || webView.CoreWebView2 is null) return;
 
         var core = webView.CoreWebView2;

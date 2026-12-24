@@ -22,37 +22,31 @@ internal static class AppStoragePaths
         }
     }
 
-    public static string GetFixedModelsDirectory()
+    private static string? TryGetPackageLocalCachePath()
     {
-        if (IsPackaged())
+        if (!IsPackaged()) return null;
+        try
         {
-            try
-            {
-                return Path.Combine(ApplicationData.Current.LocalCacheFolder.Path, "Models");
-            }
-            catch
-            {
-                // Fall back to standard LocalAppData if package context is unavailable.
-            }
+            return ApplicationData.Current.LocalCacheFolder.Path;
         }
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Vesper", "Models");
+        catch
+        {
+            // Fall back to standard LocalAppData if package context is unavailable.
+            return null;
+        }
     }
 
-    public static string GetDefaultSeparatedCacheDirectory()
-    {
-        if (IsPackaged())
-        {
-            try
-            {
-                return Path.Combine(ApplicationData.Current.LocalCacheFolder.Path, "SeparatedCache");
-            }
-            catch
-            {
-                // Fall back to standard LocalAppData if package context is unavailable.
-            }
-        }
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Vesper", "SeparatedCache");
-    }
+    public static string GetFixedModelsDirectory() =>
+        VesperStoragePathResolver.ResolveModelsDirectory(IsPackaged(), TryGetPackageLocalCachePath());
+
+    public static string GetDefaultSeparatedCacheDirectory() =>
+        VesperStoragePathResolver.ResolveDefaultSeparatedCacheDirectory(IsPackaged(), TryGetPackageLocalCachePath());
+
+    public static string GetWebView2UserDataDirectory() =>
+        VesperStoragePathResolver.ResolveWebView2UserDataDirectory(IsPackaged(), TryGetPackageLocalCachePath());
+
+    public static string GetLogsDirectory() =>
+        VesperStoragePathResolver.ResolveLogsDirectory(IsPackaged(), TryGetPackageLocalCachePath());
 
     public static string ResolveSeparatedCacheDirectory(string? customDirectory)
     {
