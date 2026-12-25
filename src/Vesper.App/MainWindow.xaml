@@ -1230,7 +1230,10 @@
                                          ToolTipService.ToolTip="将在浏览器打开 GitHub 问题反馈表单，仅预填版本号、架构与 Windows 版本，不包含任何个人或曲库信息"/>
                         <HyperlinkButton Content="功能建议" NavigateUri="https://github.com/Casper-003/Vesper/issues/new?template=feature_request.yml" Padding="0,2"/>
                       </StackPanel>
-                      <HyperlinkButton Content="查看完整对应源码与许可证（GitHub）" NavigateUri="https://github.com/Casper-003/Vesper" Padding="0,2"/>
+                      <StackPanel Orientation="Horizontal" Spacing="16">
+                        <HyperlinkButton Content="查看完整对应源码与许可证（GitHub）" NavigateUri="https://github.com/Casper-003/Vesper" Padding="0,2"/>
+                        <HyperlinkButton Content="隐私政策" NavigateUri="https://github.com/Casper-003/Vesper/blob/main/PRIVACY.md" Padding="0,2"/>
+                      </StackPanel>
                     </StackPanel>
                   </Grid>
                 </Border>

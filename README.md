@@ -32,7 +32,7 @@
 
 ![Vesper 首页主界面：WinUI 3 Mica 无外框壳、调音控台与右侧点歌队列](docs/assets/readme/01-home-stage.png)
 
-> 当前最新便携版为 **`v0.1.4`**（基于 C# / .NET 10 / WinUI 3 / MVVM / Fluent），已打通本地曲库、智能排播、DirectML 离线 AI 伴奏分离、Folia 全屏歌词舞台与低延迟混音闭环；后续 `0.2.0` 微软商店上架及局域网手机点歌规划详见 [开发计划](docs/开发计划.md)，隐私说明见 [PRIVACY.md](PRIVACY.md)。
+> 当前准备发布 **`v0.2.0`**（Microsoft Store 与 GitHub 便携版双渠道，基于 C# / .NET 10 / WinUI 3 / MVVM / Fluent），已打通本地曲库、智能排播、DirectML 离线 AI 伴奏分离、Folia 全屏歌词舞台、原生 `Signalsmith Stretch` 实时升降调、Win11 分层设置、低延迟混音与双模式应用内更新（`StoreContext` / GitHub Releases）；后续局域网手机点歌等演进规划详见 [开发计划](docs/开发计划.md)，隐私说明见 [PRIVACY.md](PRIVACY.md)。
 
 ## 功能亮点
 
@@ -64,7 +64,7 @@
 
 ## 下载与快速上手
 
-1. 前往 [GitHub Releases](https://github.com/Casper-003/Vesper/releases/latest) 下载对应架构的便携压缩包（`Vesper-v0.1.4-win-x64.zip` 或 `Vesper-v0.1.4-win-arm64.zip`，已自包含运行时，解压即用，无需单独安装 .NET）。
+1. 微软商店上架后推荐通过 **Microsoft Store（搜索 `Vesper KTV`，支持自动增量更新）** 安装；或前往 [GitHub Releases](https://github.com/Casper-003/Vesper/releases/latest) 下载对应架构的便携压缩包（`Vesper-v0.2.0-win-x64.zip` 或 `Vesper-v0.2.0-win-arm64.zip`，已自包含运行时，解压即用，无需单独安装 .NET）。
 2. 解压后运行 `Vesper.App.exe`，在「曲库」或「设置」中添加你的本地音乐/视频文件夹。
 3. 选歌加入右侧 `List` 队列，需要去人声时可点一键预分离，或直接点击首页右上角入口进入全屏开唱；后续可在设置页直接检查并原地更新便携版。
 
@@ -104,7 +104,7 @@ git clone https://github.com/Casper-003/Vesper.git
 
 - 本项目整体以 **GNU Affero General Public License v3.0（AGPL-3.0）** 开源发布，详见根目录 [LICENSE](LICENSE)；Vesper 原有自研代码保留原版权声明（Copyright (c) 2026 Casper），在与 AGPL-3.0 组件整合分发时适用 AGPL-3.0。
 - 全屏歌词视觉舞台集成自 [chthollyphile/folia-major](https://github.com/chthollyphile/folia-major)（AGPL-3.0，位于子模块 `third_party/folia-major`），Vesper 适配层源码位于 `src/Vesper.FoliaStage/`，可通过 `scripts/build-folia-stage.ps1` 从对应源码重新构建至 `src/Vesper.App/Assets/FoliaStage/`。
-- 其他第三方组件（`Lyricify.Lyrics.Helper`、ToolGood.Words、AnimCJK 笔顺数据）许可分别保留于 `src/*/ThirdParty/` 及 `Assets/FoliaStage/licenses/`；媒体文件及曲库内容不适用上述软件许可。
+- 其他第三方组件（`FFmpeg` LGPL-3.0、`Signalsmith Stretch / Linear` MIT、`ONNX Runtime / DirectML` MIT、`Lyricify.Lyrics.Helper` Apache-2.0、`ToolGood.Words` Apache-2.0、AnimCJK 笔顺数据 Arphic）许可分别保留于 `src/*/ThirdParty/` 及 `Assets/FoliaStage/licenses/`；媒体文件及曲库内容不适用上述软件许可。
 
 拉取完整对应源码（含子模块）：
 
