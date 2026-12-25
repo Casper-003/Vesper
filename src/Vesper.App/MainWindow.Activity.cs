@@ -187,12 +187,13 @@ public sealed partial class MainWindow
         if (GetActiveAppUpdateDownload() is { } updateDl)
         {
             bool verifying = updateDl.Stage == AppUpdateDownloadStage.Verifying;
+            bool isStore = updateCoordinator?.IsPackaged == true;
             tasks.Add(new BackgroundTaskEntry(
                 Id: AppUpdateDownloadTaskId,
                 Kind: BackgroundTaskKind.AppUpdateDownload,
                 Status: BackgroundTaskStatus.Running,
-                ShortLabel: verifying ? "校验更新" : "下载更新",
-                Title: $"应用更新 {updateDl.VersionTag}",
+                ShortLabel: verifying ? (isStore ? "安装更新" : "校验更新") : "下载更新",
+                Title: isStore ? "Microsoft Store 更新" : $"应用更新 {updateDl.VersionTag}",
                 Detail: string.IsNullOrWhiteSpace(updateDl.StatusText) ? "正在下载更新…" : updateDl.StatusText,
                 Progress01: updateDl.Progress01,
                 CanCancel: !verifying,
@@ -392,11 +393,12 @@ public sealed partial class MainWindow
             _ => BackgroundTaskStatus.Failed
         };
 
+        bool isStore = updateCoordinator?.IsPackaged == true;
         string detail = !string.IsNullOrWhiteSpace(progress.StatusText)
             ? progress.StatusText
             : status switch
             {
-                BackgroundTaskStatus.Completed => "安装包已通过 SHA-256 校验",
+                BackgroundTaskStatus.Completed => isStore ? "商店更新已下载完成" : "安装包已通过 SHA-256 校验",
                 BackgroundTaskStatus.Canceled => "已取消下载更新",
                 _ => string.IsNullOrWhiteSpace(progress.ErrorMessage) ? "更新下载失败" : progress.ErrorMessage
             };
@@ -406,7 +408,7 @@ public sealed partial class MainWindow
             Kind: BackgroundTaskKind.AppUpdateDownload,
             Status: status,
             ShortLabel: "应用更新",
-            Title: $"应用更新 {progress.VersionTag}",
+            Title: isStore ? "Microsoft Store 更新" : $"应用更新 {progress.VersionTag}",
             Detail: detail,
             Progress01: null,
             CanCancel: false,

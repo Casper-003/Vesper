@@ -248,6 +248,53 @@ public sealed record AppUpdateAsset(
     string DownloadUrl,
     long SizeBytes);
 
+public enum StorePackageUpdateOperationState
+{
+    Pending = 0,
+    Downloading = 1,
+    Deploying = 2,
+    Completed = 3,
+    Canceled = 4,
+    OtherError = 5,
+    ErrorLowBattery = 6,
+    ErrorWiFiRecommended = 7,
+    ErrorWiFiRequired = 8
+}
+
+public sealed record StorePackageUpdateCheckSnapshot(
+    int UpdateCount,
+    bool HasMandatoryUpdate);
+
+public sealed record StorePackageUpdateProgressSnapshot(
+    StorePackageUpdateOperationState State,
+    double TotalDownloadProgress,
+    ulong PackageBytesDownloaded,
+    ulong PackageDownloadSizeInBytes);
+
+public sealed record StorePackageUpdateOperationResult(
+    StorePackageUpdateOperationState OverallState,
+    int ExtendedErrorHResult = 0,
+    string? ErrorMessage = null);
+
+public sealed record AppStoreInstallResult(
+    bool Succeeded,
+    bool Canceled,
+    string? ErrorMessage = null,
+    bool SuggestStorePage = false);
+
+public interface IStorePackageUpdateClient
+{
+    Task<StorePackageUpdateCheckSnapshot> QueryUpdatesAsync(CancellationToken ct = default);
+
+    Task<StorePackageUpdateOperationResult> DownloadUpdatesAsync(
+        IProgress<StorePackageUpdateProgressSnapshot>? progress = null,
+        CancellationToken ct = default);
+
+    Task<StorePackageUpdateOperationResult> InstallDownloadedUpdatesAsync(
+        IProgress<StorePackageUpdateProgressSnapshot>? progress = null,
+        CancellationToken ct = default);
+}
+
 public sealed record AppUpdateReleaseInfo(
     AppSemanticVersion Version,
     string TagName,
@@ -261,10 +308,14 @@ public sealed record AppUpdateReleaseInfo(
     AppUpdateAsset? PackageAsset,
     AppUpdateAsset? ChecksumAsset)
 {
+    public bool HasKnownVersion { get; init; } = true;
+    public bool IsMandatory { get; init; }
+    public int StoreUpdatePackageCount { get; init; }
+    public string DisplayVersionLabel => HasKnownVersion ? Version.NormalizedTag : "Microsoft Store 更新";
+
     public bool CanInPlaceUpdate =>
-        Channel == AppUpdateChannel.PortableGitHub
-        && PackageAsset is not null
-        && ChecksumAsset is not null;
+        (Channel == AppUpdateChannel.PortableGitHub && PackageAsset is not null && ChecksumAsset is not null)
+        || (Channel == AppUpdateChannel.MicrosoftStore && StoreUpdatePackageCount > 0);
 }
 
 public sealed record AppUpdateCheckResult(
@@ -293,13 +344,15 @@ public sealed record AppUpdateDownloadProgress(
     long DownloadedBytes,
     long TotalBytes,
     string StatusText,
-    string? ErrorMessage = null)
+    string? ErrorMessage = null,
+    double? ExplicitProgress01 = null)
 {
     public bool IsActive => Stage is AppUpdateDownloadStage.Downloading or AppUpdateDownloadStage.Verifying;
 
     public double? Progress01 => Stage switch
     {
         AppUpdateDownloadStage.Verifying => null,
+        AppUpdateDownloadStage.Downloading when ExplicitProgress01.HasValue => Math.Clamp(ExplicitProgress01.Value, 0.0, 1.0),
         AppUpdateDownloadStage.Downloading when TotalBytes > 0 => Math.Clamp((double)DownloadedBytes / TotalBytes, 0.0, 1.0),
         AppUpdateDownloadStage.ReadyToInstall => 1.0,
         _ => null
@@ -376,14 +429,53 @@ public interface IAppUpdateService
         string updatesRootDirectory,
         IProgress<AppUpdateDownloadProgress>? progress = null,
         CancellationToken ct = default);
+
+    Task<AppStoreInstallResult> InstallDownloadedStoreUpdateAsync(
+        IProgress<AppUpdateDownloadProgress>? progress = null,
+        CancellationToken ct = default);
 }
 
 public static class AppUpdateConstants
 {
     public const string LatestReleaseApiUrl = "https://api.github.com/repos/Casper-003/Vesper/releases/latest";
     public const string ReleasesPageUrl = "https://github.com/Casper-003/Vesper/releases";
+    public const string MicrosoftStoreProductId = "9NMDTF6BWJFN";
+    public const string MicrosoftStoreAppUri = "ms-windows-store://pdp/?productid=9NMDTF6BWJFN";
+    public const string MicrosoftStoreWebUrl = "https://apps.microsoft.com/detail/9NMDTF6BWJFN";
     public const string OfflineModeBlockedMessage = "当前处于离线模式，请先在设置中关闭离线模式";
     public const string PrimaryExecutableName = "Vesper.App.exe";
+
+    public static Uri ResolveFallbackExternalUpdateUri(bool isPackaged) =>
+        new(isPackaged ? MicrosoftStoreAppUri : ReleasesPageUrl);
+
+    public static bool TryNormalizeAllowedExternalUpdateUri(string? raw, out Uri uri)
+    {
+        uri = null!;
+        if (string.IsNullOrWhiteSpace(raw))
+            return false;
+
+        if (!Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var parsed))
+            return false;
+
+        if (!string.IsNullOrEmpty(parsed.UserInfo))
+            return false;
+
+        if (string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            uri = parsed;
+            return true;
+        }
+
+        if (string.Equals(parsed.Scheme, "ms-windows-store", StringComparison.OrdinalIgnoreCase)
+            && (string.Equals(parsed.Host, "pdp", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(parsed.Host, "downloadsandupdates", StringComparison.OrdinalIgnoreCase)))
+        {
+            uri = parsed;
+            return true;
+        }
+
+        return false;
+    }
 
     public static string MapArchitectureRid(Architecture architecture) => architecture switch
     {

@@ -16,6 +16,7 @@ internal static class AppUpdateChecks
         RunSemVerChecks(check);
         RunParserAndAssetMatchingChecks(check);
         await RunServiceAndDownloadChecksAsync(root, check);
+        await RunStoreUpdateServiceChecksAsync(check);
         await RunManifestAndInstallerChecksAsync(root, check);
         if (OperatingSystem.IsWindows())
             await RunExternalPowerShellHelperCheckAsync(root, check);
@@ -615,6 +616,233 @@ internal static class AppUpdateChecks
         check(
             !Directory.Exists(emptyStaleVerDir) && Directory.Exists(nonEmptyStaleVerDir),
             "过期更新产物清理回收空版本目录同时保留非空版本目录");
+    }
+
+    private static async Task RunStoreUpdateServiceChecksAsync(Action<bool, string> check)
+    {
+        var currentVer = AppSemanticVersion.Parse("0.1.5");
+        int queryCount = 0;
+
+        // 1. Offline mode blocks Store check with zero calls.
+        var fakeOffline = new FakeStorePackageUpdateClient
+        {
+            OnQueryAsync = _ => { queryCount++; return Task.FromResult(new StorePackageUpdateCheckSnapshot(1, false)); }
+        };
+        var offlineService = new StoreAppUpdateService(currentVer, "win-x64", fakeOffline);
+        var offlineRes = await offlineService.CheckForUpdatesAsync(isOfflineMode: true, ignoredVersion: null, respectIgnoredVersion: true);
+        check(
+            offlineRes.Status == AppUpdateCheckStatus.SkippedOffline
+            && offlineRes.Message == AppUpdateConstants.OfflineModeBlockedMessage
+            && queryCount == 0,
+            "商店版离线模式拦截更新检查且零 StoreContext 调用");
+
+        // 2. Zero available updates returns UpToDate.
+        var fakeUpToDate = new FakeStorePackageUpdateClient
+        {
+            OnQueryAsync = _ => Task.FromResult(new StorePackageUpdateCheckSnapshot(0, false))
+        };
+        var upToDateService = new StoreAppUpdateService(currentVer, "win-x64", fakeUpToDate);
+        var upToDateRes = await upToDateService.CheckForUpdatesAsync(isOfflineMode: false, ignoredVersion: null, respectIgnoredVersion: false);
+        check(
+            upToDateRes.Status == AppUpdateCheckStatus.UpToDate
+            && !upToDateRes.HasActionableUpdate,
+            "商店版无可用更新时判定为已是最新版本");
+
+        // 3. Optional & mandatory updates populate Store metadata cleanly without echoing current version.
+        var fakeOptional = new FakeStorePackageUpdateClient
+        {
+            OnQueryAsync = _ => Task.FromResult(new StorePackageUpdateCheckSnapshot(1, false))
+        };
+        var optService = new StoreAppUpdateService(currentVer, "win-x64", fakeOptional);
+        var optRes = await optService.CheckForUpdatesAsync(isOfflineMode: false, ignoredVersion: null, respectIgnoredVersion: true);
+        check(
+            optRes.Status == AppUpdateCheckStatus.UpdateAvailable
+            && optRes.HasActionableUpdate
+            && optRes.Release is { Channel: AppUpdateChannel.MicrosoftStore, HasKnownVersion: false, IsMandatory: false, CanInPlaceUpdate: true, StoreUpdatePackageCount: 1 }
+            && optRes.Release.ReleasePageUrl == AppUpdateConstants.MicrosoftStoreAppUri
+            && !optRes.Release.DisplayVersionLabel.Contains(currentVer.NormalizedVersion, StringComparison.Ordinal),
+            "商店版发现可选更新时正确标记渠道、可应用内更新、商店协议链接且不误回显当前版本号");
+
+        var fakeMandatory = new FakeStorePackageUpdateClient
+        {
+            OnQueryAsync = _ => Task.FromResult(new StorePackageUpdateCheckSnapshot(2, true))
+        };
+        var mandService = new StoreAppUpdateService(currentVer, "win-arm64", fakeMandatory);
+        var mandRes = await mandService.CheckForUpdatesAsync(isOfflineMode: false, ignoredVersion: null, respectIgnoredVersion: true);
+        check(
+            mandRes.Status == AppUpdateCheckStatus.UpdateAvailable
+            && mandRes.Release is { IsMandatory: true, StoreUpdatePackageCount: 2, CanInPlaceUpdate: true },
+            "商店版发现强制更新时正确透传 IsMandatory 与更新包数量");
+
+        // 4. Sideloaded / unassociated Store errors classify as UnsupportedInCurrentMode with hex ErrorDetail.
+        Exception[] unassociatedErrors =
+        [
+            new COMException("license not found", unchecked((int)0x803F6107)),
+            new COMException("not associated", unchecked((int)0x803F6108)),
+            new COMException("store catalog not found", unchecked((int)0x803FB112)),
+            new FileNotFoundException("store package not found"),
+            new COMException("element not found", unchecked((int)0x80070490))
+        ];
+        bool allClassifiedUnsupported = true;
+        foreach (var err in unassociatedErrors)
+        {
+            var fake = new FakeStorePackageUpdateClient
+            {
+                OnQueryAsync = _ => throw err
+            };
+            var svc = new StoreAppUpdateService(currentVer, "win-x64", fake);
+            var res = await svc.CheckForUpdatesAsync(isOfflineMode: false, ignoredVersion: null, respectIgnoredVersion: false);
+            if (res.Status != AppUpdateCheckStatus.UnsupportedInCurrentMode
+                || string.IsNullOrWhiteSpace(res.Message)
+                || string.IsNullOrWhiteSpace(res.ErrorDetail)
+                || !res.ErrorDetail.StartsWith("0x", StringComparison.Ordinal))
+            {
+                allClassifiedUnsupported = false;
+                break;
+            }
+        }
+        check(allClassifiedUnsupported, "侧载或未关联线上商店错误（0x803F6107/0x803F6108/0x803FB112/FileNotFound/0x80070490）温和归类为 UnsupportedInCurrentMode 并附十六进制错误码");
+
+        // 5. Generic COM/Store error classifies as Failed with hex ErrorDetail.
+        var fakeGenericFail = new FakeStorePackageUpdateClient
+        {
+            OnQueryAsync = _ => throw new COMException("store backend error", unchecked((int)0x80004005))
+        };
+        var genericFailRes = await new StoreAppUpdateService(currentVer, "win-x64", fakeGenericFail)
+            .CheckForUpdatesAsync(isOfflineMode: false, ignoredVersion: null, respectIgnoredVersion: false);
+        check(
+            genericFailRes.Status == AppUpdateCheckStatus.Failed
+            && genericFailRes.ErrorDetail == "0x80004005",
+            "商店通用异常归类为 Failed 并附十六进制 ErrorDetail");
+
+        // 6. Download reports ExplicitProgress01 (when byte total is 0) and byte totals, then ReadyToInstall.
+        var seenProgress = new List<AppUpdateDownloadProgress>();
+        var progressSink = new SyncProgress<AppUpdateDownloadProgress>(p => seenProgress.Add(p));
+        var fakeDlOk = new FakeStorePackageUpdateClient
+        {
+            OnDownloadAsync = (p, _) =>
+            {
+                p?.Report(new StorePackageUpdateProgressSnapshot(StorePackageUpdateOperationState.Pending, 0, 0, 0));
+                p?.Report(new StorePackageUpdateProgressSnapshot(StorePackageUpdateOperationState.Downloading, 0.42, 0, 0));
+                p?.Report(new StorePackageUpdateProgressSnapshot(StorePackageUpdateOperationState.Downloading, 0.75, 15 * 1048576UL, 20 * 1048576UL));
+                return Task.FromResult(new StorePackageUpdateOperationResult(StorePackageUpdateOperationState.Completed));
+            }
+        };
+        var dlOk = await new StoreAppUpdateService(currentVer, "win-x64", fakeDlOk)
+            .DownloadAndVerifyPackageAsync(optRes.Release!, Path.GetTempPath(), progressSink);
+        check(
+            dlOk.Succeeded
+            && !dlOk.Canceled
+            && seenProgress.Any(p => p.Stage == AppUpdateDownloadStage.Downloading && p.Progress01 is >= 0.41 and <= 0.43)
+            && seenProgress.Any(p => p.Stage == AppUpdateDownloadStage.Downloading && p.StatusText.Contains("15.0 / 20.0 MB", StringComparison.Ordinal))
+            && seenProgress.Any(p => p.Stage == AppUpdateDownloadStage.ReadyToInstall && p.Progress01 == 1.0),
+            "商店更新下载支持 TotalDownloadProgress 百分比兜底与字节进度并上报 ReadyToInstall");
+
+        // 7. Download cancellation (result state & OperationCanceledException).
+        var cancelStages = new List<AppUpdateDownloadStage>();
+        var fakeDlCancelState = new FakeStorePackageUpdateClient
+        {
+            OnDownloadAsync = (_, _) => Task.FromResult(new StorePackageUpdateOperationResult(StorePackageUpdateOperationState.Canceled))
+        };
+        var dlCancel1 = await new StoreAppUpdateService(currentVer, "win-x64", fakeDlCancelState)
+            .DownloadAndVerifyPackageAsync(optRes.Release!, Path.GetTempPath(), new SyncProgress<AppUpdateDownloadProgress>(p => cancelStages.Add(p.Stage)));
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var fakeDlCancelEx = new FakeStorePackageUpdateClient
+        {
+            OnDownloadAsync = (_, token) => Task.FromException<StorePackageUpdateOperationResult>(new OperationCanceledException(token))
+        };
+        var dlCancel2 = await new StoreAppUpdateService(currentVer, "win-x64", fakeDlCancelEx)
+            .DownloadAndVerifyPackageAsync(optRes.Release!, Path.GetTempPath(), null, cts.Token);
+        check(
+            !dlCancel1.Succeeded && dlCancel1.Canceled && cancelStages.Contains(AppUpdateDownloadStage.Canceled)
+            && !dlCancel2.Succeeded && dlCancel2.Canceled,
+            "商店更新下载取消（返回 Canceled 或抛出取消异常）均正确映射为 Canceled 阶段");
+
+        // 8. Download failure states return friendly messages & SuggestManualDownloadPage.
+        StorePackageUpdateOperationState[] failStates =
+        [
+            StorePackageUpdateOperationState.ErrorLowBattery,
+            StorePackageUpdateOperationState.ErrorWiFiRequired,
+            StorePackageUpdateOperationState.ErrorWiFiRecommended,
+            StorePackageUpdateOperationState.OtherError
+        ];
+        bool allFailStatesHandled = true;
+        foreach (var state in failStates)
+        {
+            var fake = new FakeStorePackageUpdateClient
+            {
+                OnDownloadAsync = (_, _) => Task.FromResult(new StorePackageUpdateOperationResult(state, unchecked((int)0x80240017), "sample"))
+            };
+            var r = await new StoreAppUpdateService(currentVer, "win-x64", fake)
+                .DownloadAndVerifyPackageAsync(optRes.Release!, Path.GetTempPath());
+            if (r.Succeeded || !r.SuggestManualDownloadPage || string.IsNullOrWhiteSpace(r.ErrorMessage))
+            {
+                allFailStatesHandled = false;
+                break;
+            }
+        }
+        check(allFailStatesHandled, "商店下载失败状态（低电量/需 Wi-Fi/建议 Wi-Fi/通用错误）均返回中文提示并引导打开商店");
+
+        // 9. Install flow maps Completed, Canceled, and failure states accurately.
+        var installOk = await new StoreAppUpdateService(currentVer, "win-x64", new FakeStorePackageUpdateClient
+        {
+            OnInstallAsync = (p, _) =>
+            {
+                p?.Report(new StorePackageUpdateProgressSnapshot(StorePackageUpdateOperationState.Deploying, 0.9, 0, 0));
+                return Task.FromResult(new StorePackageUpdateOperationResult(StorePackageUpdateOperationState.Completed));
+            }
+        }).InstallDownloadedStoreUpdateAsync();
+
+        var installCancel = await new StoreAppUpdateService(currentVer, "win-x64", new FakeStorePackageUpdateClient
+        {
+            OnInstallAsync = (_, _) => Task.FromResult(new StorePackageUpdateOperationResult(StorePackageUpdateOperationState.Canceled))
+        }).InstallDownloadedStoreUpdateAsync();
+
+        var installFail = await new StoreAppUpdateService(currentVer, "win-x64", new FakeStorePackageUpdateClient
+        {
+            OnInstallAsync = (_, _) => Task.FromResult(new StorePackageUpdateOperationResult(StorePackageUpdateOperationState.ErrorLowBattery))
+        }).InstallDownloadedStoreUpdateAsync();
+
+        check(
+            installOk.Succeeded && !installOk.Canceled
+            && !installCancel.Succeeded && installCancel.Canceled
+            && !installFail.Succeeded && installFail.SuggestStorePage && !string.IsNullOrWhiteSpace(installFail.ErrorMessage),
+            "商店安装阶段准确映射 Completed / Canceled / 错误引导至 Microsoft Store");
+
+        // 10. External update URI allowlist check.
+        check(
+            AppUpdateConstants.TryNormalizeAllowedExternalUpdateUri("https://github.com/Casper-003/Vesper/releases", out _)
+            && AppUpdateConstants.TryNormalizeAllowedExternalUpdateUri(AppUpdateConstants.MicrosoftStoreAppUri, out var storeUri)
+            && storeUri.Scheme == "ms-windows-store"
+            && AppUpdateConstants.TryNormalizeAllowedExternalUpdateUri("ms-windows-store://downloadsandupdates", out _)
+            && !AppUpdateConstants.TryNormalizeAllowedExternalUpdateUri("http://example.com/update", out _)
+            && !AppUpdateConstants.TryNormalizeAllowedExternalUpdateUri("file:///C:/Windows/System32/cmd.exe", out _)
+            && !AppUpdateConstants.TryNormalizeAllowedExternalUpdateUri("javascript:alert(1)", out _)
+            && !AppUpdateConstants.TryNormalizeAllowedExternalUpdateUri("https://user:pass@example.com/", out _)
+            && !AppUpdateConstants.TryNormalizeAllowedExternalUpdateUri("ms-windows-store://unknownroute/?id=1", out _),
+            "外部更新链接白名单仅放行 https 与指定 ms-windows-store 商店路由并拦截危险协议与未知主机");
+    }
+
+    private sealed class FakeStorePackageUpdateClient : IStorePackageUpdateClient
+    {
+        public Func<CancellationToken, Task<StorePackageUpdateCheckSnapshot>>? OnQueryAsync { get; init; }
+        public Func<IProgress<StorePackageUpdateProgressSnapshot>?, CancellationToken, Task<StorePackageUpdateOperationResult>>? OnDownloadAsync { get; init; }
+        public Func<IProgress<StorePackageUpdateProgressSnapshot>?, CancellationToken, Task<StorePackageUpdateOperationResult>>? OnInstallAsync { get; init; }
+
+        public Task<StorePackageUpdateCheckSnapshot> QueryUpdatesAsync(CancellationToken ct = default) =>
+            OnQueryAsync is not null ? OnQueryAsync(ct) : Task.FromResult(new StorePackageUpdateCheckSnapshot(0, false));
+
+        public Task<StorePackageUpdateOperationResult> DownloadUpdatesAsync(
+            IProgress<StorePackageUpdateProgressSnapshot>? progress = null,
+            CancellationToken ct = default) =>
+            OnDownloadAsync is not null ? OnDownloadAsync(progress, ct) : Task.FromResult(new StorePackageUpdateOperationResult(StorePackageUpdateOperationState.Completed));
+
+        public Task<StorePackageUpdateOperationResult> InstallDownloadedUpdatesAsync(
+            IProgress<StorePackageUpdateProgressSnapshot>? progress = null,
+            CancellationToken ct = default) =>
+            OnInstallAsync is not null ? OnInstallAsync(progress, ct) : Task.FromResult(new StorePackageUpdateOperationResult(StorePackageUpdateOperationState.Completed));
     }
 
     private sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler

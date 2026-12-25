@@ -837,6 +837,17 @@ public sealed class GitHubPortableUpdateService : IAppUpdateService, IDisposable
         }
     }
 
+    public Task<AppStoreInstallResult> InstallDownloadedStoreUpdateAsync(
+        IProgress<AppUpdateDownloadProgress>? progress = null,
+        CancellationToken ct = default)
+    {
+        return Task.FromResult(new AppStoreInstallResult(
+            Succeeded: false,
+            Canceled: false,
+            ErrorMessage: "便携版请通过原地更新流程安装。",
+            SuggestStorePage: false));
+    }
+
     public void Dispose()
     {
         if (ownsHttp)
@@ -845,25 +856,41 @@ public sealed class GitHubPortableUpdateService : IAppUpdateService, IDisposable
 }
 
 /// <summary>
-/// Packaged (Microsoft Store / MSIX) placeholder implementing <see cref="IAppUpdateService"/>
-/// so Batch D can wire <c>Windows.Services.Store.StoreContext</c> without refactoring UI or flows.
+/// Packaged (Microsoft Store / MSIX) updater backed by <see cref="IStorePackageUpdateClient"/>
+/// (<c>Windows.Services.Store.StoreContext</c> in <c>Vesper.App</c>).
 /// </summary>
 public sealed class StoreAppUpdateService : IAppUpdateService
 {
+    private const int HResultStoreLicenseNotFound = unchecked((int)0x803F6107);
+    private const int HResultStoreNotAssociatedAlt = unchecked((int)0x803F6108);
+    private const int HResultStoreCatalogNotFound = unchecked((int)0x803FB112);
+    private const int HResultFileNotFound = unchecked((int)0x80070002);
+    private const int HResultElementNotFound = unchecked((int)0x80070490);
+    private const int HResultAppModelNoPackage = unchecked((int)0x80073D54);
+
+    private readonly IStorePackageUpdateClient? storeClient;
+    private readonly TimeSpan checkTimeout;
+
     public bool IsPackaged => true;
     public AppUpdateChannel Channel => AppUpdateChannel.MicrosoftStore;
     public AppSemanticVersion CurrentVersion { get; }
     public string ArchitectureRid { get; }
 
-    public StoreAppUpdateService(AppSemanticVersion currentVersion, string? architectureRid = null)
+    public StoreAppUpdateService(
+        AppSemanticVersion currentVersion,
+        string? architectureRid = null,
+        IStorePackageUpdateClient? storeClient = null,
+        TimeSpan? checkTimeout = null)
     {
         CurrentVersion = currentVersion;
         ArchitectureRid = string.IsNullOrWhiteSpace(architectureRid)
             ? AppUpdateConstants.GetCurrentProcessArchitectureRid()
             : architectureRid.Trim().ToLowerInvariant();
+        this.storeClient = storeClient;
+        this.checkTimeout = checkTimeout ?? TimeSpan.FromSeconds(20);
     }
 
-    public Task<AppUpdateCheckResult> CheckForUpdatesAsync(
+    public async Task<AppUpdateCheckResult> CheckForUpdatesAsync(
         bool isOfflineMode,
         string? ignoredVersion,
         bool respectIgnoredVersion,
@@ -871,32 +898,367 @@ public sealed class StoreAppUpdateService : IAppUpdateService
     {
         if (isOfflineMode)
         {
-            return Task.FromResult(new AppUpdateCheckResult(
+            return new AppUpdateCheckResult(
                 AppUpdateCheckStatus.SkippedOffline,
                 CurrentVersion,
-                Message: AppUpdateConstants.OfflineModeBlockedMessage));
+                Message: AppUpdateConstants.OfflineModeBlockedMessage);
         }
 
-        return Task.FromResult(new AppUpdateCheckResult(
-            AppUpdateCheckStatus.UnsupportedInCurrentMode,
-            CurrentVersion,
-            Message: "当前通过 Microsoft Store 分发与更新。"));
+        if (storeClient is null)
+        {
+            return new AppUpdateCheckResult(
+                AppUpdateCheckStatus.UnsupportedInCurrentMode,
+                CurrentVersion,
+                Message: "当前通过 Microsoft Store 分发与更新。");
+        }
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(checkTimeout);
+
+        try
+        {
+            var snapshot = await storeClient.QueryUpdatesAsync(timeoutCts.Token).ConfigureAwait(false);
+            if (snapshot.UpdateCount <= 0)
+            {
+                return new AppUpdateCheckResult(
+                    AppUpdateCheckStatus.UpToDate,
+                    CurrentVersion,
+                    Message: $"已是最新版本（{CurrentVersion.NormalizedTag}）");
+            }
+
+            string releaseName = snapshot.HasMandatoryUpdate
+                ? "Microsoft Store 重要更新"
+                : "Microsoft Store 可用更新";
+            string summary = snapshot.HasMandatoryUpdate
+                ? "Microsoft Store 有重要更新可用，点击「立即更新」由商店完成增量下载与安装。"
+                : "Microsoft Store 有新版本可用，点击「立即更新」由商店完成增量下载与安装。";
+
+            var release = new AppUpdateReleaseInfo(
+                Version: CurrentVersion,
+                TagName: "",
+                ReleaseName: releaseName,
+                ReleaseNotesSummary: summary,
+                ReleaseNotesMarkdown: "",
+                ReleasePageUrl: AppUpdateConstants.MicrosoftStoreAppUri,
+                PublishedAt: null,
+                Channel: AppUpdateChannel.MicrosoftStore,
+                ArchitectureRid: ArchitectureRid,
+                PackageAsset: null,
+                ChecksumAsset: null)
+            {
+                HasKnownVersion = false,
+                IsMandatory = snapshot.HasMandatoryUpdate,
+                StoreUpdatePackageCount = snapshot.UpdateCount
+            };
+
+            return new AppUpdateCheckResult(
+                AppUpdateCheckStatus.UpdateAvailable,
+                CurrentVersion,
+                Release: release,
+                Message: snapshot.HasMandatoryUpdate
+                    ? "Microsoft Store 有重要更新可用"
+                    : "Microsoft Store 有新版本可用");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            return new AppUpdateCheckResult(
+                AppUpdateCheckStatus.Failed,
+                CurrentVersion,
+                Message: "连接 Microsoft Store 超时，请检查网络或稍后重试。",
+                ErrorDetail: "Timeout");
+        }
+        catch (Exception ex) when (IsStoreNotAssociatedError(ex))
+        {
+            return new AppUpdateCheckResult(
+                AppUpdateCheckStatus.UnsupportedInCurrentMode,
+                CurrentVersion,
+                Message: "当前安装包未关联 Microsoft Store 线上商店（侧载测试版或商店尚未上架），正式从 Microsoft Store 安装后即可在应用内自动检查并增量更新。",
+                ErrorDetail: FormatHResult(ex.HResult));
+        }
+        catch (Exception ex)
+        {
+            return new AppUpdateCheckResult(
+                AppUpdateCheckStatus.Failed,
+                CurrentVersion,
+                Message: "无法从 Microsoft Store 获取更新信息，请稍后重试或打开 Microsoft Store 查看。",
+                ErrorDetail: FormatHResult(ex.HResult));
+        }
     }
 
-    public Task<AppUpdateDownloadResult> DownloadAndVerifyPackageAsync(
+    public async Task<AppUpdateDownloadResult> DownloadAndVerifyPackageAsync(
         AppUpdateReleaseInfo release,
         string updatesRootDirectory,
         IProgress<AppUpdateDownloadProgress>? progress = null,
         CancellationToken ct = default)
     {
-        return Task.FromResult(new AppUpdateDownloadResult(
-            Succeeded: false,
-            Canceled: false,
-            PackagePath: null,
-            ExpectedSha256: null,
-            ActualSha256: null,
-            ErrorMessage: "请通过 Microsoft Store 完成更新。",
-            SuggestManualDownloadPage: false));
+        ArgumentNullException.ThrowIfNull(release);
+        string versionLabel = release.DisplayVersionLabel;
+
+        if (storeClient is null)
+        {
+            const string msg = "当前环境未连接 Microsoft Store 更新服务，请打开 Microsoft Store 更新。";
+            ReportStoreProgress(progress, versionLabel, AppUpdateDownloadStage.Failed, 0, 0, msg, errorMessage: msg);
+            return new AppUpdateDownloadResult(false, false, null, null, null, msg, SuggestManualDownloadPage: true);
+        }
+
+        ReportStoreProgress(progress, versionLabel, AppUpdateDownloadStage.Downloading, 0, 0, "正在请求 Microsoft Store 下载更新…");
+
+        var innerProgress = new RelayProgress<StorePackageUpdateProgressSnapshot>(snap =>
+        {
+            var mapped = MapStoreProgress(versionLabel, snap, isInstall: false);
+            progress?.Report(mapped);
+        });
+
+        try
+        {
+            var result = await storeClient.DownloadUpdatesAsync(innerProgress, ct).ConfigureAwait(false);
+            if (result.OverallState == StorePackageUpdateOperationState.Completed)
+            {
+                ReportStoreProgress(
+                    progress,
+                    versionLabel,
+                    AppUpdateDownloadStage.ReadyToInstall,
+                    0,
+                    0,
+                    "商店更新已下载完成，准备安装",
+                    explicitProgress01: 1.0);
+                return new AppUpdateDownloadResult(true, false, null, null, null, null);
+            }
+
+            if (result.OverallState == StorePackageUpdateOperationState.Canceled)
+            {
+                const string msg = "已取消商店更新下载";
+                ReportStoreProgress(progress, versionLabel, AppUpdateDownloadStage.Canceled, 0, 0, msg);
+                return new AppUpdateDownloadResult(false, true, null, null, null, msg);
+            }
+
+            string errMsg = FormatStoreOperationError(
+                result.OverallState,
+                result.ExtendedErrorHResult,
+                result.ErrorMessage,
+                isInstall: false);
+            ReportStoreProgress(progress, versionLabel, AppUpdateDownloadStage.Failed, 0, 0, errMsg, errorMessage: errMsg);
+            return new AppUpdateDownloadResult(false, false, null, null, null, errMsg, SuggestManualDownloadPage: true);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            const string msg = "已取消商店更新下载";
+            ReportStoreProgress(progress, versionLabel, AppUpdateDownloadStage.Canceled, 0, 0, msg);
+            return new AppUpdateDownloadResult(false, true, null, null, null, msg);
+        }
+        catch (Exception ex) when (IsStoreNotAssociatedError(ex))
+        {
+            string msg = $"当前安装包未关联 Microsoft Store 线上商店（{FormatHResult(ex.HResult)}），请打开 Microsoft Store 查看。";
+            ReportStoreProgress(progress, versionLabel, AppUpdateDownloadStage.Failed, 0, 0, msg, errorMessage: msg);
+            return new AppUpdateDownloadResult(false, false, null, null, null, msg, SuggestManualDownloadPage: true);
+        }
+        catch (Exception ex)
+        {
+            string msg = $"请求 Microsoft Store 下载更新失败（{FormatHResult(ex.HResult)}），请稍后重试或打开 Microsoft Store 更新。";
+            ReportStoreProgress(progress, versionLabel, AppUpdateDownloadStage.Failed, 0, 0, msg, errorMessage: msg);
+            return new AppUpdateDownloadResult(false, false, null, null, null, msg, SuggestManualDownloadPage: true);
+        }
+    }
+
+    public async Task<AppStoreInstallResult> InstallDownloadedStoreUpdateAsync(
+        IProgress<AppUpdateDownloadProgress>? progress = null,
+        CancellationToken ct = default)
+    {
+        const string versionLabel = "Microsoft Store 更新";
+        if (storeClient is null)
+        {
+            return new AppStoreInstallResult(
+                Succeeded: false,
+                Canceled: false,
+                ErrorMessage: "当前环境未连接 Microsoft Store 更新服务，请打开 Microsoft Store 完成更新。",
+                SuggestStorePage: true);
+        }
+
+        ReportStoreProgress(progress, versionLabel, AppUpdateDownloadStage.Verifying, 0, 0, "正在交由 Microsoft Store 安装更新…");
+
+        var innerProgress = new RelayProgress<StorePackageUpdateProgressSnapshot>(snap =>
+        {
+            var mapped = MapStoreProgress(versionLabel, snap, isInstall: true);
+            progress?.Report(mapped);
+        });
+
+        try
+        {
+            var result = await storeClient.InstallDownloadedUpdatesAsync(innerProgress, ct).ConfigureAwait(false);
+            if (result.OverallState == StorePackageUpdateOperationState.Completed)
+            {
+                return new AppStoreInstallResult(Succeeded: true, Canceled: false);
+            }
+
+            if (result.OverallState == StorePackageUpdateOperationState.Canceled)
+            {
+                return new AppStoreInstallResult(
+                    Succeeded: false,
+                    Canceled: true,
+                    ErrorMessage: "已取消安装商店更新");
+            }
+
+            string errMsg = FormatStoreOperationError(
+                result.OverallState,
+                result.ExtendedErrorHResult,
+                result.ErrorMessage,
+                isInstall: true);
+            return new AppStoreInstallResult(
+                Succeeded: false,
+                Canceled: false,
+                ErrorMessage: errMsg,
+                SuggestStorePage: true);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return new AppStoreInstallResult(
+                Succeeded: false,
+                Canceled: true,
+                ErrorMessage: "已取消安装商店更新");
+        }
+        catch (Exception ex) when (IsStoreNotAssociatedError(ex))
+        {
+            return new AppStoreInstallResult(
+                Succeeded: false,
+                Canceled: false,
+                ErrorMessage: $"当前安装包未关联 Microsoft Store 线上商店（{FormatHResult(ex.HResult)}），请打开 Microsoft Store 完成更新。",
+                SuggestStorePage: true);
+        }
+        catch (Exception ex)
+        {
+            return new AppStoreInstallResult(
+                Succeeded: false,
+                Canceled: false,
+                ErrorMessage: $"Microsoft Store 安装更新失败（{FormatHResult(ex.HResult)}），请打开 Microsoft Store 重试。",
+                SuggestStorePage: true);
+        }
+    }
+
+    public static bool IsStoreNotAssociatedError(Exception ex) =>
+        ex is FileNotFoundException || IsStoreNotAssociatedHResult(ex.HResult);
+
+    public static bool IsStoreNotAssociatedHResult(int hResult) =>
+        hResult is HResultStoreLicenseNotFound
+            or HResultStoreNotAssociatedAlt
+            or HResultStoreCatalogNotFound
+            or HResultFileNotFound
+            or HResultElementNotFound
+            or HResultAppModelNoPackage;
+
+    private static AppUpdateDownloadProgress MapStoreProgress(
+        string versionLabel,
+        StorePackageUpdateProgressSnapshot snap,
+        bool isInstall)
+    {
+        if (isInstall)
+        {
+            string installText = snap.State switch
+            {
+                StorePackageUpdateOperationState.Deploying => "正在由 Microsoft Store 部署安装更新…",
+                StorePackageUpdateOperationState.Completed => "商店更新安装完成",
+                _ => "正在交由 Microsoft Store 安装更新…"
+            };
+            return new AppUpdateDownloadProgress(
+                versionLabel,
+                AppUpdateDownloadStage.Verifying,
+                0,
+                0,
+                installText);
+        }
+
+        long downloaded = (long)Math.Min(snap.PackageBytesDownloaded, long.MaxValue);
+        long total = (long)Math.Min(snap.PackageDownloadSizeInBytes, long.MaxValue);
+        double? explicitPct = double.IsFinite(snap.TotalDownloadProgress)
+            && snap.TotalDownloadProgress >= 0
+            && (snap.TotalDownloadProgress > 0 || snap.State == StorePackageUpdateOperationState.Downloading)
+            ? Math.Clamp(snap.TotalDownloadProgress, 0.0, 1.0)
+            : null;
+
+        string statusText = snap.State switch
+        {
+            StorePackageUpdateOperationState.Pending => "正在等待 Microsoft Store 开始下载…",
+            StorePackageUpdateOperationState.Deploying => "商店下载完成，正在准备安装…",
+            StorePackageUpdateOperationState.Downloading when total > 0 =>
+                $"{downloaded / 1048576.0:F1} / {total / 1048576.0:F1} MB",
+            StorePackageUpdateOperationState.Downloading when explicitPct.HasValue =>
+                $"已下载 {(int)Math.Round(explicitPct.Value * 100)}%",
+            StorePackageUpdateOperationState.Downloading => "正在从 Microsoft Store 下载更新…",
+            StorePackageUpdateOperationState.Completed => "商店更新已下载完成，准备安装",
+            _ => "正在连接 Microsoft Store…"
+        };
+
+        return new AppUpdateDownloadProgress(
+            versionLabel,
+            AppUpdateDownloadStage.Downloading,
+            downloaded,
+            total,
+            statusText,
+            ExplicitProgress01: explicitPct);
+    }
+
+    private static string FormatStoreOperationError(
+        StorePackageUpdateOperationState state,
+        int extendedErrorHResult,
+        string? errorMessage,
+        bool isInstall)
+    {
+        string action = isInstall ? "安装" : "下载";
+        string baseMsg = state switch
+        {
+            StorePackageUpdateOperationState.ErrorLowBattery =>
+                $"设备电量过低，无法{action} Microsoft Store 更新。请连接电源后重试。",
+            StorePackageUpdateOperationState.ErrorWiFiRequired =>
+                $"当前网络受限（需要 Wi-Fi），无法{action} Microsoft Store 更新。请连接 Wi-Fi 或在商店中手动继续。",
+            StorePackageUpdateOperationState.ErrorWiFiRecommended =>
+                $"当前处于按流量计费的网络，Microsoft Store 建议连接 Wi-Fi 后再{action}更新。",
+            _ when IsStoreNotAssociatedHResult(extendedErrorHResult) =>
+                $"当前安装包未关联 Microsoft Store 线上商店（{FormatHResult(extendedErrorHResult)}），请打开 Microsoft Store 查看。",
+            _ =>
+                $"Microsoft Store {action}更新失败，请稍后重试或打开 Microsoft Store 更新。"
+        };
+
+        if (extendedErrorHResult != 0 && !IsStoreNotAssociatedHResult(extendedErrorHResult))
+            return $"{baseMsg}（{FormatHResult(extendedErrorHResult)}）";
+
+        if (!string.IsNullOrWhiteSpace(errorMessage)
+            && state == StorePackageUpdateOperationState.OtherError
+            && extendedErrorHResult == 0)
+        {
+            return $"{baseMsg}（{errorMessage.Trim()}）";
+        }
+
+        return baseMsg;
+    }
+
+    private static string FormatHResult(int hr) => $"0x{unchecked((uint)hr):X8}";
+
+    private static void ReportStoreProgress(
+        IProgress<AppUpdateDownloadProgress>? progress,
+        string versionLabel,
+        AppUpdateDownloadStage stage,
+        long downloadedBytes,
+        long totalBytes,
+        string statusText,
+        string? errorMessage = null,
+        double? explicitProgress01 = null)
+    {
+        progress?.Report(new AppUpdateDownloadProgress(
+            versionLabel,
+            stage,
+            downloadedBytes,
+            totalBytes,
+            statusText,
+            errorMessage,
+            explicitProgress01));
+    }
+
+    private sealed class RelayProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
     }
 }
 
@@ -907,10 +1269,11 @@ public static class AppUpdateServiceFactory
         AppSemanticVersion currentVersion,
         string? architectureRid = null,
         HttpClient? httpClient = null,
-        string? latestReleaseApiUrl = null)
+        string? latestReleaseApiUrl = null,
+        IStorePackageUpdateClient? storeClient = null)
     {
         return isPackaged
-            ? new StoreAppUpdateService(currentVersion, architectureRid)
+            ? new StoreAppUpdateService(currentVersion, architectureRid, storeClient)
             : new GitHubPortableUpdateService(currentVersion, architectureRid, httpClient, latestReleaseApiUrl);
     }
 }

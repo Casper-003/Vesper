@@ -37,6 +37,7 @@ internal sealed class AppUpdateCoordinator : IDisposable
     private AppUpdateReleaseInfo? readyRelease;
     private string? readyPackagePath;
     private string? readyPackageSha256;
+    private bool readyForStoreInstall;
     private AppUpdateNotice? activeNotice;
     private bool disposed;
 
@@ -63,10 +64,15 @@ internal sealed class AppUpdateCoordinator : IDisposable
         get
         {
             lock (stateLock)
-                return readyRelease is not null
-                    && !string.IsNullOrWhiteSpace(readyPackagePath)
+            {
+                if (readyRelease is null)
+                    return false;
+                if (IsPackaged)
+                    return readyForStoreInstall;
+                return !string.IsNullOrWhiteSpace(readyPackagePath)
                     && !string.IsNullOrWhiteSpace(readyPackageSha256)
                     && File.Exists(readyPackagePath);
+            }
         }
     }
 
@@ -76,7 +82,10 @@ internal sealed class AppUpdateCoordinator : IDisposable
         Func<string> getIgnoredVersionProvider,
         IAppUpdateService? updateService = null,
         string? appDirectory = null,
-        string? updatesRootDirectory = null)
+        string? updatesRootDirectory = null,
+        Microsoft.UI.Dispatching.DispatcherQueue? dispatcherQueue = null,
+        Func<nint>? windowHandleProvider = null,
+        IStorePackageUpdateClient? storeUpdateClient = null)
     {
         this.isOfflineModeProvider = isOfflineModeProvider;
         this.isAutoCheckEnabledProvider = isAutoCheckEnabledProvider;
@@ -95,10 +104,14 @@ internal sealed class AppUpdateCoordinator : IDisposable
             Assembly asm = typeof(MainWindow).Assembly;
             string? infoVer = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
             var currentVer = AppSemanticVersion.FromAssemblyVersion(infoVer, asm.GetName().Version);
+            bool isPackaged = AppStoragePaths.IsPackaged();
+            if (isPackaged && storeUpdateClient is null && dispatcherQueue is not null && windowHandleProvider is not null)
+                storeUpdateClient = new WindowsStorePackageUpdateClient(dispatcherQueue, windowHandleProvider);
             this.updateService = AppUpdateServiceFactory.Create(
-                isPackaged: AppStoragePaths.IsPackaged(),
+                isPackaged: isPackaged,
                 currentVersion: currentVer,
-                architectureRid: AppUpdateConstants.GetCurrentProcessArchitectureRid());
+                architectureRid: AppUpdateConstants.GetCurrentProcessArchitectureRid(),
+                storeClient: storeUpdateClient);
             ownsService = true;
         }
     }
@@ -139,10 +152,10 @@ internal sealed class AppUpdateCoordinator : IDisposable
                         ? AppUpdateConstants.ReleasesPageUrl
                         : previousError.ReleasePageUrl));
             }
-
-            if (!skipNetworkChecks)
-                ScheduleStartupCheck();
         }
+
+        if (!skipNetworkChecks)
+            ScheduleStartupCheck();
     }
 
     public void ScheduleStartupCheck()
@@ -304,6 +317,7 @@ internal sealed class AppUpdateCoordinator : IDisposable
             readyRelease = null;
             readyPackagePath = null;
             readyPackageSha256 = null;
+            readyForStoreInstall = false;
             if (target is not null)
             {
                 lastCheckResult = new AppUpdateCheckResult(
@@ -366,62 +380,69 @@ internal sealed class AppUpdateCoordinator : IDisposable
 
         if (IsPackaged)
         {
-            SetNotice(new AppUpdateNotice(
-                Title: "Microsoft Store",
-                Message: "当前通过 Microsoft Store 分发，请在商店中更新。",
-                IsError: false,
-                SuggestManualDownloadPage: false,
-                ReleasePageUrl: release.ReleasePageUrl));
-            return false;
+            bool storeAlreadyReady;
+            lock (stateLock)
+            {
+                storeAlreadyReady = readyForStoreInstall && readyRelease is not null;
+            }
+            if (storeAlreadyReady)
+            {
+                PackageReadyToApply?.Invoke(release, "", "");
+                return true;
+            }
         }
+        else
+        {
+            // If already downloaded & verified in this session, trigger apply immediately.
+            string? existingReadyPath;
+            string? existingReadySha;
+            lock (stateLock)
+            {
+                existingReadyPath = readyRelease?.Version == release.Version ? readyPackagePath : null;
+                existingReadySha = readyRelease?.Version == release.Version ? readyPackageSha256 : null;
+            }
+            if (!string.IsNullOrWhiteSpace(existingReadyPath)
+                && !string.IsNullOrWhiteSpace(existingReadySha)
+                && File.Exists(existingReadyPath))
+            {
+                if (!PortableUpdateInstaller.ProbeAppDirectoryWritable(appDirectory, out string? permErr))
+                {
+                    SetNotice(new AppUpdateNotice(
+                        Title: "程序目录不可写入",
+                        Message: permErr ?? "当前程序目录不可写，请前往下载页手动更新。",
+                        IsError: true,
+                        SuggestManualDownloadPage: true,
+                        ReleasePageUrl: release.ReleasePageUrl));
+                    return false;
+                }
 
-        // If already downloaded & verified in this session, trigger apply immediately.
-        string? existingReadyPath;
-        string? existingReadySha;
-        lock (stateLock)
-        {
-            existingReadyPath = readyRelease?.Version == release.Version ? readyPackagePath : null;
-            existingReadySha = readyRelease?.Version == release.Version ? readyPackageSha256 : null;
-        }
-        if (!string.IsNullOrWhiteSpace(existingReadyPath)
-            && !string.IsNullOrWhiteSpace(existingReadySha)
-            && File.Exists(existingReadyPath))
-        {
-            if (!PortableUpdateInstaller.ProbeAppDirectoryWritable(appDirectory, out string? permErr))
+                PackageReadyToApply?.Invoke(release, existingReadyPath, existingReadySha);
+                return true;
+            }
+
+            // Pre-flight check #1: probe write permission BEFORE downloading ~100 MB archive.
+            if (!PortableUpdateInstaller.ProbeAppDirectoryWritable(appDirectory, out string? preflightPermError))
             {
                 SetNotice(new AppUpdateNotice(
-                    Title: "程序目录不可写入",
-                    Message: permErr ?? "当前程序目录不可写，请前往下载页手动更新。",
+                    Title: "无法执行原地更新",
+                    Message: preflightPermError ?? "当前程序目录没有写入权限，请前往下载页手动下载覆盖。",
                     IsError: true,
                     SuggestManualDownloadPage: true,
                     ReleasePageUrl: release.ReleasePageUrl));
                 return false;
             }
-
-            PackageReadyToApply?.Invoke(release, existingReadyPath, existingReadySha);
-            return true;
         }
 
-        // Pre-flight check #1: probe write permission BEFORE downloading ~100 MB archive.
-        if (!PortableUpdateInstaller.ProbeAppDirectoryWritable(appDirectory, out string? preflightPermError))
-        {
-            SetNotice(new AppUpdateNotice(
-                Title: "无法执行原地更新",
-                Message: preflightPermError ?? "当前程序目录没有写入权限，请前往下载页手动下载覆盖。",
-                IsError: true,
-                SuggestManualDownloadPage: true,
-                ReleasePageUrl: release.ReleasePageUrl));
-            return false;
-        }
-
-        // Pre-flight check #2: verify matching architecture asset & mandatory SHA-256 asset exist.
+        // Pre-flight check #2: verify matching architecture asset & mandatory SHA-256 asset (or Store package).
         if (!release.CanInPlaceUpdate)
         {
-            string msg = release.PackageAsset is null
-                ? $"版本 {release.Version.NormalizedTag} 未提供适用于 {ArchitectureRid} 的便携安装包，请前往下载页手动获取。"
-                : $"版本 {release.Version.NormalizedTag} 缺少 SHA-256 校验文件，为保障安全已中止自动更新，请前往下载页手动更新。";
+            string msg = IsPackaged
+                ? "请打开 Microsoft Store 完成更新。"
+                : release.PackageAsset is null
+                    ? $"版本 {release.Version.NormalizedTag} 未提供适用于 {ArchitectureRid} 的便携安装包，请前往下载页手动获取。"
+                    : $"版本 {release.Version.NormalizedTag} 缺少 SHA-256 校验文件，为保障安全已中止自动更新，请前往下载页手动更新。";
             SetNotice(new AppUpdateNotice(
-                Title: "无法自动更新此版本",
+                Title: IsPackaged ? "请前往 Microsoft Store 更新" : "无法自动更新此版本",
                 Message: msg,
                 IsError: true,
                 SuggestManualDownloadPage: true,
@@ -440,12 +461,13 @@ internal sealed class AppUpdateCoordinator : IDisposable
             readyRelease = null;
             readyPackagePath = null;
             readyPackageSha256 = null;
+            readyForStoreInstall = false;
             downloadProgress = new AppUpdateDownloadProgress(
-                release.Version.NormalizedTag,
+                release.DisplayVersionLabel,
                 AppUpdateDownloadStage.Downloading,
                 0,
-                release.PackageAsset?.SizeBytes ?? 0,
-                "准备下载更新包…");
+                IsPackaged ? 0 : (release.PackageAsset?.SizeBytes ?? 0),
+                IsPackaged ? "正在请求 Microsoft Store 下载更新…" : "准备下载更新包…");
         }
         NotifyDownloadAndStateChanged();
 
@@ -468,6 +490,30 @@ internal sealed class AppUpdateCoordinator : IDisposable
 
         if (disposed) return false;
 
+        if (result.Succeeded && IsPackaged)
+        {
+            var readyProg = new AppUpdateDownloadProgress(
+                release.DisplayVersionLabel,
+                AppUpdateDownloadStage.ReadyToInstall,
+                0,
+                0,
+                "商店更新已下载完成，准备安装",
+                ExplicitProgress01: 1.0);
+            lock (stateLock)
+            {
+                downloadProgress = readyProg;
+                readyRelease = release;
+                readyPackagePath = null;
+                readyPackageSha256 = null;
+                readyForStoreInstall = true;
+                bannerDismissedForSession = false;
+            }
+            DownloadStateChanged?.Invoke(readyProg);
+            NotifyStateChanged();
+            PackageReadyToApply?.Invoke(release, "", "");
+            return true;
+        }
+
         if (result.Succeeded
             && !string.IsNullOrWhiteSpace(result.PackagePath)
             && !string.IsNullOrWhiteSpace(result.ExpectedSha256))
@@ -484,6 +530,7 @@ internal sealed class AppUpdateCoordinator : IDisposable
                 readyRelease = release;
                 readyPackagePath = result.PackagePath;
                 readyPackageSha256 = result.ExpectedSha256;
+                readyForStoreInstall = false;
                 bannerDismissedForSession = false;
             }
             DownloadStateChanged?.Invoke(readyProg);
@@ -495,11 +542,11 @@ internal sealed class AppUpdateCoordinator : IDisposable
         if (result.Canceled)
         {
             var canceledProg = new AppUpdateDownloadProgress(
-                release.Version.NormalizedTag,
+                release.DisplayVersionLabel,
                 AppUpdateDownloadStage.Canceled,
                 0,
                 0,
-                "已取消下载更新");
+                IsPackaged ? "已取消商店更新下载" : "已取消下载更新");
             lock (stateLock)
             {
                 downloadProgress = canceledProg;
@@ -511,7 +558,7 @@ internal sealed class AppUpdateCoordinator : IDisposable
 
         string errMsg = result.ErrorMessage ?? "下载或校验更新包失败，请重试或前往下载页手动更新。";
         var failedProg = new AppUpdateDownloadProgress(
-            release.Version.NormalizedTag,
+            release.DisplayVersionLabel,
             AppUpdateDownloadStage.Failed,
             0,
             0,
@@ -521,7 +568,7 @@ internal sealed class AppUpdateCoordinator : IDisposable
         {
             downloadProgress = failedProg;
             activeNotice = new AppUpdateNotice(
-                Title: "更新下载或校验失败",
+                Title: IsPackaged ? "商店更新下载失败" : "更新下载或校验失败",
                 Message: errMsg,
                 IsError: true,
                 SuggestManualDownloadPage: result.SuggestManualDownloadPage,
@@ -531,6 +578,110 @@ internal sealed class AppUpdateCoordinator : IDisposable
         DownloadStateChanged?.Invoke(failedProg);
         NotifyStateChanged();
         return false;
+    }
+
+    public async Task<AppStoreInstallResult> InstallReadyStoreUpdateAsync(CancellationToken ct = default)
+    {
+        if (disposed || !IsPackaged)
+        {
+            return new AppStoreInstallResult(
+                Succeeded: false,
+                Canceled: false,
+                ErrorMessage: "当前环境不支持 Microsoft Store 应用内安装。");
+        }
+
+        AppUpdateReleaseInfo? release;
+        lock (stateLock)
+        {
+            if (!readyForStoreInstall || readyRelease is null)
+            {
+                return new AppStoreInstallResult(
+                    Succeeded: false,
+                    Canceled: false,
+                    ErrorMessage: "尚未下载完成的 Microsoft Store 更新，请先检查并下载更新。");
+            }
+            release = readyRelease;
+            activeNotice = null;
+            downloadProgress = new AppUpdateDownloadProgress(
+                release.DisplayVersionLabel,
+                AppUpdateDownloadStage.Verifying,
+                0,
+                0,
+                "正在交由 Microsoft Store 安装更新…");
+        }
+        NotifyDownloadAndStateChanged();
+
+        var progress = new Progress<AppUpdateDownloadProgress>(p =>
+        {
+            if (disposed) return;
+            lock (stateLock)
+            {
+                downloadProgress = p;
+            }
+            DownloadStateChanged?.Invoke(p);
+            NotifyStateChanged();
+        });
+
+        var result = await updateService.InstallDownloadedStoreUpdateAsync(progress, ct).ConfigureAwait(false);
+        if (disposed)
+            return result;
+
+        if (result.Succeeded)
+        {
+            lock (stateLock)
+            {
+                readyRelease = null;
+                readyForStoreInstall = false;
+                availableRelease = null;
+                downloadProgress = null;
+                activeNotice = new AppUpdateNotice(
+                    Title: "商店更新已安装",
+                    Message: "Microsoft Store 更新已安装完成，重启应用后生效。",
+                    IsError: false,
+                    SuggestManualDownloadPage: false,
+                    ReleasePageUrl: release.ReleasePageUrl);
+                bannerDismissedForSession = false;
+            }
+            NotifyStateChanged();
+            return result;
+        }
+
+        if (result.Canceled)
+        {
+            var readyProg = new AppUpdateDownloadProgress(
+                release.DisplayVersionLabel,
+                AppUpdateDownloadStage.ReadyToInstall,
+                0,
+                0,
+                "商店更新已下载完成，可随时重启安装",
+                ExplicitProgress01: 1.0);
+            lock (stateLock)
+            {
+                downloadProgress = readyProg;
+                readyRelease = release;
+                readyForStoreInstall = true;
+            }
+            DownloadStateChanged?.Invoke(readyProg);
+            NotifyStateChanged();
+            return result;
+        }
+
+        string errMsg = result.ErrorMessage ?? "Microsoft Store 安装更新失败，请打开 Microsoft Store 重试。";
+        string pageUrl = GetBestReleasePageUrl();
+        lock (stateLock)
+        {
+            readyForStoreInstall = false;
+            downloadProgress = null;
+            activeNotice = new AppUpdateNotice(
+                Title: "商店更新安装失败",
+                Message: errMsg,
+                IsError: true,
+                SuggestManualDownloadPage: result.SuggestStorePage,
+                ReleasePageUrl: pageUrl);
+            bannerDismissedForSession = false;
+        }
+        NotifyStateChanged();
+        return result;
     }
 
     public void CancelDownload()
@@ -609,7 +760,7 @@ internal sealed class AppUpdateCoordinator : IDisposable
                 ?? readyRelease?.ReleasePageUrl
                 ?? availableRelease?.ReleasePageUrl
                 ?? lastCheckResult?.Release?.ReleasePageUrl
-                ?? AppUpdateConstants.ReleasesPageUrl;
+                ?? (IsPackaged ? AppUpdateConstants.MicrosoftStoreAppUri : AppUpdateConstants.ReleasesPageUrl);
         }
     }
 
