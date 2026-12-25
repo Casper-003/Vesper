@@ -863,6 +863,7 @@ public sealed class StoreAppUpdateService : IAppUpdateService
 {
     private const int HResultStoreLicenseNotFound = unchecked((int)0x803F6107);
     private const int HResultStoreNotAssociatedAlt = unchecked((int)0x803F6108);
+    private const int HResultStoreCatalogNotFound = unchecked((int)0x803FB112);
     private const int HResultFileNotFound = unchecked((int)0x80070002);
     private const int HResultElementNotFound = unchecked((int)0x80070490);
     private const int HResultAppModelNoPackage = unchecked((int)0x80073D54);
@@ -1143,6 +1144,7 @@ public sealed class StoreAppUpdateService : IAppUpdateService
     public static bool IsStoreNotAssociatedHResult(int hResult) =>
         hResult is HResultStoreLicenseNotFound
             or HResultStoreNotAssociatedAlt
+            or HResultStoreCatalogNotFound
             or HResultFileNotFound
             or HResultElementNotFound
             or HResultAppModelNoPackage;

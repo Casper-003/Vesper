@@ -679,6 +679,7 @@ internal static class AppUpdateChecks
         [
             new COMException("license not found", unchecked((int)0x803F6107)),
             new COMException("not associated", unchecked((int)0x803F6108)),
+            new COMException("store catalog not found", unchecked((int)0x803FB112)),
             new FileNotFoundException("store package not found"),
             new COMException("element not found", unchecked((int)0x80070490))
         ];
@@ -700,7 +701,7 @@ internal static class AppUpdateChecks
                 break;
             }
         }
-        check(allClassifiedUnsupported, "侧载或未关联线上商店错误（0x803F6107/0x803F6108/FileNotFound/0x80070490）温和归类为 UnsupportedInCurrentMode 并附十六进制错误码");
+        check(allClassifiedUnsupported, "侧载或未关联线上商店错误（0x803F6107/0x803F6108/0x803FB112/FileNotFound/0x80070490）温和归类为 UnsupportedInCurrentMode 并附十六进制错误码");
 
         // 5. Generic COM/Store error classifies as Failed with hex ErrorDetail.
         var fakeGenericFail = new FakeStorePackageUpdateClient

@@ -301,6 +301,7 @@ public sealed partial class MainWindow
                     SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
                 }
                 SettingsUpdateStatusText.Text = dl.StatusText;
+                SettingsUpdateStatusText.Visibility = Visibility.Visible;
                 SettingsUpdateNoticeBar.IsOpen = false;
                 return;
             }
@@ -314,7 +315,8 @@ public sealed partial class MainWindow
                 SettingsUpdateNoticeBar.Title = notice.Title;
                 SettingsUpdateNoticeBar.Message = notice.Message;
                 SettingsUpdateNoticeBar.IsOpen = true;
-                SettingsUpdateStatusText.Text = notice.Message;
+                SettingsUpdateStatusText.Text = "";
+                SettingsUpdateStatusText.Visibility = Visibility.Collapsed;
                 SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
                 SettingsOpenReleasePageButton.Content = updateCoordinator.IsPackaged ? "打开 Microsoft Store" : "前往下载页";
                 SettingsOpenReleasePageButton.Visibility = notice.SuggestManualDownloadPage ? Visibility.Visible : Visibility.Collapsed;
@@ -340,6 +342,7 @@ public sealed partial class MainWindow
                     SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
                     SettingsUpdateStatusText.Text = $"新版本 {ver} 已通过 SHA-256 校验，随时可以重启应用更新。";
                 }
+                SettingsUpdateStatusText.Visibility = Visibility.Visible;
                 SettingsUpdateNoticeBar.IsOpen = false;
                 return;
             }
@@ -353,6 +356,7 @@ public sealed partial class MainWindow
                 SettingsUpdateStatusText.Text = updateCoordinator.IsPackaged
                     ? "点击「检查更新」可通过 Microsoft Store 检查并应用增量更新。"
                     : "点击「检查更新」可立即获取最新正式版信息。";
+                SettingsUpdateStatusText.Visibility = Visibility.Visible;
                 return;
             }
 
@@ -363,7 +367,8 @@ public sealed partial class MainWindow
                     SettingsUpdateNoticeBar.Title = "离线模式已开启";
                     SettingsUpdateNoticeBar.Message = AppUpdateConstants.OfflineModeBlockedMessage;
                     SettingsUpdateNoticeBar.IsOpen = true;
-                    SettingsUpdateStatusText.Text = AppUpdateConstants.OfflineModeBlockedMessage;
+                    SettingsUpdateStatusText.Text = "";
+                    SettingsUpdateStatusText.Visibility = Visibility.Collapsed;
                     SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
                     SettingsOpenReleasePageButton.Visibility = Visibility.Collapsed;
                     break;
@@ -371,12 +376,14 @@ public sealed partial class MainWindow
                 case AppUpdateCheckStatus.UpToDate:
                     SettingsUpdateNoticeBar.IsOpen = false;
                     SettingsUpdateStatusText.Text = lastCheck.Message ?? $"已是最新版本（{updateCoordinator.CurrentVersion.NormalizedTag}）";
+                    SettingsUpdateStatusText.Visibility = Visibility.Visible;
                     SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
                     SettingsOpenReleasePageButton.Visibility = Visibility.Collapsed;
                     break;
 
                 case AppUpdateCheckStatus.UpdateAvailable when lastCheck.Release is { } release:
                     SettingsUpdateNoticeBar.IsOpen = false;
+                    SettingsUpdateStatusText.Visibility = Visibility.Visible;
                     if (updateCoordinator.IsPackaged)
                     {
                         SettingsUpdateStatusText.Text = release.ReleaseNotesSummary;
@@ -424,6 +431,7 @@ public sealed partial class MainWindow
                 case AppUpdateCheckStatus.Ignored when lastCheck.Release is { } ignoredRelease:
                     SettingsUpdateNoticeBar.IsOpen = false;
                     SettingsUpdateStatusText.Text = $"已忽略版本 {ignoredRelease.Version.NormalizedTag}（点击「检查更新」可重新获取）。";
+                    SettingsUpdateStatusText.Visibility = Visibility.Visible;
                     SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
                     SettingsOpenReleasePageButton.Content = "查看更新日志";
                     SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
@@ -431,20 +439,25 @@ public sealed partial class MainWindow
 
                 case AppUpdateCheckStatus.UnsupportedInCurrentMode:
                     SettingsUpdateNoticeBar.IsOpen = false;
-                    SettingsUpdateStatusText.Text = lastCheck.Message ?? "当前通过 Microsoft Store 分发与更新。";
+                    SettingsUpdateStatusText.Text = string.IsNullOrWhiteSpace(lastCheck.ErrorDetail)
+                        ? (lastCheck.Message ?? "当前通过 Microsoft Store 分发与更新。")
+                        : $"{lastCheck.Message ?? "当前通过 Microsoft Store 分发与更新。"}（{lastCheck.ErrorDetail}）";
+                    SettingsUpdateStatusText.Visibility = Visibility.Visible;
                     SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
                     SettingsOpenReleasePageButton.Content = "打开 Microsoft Store";
                     SettingsOpenReleasePageButton.Visibility = updateCoordinator.IsPackaged ? Visibility.Visible : Visibility.Collapsed;
                     break;
 
                 default:
+                    string failedBaseMsg = lastCheck.Message ?? "无法连接到更新服务器，请稍后重试。";
                     SettingsUpdateNoticeBar.Severity = InfoBarSeverity.Warning;
                     SettingsUpdateNoticeBar.Title = "检查更新失败";
-                    SettingsUpdateNoticeBar.Message = lastCheck.Message ?? "无法连接到更新服务器，请稍后重试。";
+                    SettingsUpdateNoticeBar.Message = string.IsNullOrWhiteSpace(lastCheck.ErrorDetail)
+                        ? failedBaseMsg
+                        : $"{failedBaseMsg}（{lastCheck.ErrorDetail}）";
                     SettingsUpdateNoticeBar.IsOpen = true;
-                    SettingsUpdateStatusText.Text = string.IsNullOrWhiteSpace(lastCheck.ErrorDetail)
-                        ? (lastCheck.Message ?? "检查更新失败")
-                        : $"{lastCheck.Message}（{lastCheck.ErrorDetail}）";
+                    SettingsUpdateStatusText.Text = "";
+                    SettingsUpdateStatusText.Visibility = Visibility.Collapsed;
                     SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
                     SettingsOpenReleasePageButton.Content = updateCoordinator.IsPackaged ? "打开 Microsoft Store" : "前往下载页";
                     SettingsOpenReleasePageButton.Visibility = Visibility.Visible;
