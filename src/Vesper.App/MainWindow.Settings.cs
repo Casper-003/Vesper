@@ -48,12 +48,12 @@ public sealed partial class MainWindow
 
     private FrameworkElement? ResolveSettingsSubpageContent(string key) => key switch
     {
-        SettingsGeneralPageKey => SettingsGeneralPage,
-        SettingsLibraryPageKey => SettingsLibraryPage,
-        SettingsSingingPageKey => SettingsSingingPage,
-        SettingsAudioAiPageKey => SettingsAudioAiPage,
-        SettingsStoragePageKey => SettingsStoragePage,
-        SettingsAboutPageKey => SettingsAboutPage,
+        SettingsGeneralPageKey => SettingsGeneralPageHost,
+        SettingsLibraryPageKey => SettingsLibraryPageHost,
+        SettingsSingingPageKey => SettingsSingingPageHost,
+        SettingsAudioAiPageKey => SettingsAudioAiPageHost,
+        SettingsStoragePageKey => SettingsStoragePageHost,
+        SettingsAboutPageKey => SettingsAboutPageHost,
         _ => null
     };
 
@@ -66,7 +66,8 @@ public sealed partial class MainWindow
             ReturnToSettingsRoot();
             return;
         }
-        if (ResolveSettingsSubpageContent(routeKey) is ScrollViewer scroller)
+        if (ResolveSettingsSubpageContent(routeKey) is Grid host
+            && host.Children.OfType<ScrollViewer>().FirstOrDefault() is { } scroller)
             scroller.ChangeView(null, 0, null, disableAnimation: true);
         NavigateShell(new ShellNavigationRequest(routeKey, this));
     }

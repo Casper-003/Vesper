@@ -167,6 +167,7 @@ public sealed partial class EntityDetailsView : UserControl
         this.host = host;
         this.isAlbum = isAlbum;
         InitializeComponent();
+        _ = new SongColumns(EntitySongs, EntityColumns, isAlbum ? SongTableKind.Album : SongTableKind.Artist);
         host.UpdateEntityHeroColors(this, null);
         EntityCoverPlaceholder.Glyph = isAlbum ? "\uE93C" : "\uE716";
         EntityCoverFrame.CornerRadius = new CornerRadius(isAlbum ? 4 : 36);
@@ -307,8 +308,7 @@ public sealed partial class EntityDetailsView : UserControl
             }
         Reconcile(albums, orderedAlbums);
         RelatedAlbumsSection.Visibility = albums.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        EntitySongHeading.Visibility = rows.Count > 0 && !isAlbum ? Visibility.Visible : Visibility.Collapsed;
-        AlbumColumnHeader.Visibility = rows.Count > 0 && isAlbum ? Visibility.Visible : Visibility.Collapsed;
+        EntityColumns.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         EntityEmptyState.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         restorePending |= layoutChanged && hasPosition;
         if (IsLoaded)

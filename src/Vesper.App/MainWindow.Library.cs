@@ -35,6 +35,10 @@ public sealed partial class MainWindow
 
     private void InitializeLibraryPresentation()
     {
+        _ = new SongColumns(LibrarySongs, LibraryColumns);
+        _ = new SongColumns(FavoriteSongs, FavoriteColumns);
+        viewModel.Results.CollectionChanged += OnSongCountChanged;
+        viewModel.FavoriteResults.CollectionChanged += OnSongCountChanged;
         DirectoryPanel.DataContext = viewModel;
         ActivityNavigationItem.DataContext = activityDisplay;
         InitializeActivityFlyout();
@@ -55,8 +59,14 @@ public sealed partial class MainWindow
             if (!closed) viewModel.ClearProblem();
         };
         viewModel.PropertyChanged += OnLibraryPresentationChanged;
-        viewModel.Results.CollectionChanged += OnOverviewRowsChanged;
-        viewModel.FavoriteResults.CollectionChanged += OnOverviewRowsChanged;
+    }
+
+    private void OnSongCountChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs args)
+    {
+        var header = ReferenceEquals(sender, viewModel.Results) ? LibraryColumns : FavoriteColumns;
+        var visible = ReferenceEquals(header, LibraryColumns) ? viewModel.Results.Count > 0 : viewModel.FavoriteResults.Count > 0;
+        var target = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (header.Visibility != target) header.Visibility = target;
     }
 
     private void OnLibraryPresentationChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -100,8 +110,8 @@ public sealed partial class MainWindow
         detailsRefreshTimer.Stop();
         viewModel.DetailsPresentationInvalidated -= OnDetailsPresentationInvalidated;
         viewModel.PropertyChanged -= OnLibraryPresentationChanged;
-        viewModel.Results.CollectionChanged -= OnOverviewRowsChanged;
-        viewModel.FavoriteResults.CollectionChanged -= OnOverviewRowsChanged;
+        viewModel.Results.CollectionChanged -= OnSongCountChanged;
+        viewModel.FavoriteResults.CollectionChanged -= OnSongCountChanged;
         metadataCancellation.Cancel();
         viewModel.Dispose();
     }
@@ -122,14 +132,7 @@ public sealed partial class MainWindow
         if (Root.XamlRoot is not { } root || !ManageFoldersButton.IsLoaded) return;
         const double windowMargin = 24, flyoutGap = 8, presenterInsets = 50;
 
-        var pageOrigin = LibraryPage.TransformToVisual(Root).TransformPoint(default);
-        var buttonOrigin = ManageFoldersButton.TransformToVisual(LibraryActions).TransformPoint(default);
-        // LibraryActions moves on the composition thread. Reuse its exact expression
-        // rather than treating the unshifted XAML layout slot as the visible anchor.
-        double headerHeight = LibraryHeroLayer.Height;
-        double scrollOffset = overviewMotions.TryGetValue(LibrarySongs, out var motion) ? motion.Viewer.VerticalOffset : 0;
-        double progress = Math.Clamp(scrollOffset / Math.Max(1, headerHeight - 48), 0, 1);
-        double buttonTop = pageOrigin.Y + LibraryActions.Margin.Top + buttonOrigin.Y + headerHeight * (1 - progress);
+        double buttonTop = ManageFoldersButton.TransformToVisual(Root).TransformPoint(default).Y;
         double spaceBelow = Math.Max(0, root.Size.Height - windowMargin - buttonTop - ManageFoldersButton.ActualHeight - flyoutGap);
         double spaceAbove = Math.Max(0, buttonTop - AppTitleBar.ActualHeight - windowMargin - flyoutGap);
         bool openBelow = spaceBelow >= 500 || spaceBelow >= spaceAbove;
@@ -206,7 +209,7 @@ public sealed partial class MainWindow
     private void OnSongRowLoaded(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement row)
-        { ObserveSongRowArtwork(row); PrepareLoadedSongRow(row); QueueVisibleRowMetadata(row); }
+        { ObserveSongRowArtwork(row); QueueVisibleRowMetadata(row); }
     }
 
     private void OnSongRowContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)

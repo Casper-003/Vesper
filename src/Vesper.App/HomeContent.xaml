@@ -984,7 +984,7 @@
                       ScrollViewer.HorizontalScrollMode="Disabled"
                       ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                       ScrollViewer.VerticalScrollMode="Enabled"
-                      ScrollViewer.VerticalScrollBarVisibility="Auto">
+                      ScrollViewer.VerticalScrollBarVisibility="Hidden">
                     <ListView.ItemContainerTransitions>
                       <TransitionCollection/>
                     </ListView.ItemContainerTransitions>

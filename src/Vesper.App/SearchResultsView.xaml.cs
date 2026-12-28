@@ -52,6 +52,13 @@ public sealed partial class SearchResultsView : UserControl
     {
         this.host = host;
         InitializeComponent();
+        _ = new SongColumns(Songs, SongHeading);
+        EdgeScrollBinding.Bind(Songs, SearchDivider);
+        Unloaded += (_, _) =>
+        {
+            if (attachedScrollViewer is not null) attachedScrollViewer.ViewChanged -= OnSongsScrollChanged;
+            attachedScrollViewer = null;
+        };
         Songs.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => pointerActive = true), true);
         void ReleasePointer(object sender, PointerRoutedEventArgs args)
         { pointerActive = false; if (!IsInteracting) InteractionEnded?.Invoke(); }
@@ -67,6 +74,7 @@ public sealed partial class SearchResultsView : UserControl
 
     public void ShowStatus(string message, bool retry = false)
     {
+        StatusArea.Visibility = message.Length > 0 || retry ? Visibility.Visible : Visibility.Collapsed;
         SearchState.Text = message;
         RetryButton.Visibility = retry ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -178,8 +186,12 @@ public sealed partial class SearchResultsView : UserControl
 
     private void OnSongsScrollChanged(object? sender, ScrollViewerViewChangedEventArgs e) => host.OnSearchScrollChanged(sender, e);
 
-    private void OnSongContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args) =>
+    private void OnSongContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (!args.InRecycleQueue && args.ItemContainer.ContentTemplateRoot is SongRowSurface surface && sender.Tag is SongColumns layout)
+            layout.Configure(surface);
         host.OnSearchSongContainerChanging(sender, args);
+    }
 
     private void OnMore(object sender, RoutedEventArgs e)
     {

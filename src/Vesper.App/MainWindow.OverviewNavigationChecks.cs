@@ -70,7 +70,6 @@ public sealed partial class MainWindow
         ListView? ListFor(string key) => key switch
         {
             "曲库" => LibrarySongs, "收藏" => FavoriteSongs,
-            "创作" => CreationOverview,
             _ => entityFixtures.GetValueOrDefault(key)?.SongList
         };
 
@@ -139,7 +138,10 @@ public sealed partial class MainWindow
             OverviewNavigationTitlePixels? expectedTitle = null, bool strictOffset = true)
         {
             var list = ListFor(source) ?? throw new InvalidOperationException("The source has no overview list.");
-            var parts = GetOverviewParts(list);
+            bool catalog = list == LibrarySongs || list == FavoriteSongs;
+            var parts = list == LibrarySongs ? (Page: LibraryPage, Hero: LibraryHeader)
+                : list == FavoriteSongs ? (Page: FavoritesPage, Hero: FavoriteHeader)
+                : (Page: entityOverviews[list].PageGrid, Hero: entityOverviews[list].HeroLayer);
             var viewer = FindChild<ScrollViewer>(list) ?? throw new InvalidOperationException("The overview ScrollViewer was not realized.");
             double offset = viewer.VerticalOffset;
             double visibleHeight = Math.Clamp(parts.Hero.Height - offset, 48, parts.Hero.Height);
@@ -152,7 +154,26 @@ public sealed partial class MainWindow
                 label + ": fixture lacks a finite, meaningfully scrollable viewport.");
             Check(offset > 1 && (!strictOffset || Math.Abs(offset - expectedOffset) <= 1),
                 $"{label}: source scroll position changed ({offset:F2} vs {expectedOffset:F2}).");
-            Check(OverviewBackdrop.Visibility == Visibility.Visible && ReferenceEquals(overviewBackdropList, list)
+            if (catalog)
+            {
+                var columns = list == LibrarySongs ? LibraryColumns : FavoriteColumns;
+                var caption = list == LibrarySongs ? LibraryTitleBold : FavoriteTitleBold;
+                Check(OverviewBackdrop.Visibility == Visibility.Collapsed && overviewBackdropList is null
+                    && overviewBackdropMotion is null && !overviewMotions.ContainsKey(list), label + ": compact page retained a hero.");
+                Check(parts.Hero.ActualHeight == 48 && Math.Abs(parts.Hero.ActualWidth - parts.Page.ActualWidth) <= .5
+                    && caption.Text == source && caption.FontWeight.Weight == 700 && caption.FontSize == 21
+                    && Math.Abs(caption.TransformToVisual(parts.Page).TransformPoint(default).X - 16) <= .5,
+                    label + ": header anchor, typography or caption changed.");
+                Check(columns.Visibility == Visibility.Visible && columns.ActualHeight == 30
+                    && columns.TransformToVisual(parts.Page).TransformPoint(default).Y == 48
+                    && list.TransformToVisual(parts.Page).TransformPoint(default).Y == 78
+                    && columns.BorderThickness.Bottom == 1,
+                    label + ": sticky columns moved during navigation or scrolling.");
+                Check(columns.ColumnDefinitions[3].Width.IsStar == (list.ActualWidth >= 760),
+                    label + ": wrong column breakpoint.");
+            }
+            else Check(OverviewBackdrop.Visibility == Visibility.Visible && ReferenceEquals(overviewBackdropList, list)
+                && Math.Abs(parts.Hero.Height - Math.Round(parts.Page.ActualHeight * .382)) < .5
                 && Math.Abs(OverviewBackdrop.ActualHeight - parts.Hero.ActualHeight) <= 1,
                 label + ": shared backdrop is not bound to the returned source header.");
 
@@ -164,7 +185,7 @@ public sealed partial class MainWindow
                 normal = await Capture();
                 OverviewBackdrop.Visibility = Visibility.Collapsed;
                 withoutBackdrop = await Capture();
-                OverviewBackdrop.Visibility = Visibility.Visible;
+                if (!catalog) OverviewBackdrop.Visibility = Visibility.Visible;
                 parts.Hero.Opacity = 0;
                 backdropOnly = await Capture();
                 OverviewBackdrop.Visibility = Visibility.Collapsed;
@@ -186,9 +207,9 @@ public sealed partial class MainWindow
                 label + ": source hero and backdrop do not end at the same scrolled header boundary.");
             Check(Difference(normalTop, sourceTop) <= 3 && Difference(normalTop, patchTop) <= 5,
                 label + ": the upper accent patch no longer matches the painted source hero.");
-            Check(Difference(patchTop, plainTop) >= 8,
-                label + ": the retained upper accent patch produced no distinguishable painted pixels.");
-            double titleLeftInset = 24;
+            Check(catalog ? Difference(normalTop, plainTop) <= 3 : Difference(patchTop, plainTop) >= 8,
+                label + ": the painted header background does not match its page type.");
+            double titleLeftInset = catalog ? 12 : 24;
             if (entityFixtures.TryGetValue(source, out var fixture))
             {
                 double progress = Math.Clamp(offset / Math.Max(1, parts.Hero.Height - 48), 0, 1);
@@ -233,19 +254,18 @@ public sealed partial class MainWindow
                     Navigate(source); await Settle();
                     var list = ListFor(source)!;
                     ConfigureOverview(list); await Settle(2);
-                    var parts = GetOverviewParts(list);
                     var viewer = FindChild<ScrollViewer>(list)!;
-                    double target = compact ? parts.Hero.Height - 48 + 96 : (parts.Hero.Height - 48) * .45;
+                    double target = compact ? 384 : 36;
                     viewer.ChangeView(null, Math.Min(viewer.ScrollableHeight, target), null, true);
                     await Settle(4);
                     double expectedOffset = viewer.VerticalOffset;
-                    string mode = compact ? "compact" : "partial";
+                    string mode = compact ? "deep" : "shallow";
                     var title = await Snapshot(source, source + "/" + mode + "/before", expectedOffset);
                     foreach (string destination in new[] { "曲库", "收藏", "首页", "创作", "设置", "搜索" }.Where(key => key != source))
                     {
                         Navigate(destination); await Settle(4);
                         var destinationList = ListFor(destination);
-                        Check(destinationList is null ? OverviewBackdrop.Visibility == Visibility.Collapsed
+                        Check(destinationList is null || !entityOverviews.ContainsKey(destinationList) ? OverviewBackdrop.Visibility == Visibility.Collapsed
                             : OverviewBackdrop.Visibility == Visibility.Visible && ReferenceEquals(overviewBackdropList, destinationList),
                             source + " → " + destination + ": shared backdrop kept the departed source.");
                         Navigate(source); await Settle();
@@ -255,7 +275,7 @@ public sealed partial class MainWindow
 
             Navigate("曲库"); await Settle();
             var libraryViewer = FindChild<ScrollViewer>(LibrarySongs)!;
-            libraryViewer.ChangeView(null, Math.Min(libraryViewer.ScrollableHeight, LibraryHeroLayer.Height + 96), null, true);
+            libraryViewer.ChangeView(null, Math.Min(libraryViewer.ScrollableHeight, LibraryHeader.Height + 96), null, true);
             await Settle(4);
             double historyOffset = libraryViewer.VerticalOffset;
             var historyTitle = await Snapshot("曲库", "history/before", historyOffset);
@@ -299,12 +319,12 @@ public sealed partial class MainWindow
                 foreach (bool compact in new[] { true, false })
                 {
                     Navigate(key); await Settle();
-                    var parts = GetOverviewParts(entity.SongList);
+                    var parts = entity;
                     var viewer = FindChild<ScrollViewer>(entity.SongList)
                         ?? throw new InvalidOperationException("The isolated entity fixture has no native ScrollViewer.");
                     Check(entity.SongList.Items.Count == 96 && entity.HeroTitle.Text.Count(character => character == '\n') == 2,
                         key + ": synthetic rows or the three-line title were replaced by a catalog refresh.");
-                    double target = compact ? parts.Hero.Height - 48 + 96 : (parts.Hero.Height - 48) * .45;
+                    double target = compact ? parts.HeroLayer.Height - 48 + 96 : (parts.HeroLayer.Height - 48) * .45;
                     viewer.ChangeView(null, Math.Min(viewer.ScrollableHeight, target), null, true);
                     await Settle(4);
                     double expectedOffset = viewer.VerticalOffset;
@@ -334,8 +354,8 @@ public sealed partial class MainWindow
                     if (pageOwners.Remove(key, out var owner)) owner.Content = null;
                     pageContent.Remove(key);
                     entityOverviews.Remove(fixture.SongList);
-                    if (overviewMotions.Remove(fixture.SongList, out var motion)) motion.Viewer.ViewChanged -= OnOverviewViewChanged;
-                    if (overviewScrollbars.Remove(fixture.SongList, out var scrollbar)) DetachOverviewScrollbar(scrollbar);
+                    overviewMotions.Remove(fixture.SongList);
+                    DetachOverviewScrollbar(fixture.SongList);
                 }
                 foreach (var history in new[] { ContentFrame.BackStack, ContentFrame.ForwardStack })
                     for (int index = history.Count - 1; index >= 0; index--)

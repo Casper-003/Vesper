@@ -29,7 +29,7 @@
       </Grid>
       <TextBlock Text="{Binding UnavailableLabel}" VerticalAlignment="Bottom" Margin="0,0,0,16" TextWrapping="Wrap" Visibility="{Binding IsUnavailable, Converter={StaticResource BoolVisibility}}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
     </Grid>
-    <ScrollViewer x:Name="DetailsScroll" Grid.Column="1" Margin="24,0,0,0" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <ScrollViewer x:Name="DetailsScroll" Grid.Column="1" Margin="24,0,0,0" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden">
       <StackPanel Spacing="24" Padding="0,0,12,24">
         <Grid ColumnSpacing="8">
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

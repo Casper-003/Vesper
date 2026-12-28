@@ -7,6 +7,21 @@ internal static class OverviewChecks
 {
     public static async Task RunAsync(string root, Action<bool, string> check)
     {
+        var sample = new LibrarySongItem(new Song("sample", "标题", []));
+        check(sample.DurationText == "—" && sample.AlbumDisplay == "—", "缺失时长和专辑显示占位符");
+        var changed = new HashSet<string?>();
+        sample.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        foreach (var (seconds, display) in new[] { (-1d, "—"), (9.8, "0:09"), (3599d, "59:59"), (3600d, "1:00:00"), (90061d, "25:01:01") })
+        {
+            sample.ApplyDetails(new(Local: new(Album: "  专辑  ", DurationSeconds: seconds)));
+            check(sample.DurationText == display && sample.AlbumDisplay == "专辑", $"列表时长和专辑格式化 {display}");
+        }
+        check(changed.Contains(nameof(sample.DurationText)) && changed.Contains(nameof(sample.AlbumDisplay)), "异步资料回填通知列表显示字段");
+        foreach (double scale in new[] { 1, 1.25, 1.5, 1.75, 2 })
+            check(Math.Abs(ShellMetrics.Seam(scale) * scale - 4) < .0001, $"壳层缝隙在 {scale:P0} 下为四个物理像素");
+        check(ShellMetrics.Seam(3) == 2 && ShellMetrics.Seam(.5) == 4 && ShellMetrics.Seam(double.NaN) == 4,
+            "超出常规缩放范围时保持缝隙上下限");
+
         byte[] pixels = [0, 0, 0, 255, 255, 255, 255, 255, 40, 80, 190, 255, 42, 82, 192, 255, 255, 0, 0, 0];
         check(CoverPalette.DominantArgb(pixels) == 0xFFBF5129,
             "封面主色忽略透明像素及黑白边缘，采用主要色群的平均颜色");

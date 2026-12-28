@@ -108,24 +108,33 @@ public sealed partial class MainWindow
                 ApplyOverviewTheme(dark);
                 var neutral = HeroPalette.Create(dark);
                 await Navigate("曲库");
-                var neutralBrush = GetOverviewHeroBrush(LibrarySongs);
-                Check(Matches(neutralBrush, neutral, dark)
-                    && new[] { FavoriteSongs, CreationOverview }.All(list => ReferenceEquals(GetOverviewHeroBrush(list), neutralBrush)),
-                    theme + ": library, favorites and Create use one neutral gradient rather than the system accent.");
-                Check(ReferenceEquals(OverviewBackdrop.Background, neutralBrush)
-                    && BrowserCardChrome.Visibility == Visibility.Visible
-                    && BrowserCardChrome.Background is SolidColorBrush
+                Check(BrowserCardChrome.Visibility == Visibility.Visible && BrowserCardChrome.Background is SolidColorBrush
                     && PageArea.Background is SolidColorBrush body && body.Color.A == 0,
-                    theme + ": the page body stays transparent over the canvas chrome while sharing the translucent neutral header gradient.");
-                Check(Foreground(LibraryTitleBold) == neutral.Foreground
-                    && Foreground(FavoriteTitleBold) == neutral.Foreground && Foreground(CreationTitleBold) == neutral.Foreground,
-                    theme + ": every overview-page title follows the light/dark readable foreground.");
+                    theme + ": transparent page body preserves the canvas chrome.");
                 var neutralCapture = await Capture();
                 int[] neutralTop = Pixel(neutralCapture, LibraryPage, new Point(8, 20));
-                Check(Difference(neutralTop, CompositeOverRoot(neutral.Top, HeroTopAlpha(dark), dark)) <= 5,
-                    theme + ": the actual library header paints the translucent neutral palette over Mica without a retained black/accent overlay.");
-                diagnostics.Add(new { Theme = theme, Label = "NeutralHeader", Rgb = neutralTop });
                 if (dark) await SavePreview("colors-dark-library", neutralCapture);
+                foreach (var (key, page, header, title) in new[]
+                {
+                    ("曲库", LibraryPage, LibraryHeader, LibraryTitleBold),
+                    ("收藏", FavoritesPage, FavoriteHeader, FavoriteTitleBold),
+                    ("创作", CreationPage, CreationHeader, CreationTitleBold)
+                })
+                {
+                    if (key != "曲库") await Navigate(key);
+                    Check(header.Background is SolidColorBrush { Color.A: 0 } && OverviewBackdrop.Visibility == Visibility.Collapsed
+                        && overviewBackdropList is null && header.ActualHeight == 48,
+                        theme + ": " + key + " must not retain the neutral hero or a shared backdrop.");
+                    Check(title.Text == key && title.FontWeight.Weight == 700
+                        && (dark ? (Foreground(title) & 255) >= 220 : (Foreground(title) & 255) < 90),
+                        theme + ": " + key + " title uses the primary theme foreground.");
+                    var capture = await Capture();
+                    var topPixel = Pixel(capture, page, new Point(8, 20));
+                    var bodyPixel = Pixel(capture, page, new Point(8, 120));
+                    Check(Difference(topPixel, bodyPixel) <= 3 && Difference(topPixel, neutralTop) <= 3,
+                        theme + ": " + key + " should paint the same canvas at the header and margin.");
+                    diagnostics.Add(new { Theme = theme, Label = key, Rgb = topPixel });
+                }
 
                 var accent = appliedAccent;
                 album.ApplyHeroPalette(dark, cool);

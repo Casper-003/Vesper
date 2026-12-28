@@ -64,32 +64,24 @@ public sealed partial class MainWindow
             }
 
             Navigate("曲库"); await Task.Delay(520); Root.UpdateLayout(); ConfigureOverview(LibrarySongs);
-            var motion = overviewMotions[LibrarySongs];
-            var heroClip = ElementCompositionPreview.GetElementVisual(LibraryHeroLayer).Clip;
-            // The title uses XAML facade Scale/Translation; asking for its
-            // handout visual is forbidden while those animations are active.
-            var titleMotion = LibraryTitleMotion;
+            var viewer = FindChild<ScrollViewer>(LibrarySongs)!;
             var title = LibraryTitleBold;
-            motion.Viewer.ChangeView(null, Math.Min(motion.Viewer.ScrollableHeight, LibraryHeroLayer.Height + 80), null, true);
+            var columns = LibraryColumns;
+            var initialAnchor = title.TransformToVisual(LibraryPage).TransformPoint(default);
+            viewer.ChangeView(null, Math.Min(viewer.ScrollableHeight, 340), null, true);
             await Task.Delay(100);
-            Check(motion.Viewer.VerticalOffset > LibraryHeroLayer.Height - 48,
-                "the compact-header fixture must actually scroll past the collapse point.");
-            Check(OverviewBackdrop.Visibility == Visibility.Visible && ReferenceEquals(overviewBackdropList, LibrarySongs)
-                && Math.Abs(OverviewBackdrop.Height - LibraryHeroLayer.Height) < .5
-                && Math.Abs(OverviewBackdrop.ActualHeight - LibraryHeroLayer.ActualHeight) < .5,
-                "the background must follow the active header's bound height.");
-            Check(overviewBackdropClip is not null && !ReferenceEquals(overviewBackdropClip, heroClip)
-                && ReferenceEquals(overviewBackdropMotion, motion)
-                && ReferenceEquals(ElementCompositionPreview.GetElementVisual(OverviewBackdrop).Clip, overviewBackdropClip),
-                "the background must use the same current scroll motion through its own clip.");
-            // This left margin is below the 48-unit compact header, outside all
-            // song rows. Real pixels must be unchanged when the backdrop is hidden.
+            Check(viewer.VerticalOffset > 100, "the compact-header fixture must actually scroll.");
+            Check(OverviewBackdrop.Visibility == Visibility.Collapsed && overviewBackdropList is null
+                && overviewBackdropMotion is null && !overviewMotions.ContainsKey(LibrarySongs),
+                "the compact header must not attach a hero motion or backdrop.");
+            Check(LibraryHeader.Height == 48 && title.TransformToVisual(LibraryPage).TransformPoint(default) == initialAnchor
+                && columns.TransformToVisual(LibraryPage).TransformPoint(default).Y == 48,
+                "scroll moved the fixed title or column header.");
             Point belowHeader = LibraryPage.TransformToVisual(Root).TransformPoint(new Point(8, 64));
             int[] visible = await Sample(belowHeader, "CompactBelowHeaderVisible", clock);
             int[] hidden;
-            var visibility = OverviewBackdrop.Visibility;
-            try { OverviewBackdrop.Visibility = Visibility.Collapsed; hidden = await Sample(belowHeader, "CompactBelowHeaderHidden", clock); }
-            finally { OverviewBackdrop.Visibility = visibility; }
+            try { columns.Opacity = 0; hidden = await Sample(belowHeader, "CompactColumnsHidden", clock); }
+            finally { columns.Opacity = 1; }
             Check(Enumerable.Range(0, 3).All(channel => Math.Abs(visible[channel] - hidden[channel]) <= 3),
                 "the compact background leaked into the song-list margin below the header.");
 
@@ -99,15 +91,23 @@ public sealed partial class MainWindow
             // Exercise the actual navigation-selection path; do not substitute
             // Entrance for the already accepted Create suppression policy.
             Navigation.SelectedItem = Navigation.MenuItems.OfType<NavigationViewItem>().First(item => (string)item.Tag == "创作");
+            var createWait = Stopwatch.StartNew();
             await Task.Delay(280);
+            while (queueSidebarAnimating && createWait.ElapsedMilliseconds < 1500) await Task.Delay(16);
+            Root.UpdateLayout();
+            double expectedSeam = ShellMetrics.Seam(Root.XamlRoot.RasterizationScale);
             Check((ContentFrame.Content as ShellPage)?.PageKey == "创作" && !queueSidebarVisible
-                && !queueSidebarAnimating && QueueSidebarSlot.Visibility == Visibility.Collapsed,
-                "the existing Create navigation/sidebar behavior must remain intact.");
+                && !queueSidebarAnimating && QueueSidebarSlot.Visibility == Visibility.Collapsed
+                && Math.Abs(BrowserCardHost.Margin.Right - expectedSeam) < .001
+                && CreationTitleBold.Text == "创作" && CreationHeader.ActualHeight == 48,
+                $"the existing Create navigation/sidebar behavior must remain intact (page={(ContentFrame.Content as ShellPage)?.PageKey}, visible={queueSidebarVisible}, animating={queueSidebarAnimating}, slot={QueueSidebarSlot.Visibility}, marginRight={BrowserCardHost.Margin.Right}, seam={expectedSeam}, title={CreationTitleBold.Text}, headerHeight={CreationHeader.ActualHeight}).");
             Navigation.SelectedItem = Navigation.MenuItems.OfType<NavigationViewItem>().First(item => (string)item.Tag == "曲库");
+            var libraryWait = Stopwatch.StartNew();
             await Task.Delay(280);
-            Check(ReferenceEquals(overviewMotions[LibrarySongs].Metrics, motion.Metrics)
-                && ReferenceEquals(ElementCompositionPreview.GetElementVisual(LibraryHeroLayer).Clip, heroClip)
-                && ReferenceEquals(LibraryTitleMotion, titleMotion) && ReferenceEquals(LibraryTitleBold, title)
+            while (queueSidebarAnimating && libraryWait.ElapsedMilliseconds < 1500) await Task.Delay(16);
+            Root.UpdateLayout();
+            Check(ReferenceEquals(columns, LibraryColumns) && ReferenceEquals(LibraryTitleBold, title)
+                && !overviewMotions.ContainsKey(LibrarySongs) && OverviewBackdrop.Visibility == Visibility.Collapsed
                 && queueSidebarVisible && !queuePanelOpen,
                 "returning from Create must preserve the original header/title objects and ordinary sidebar.");
         }

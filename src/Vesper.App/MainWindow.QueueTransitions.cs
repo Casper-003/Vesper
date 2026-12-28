@@ -18,7 +18,7 @@ public sealed partial class MainWindow
         double cardWidth = QueueCardWidth;
         double stageWidth = Math.Max(120, cardWidth - 24);
         double idealShellHeight = Math.Round(stageWidth * 9.0 / 16.0) + 26;
-        double available = QueueSidebarSlot.ActualHeight > 20 ? QueueSidebarSlot.ActualHeight - 4 : 0;
+        double available = QueueSidebarSlot.ActualHeight > 20 ? QueueSidebarSlot.ActualHeight - shellSeam : 0;
         double height = available > 0
             ? Math.Clamp(idealShellHeight, 120, Math.Max(120, Math.Floor(available * 0.48)))
             : idealShellHeight;

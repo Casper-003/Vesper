@@ -1,4 +1,3 @@
-using System.Collections.Specialized;
 using System.Diagnostics;
 using Microsoft.UI;
 using Microsoft.UI.Composition;
@@ -14,17 +13,15 @@ public sealed partial class MainWindow
 {
     // 保持滚动属性集的强引用；滚动动画全部由合成线程求值。
     private sealed record OverviewMotion(ScrollViewer Viewer, CompositionPropertySet Scroll, CompositionPropertySet Metrics,
-        double TitleWidthPerFontUnit, double TitleHeightPerFontUnit, double TitleLineHeightPerFontUnit)
+        double TitleHeightPerFontUnit, double TitleLineHeightPerFontUnit)
     {
         internal float HeaderHeight = float.NaN;
         internal double NativeTitleFontSize = double.NaN;
         internal double BoundScaleFontSize = double.NaN;
         internal ExpressionAnimation? TitleScaleAnimation;
-        internal string TitleText = "";
         internal InsetClip? HeroClip;
     }
     private readonly Dictionary<ListView, OverviewMotion> overviewMotions = [];
-    private bool stripeRefreshQueued;
     private bool overviewScrolling;
     private bool overviewFastScrolling;
     private bool viewportSweepQueued;
@@ -36,7 +33,6 @@ public sealed partial class MainWindow
     private double lastOverviewScrollOffset = double.NaN;
     private const int ScrollingMaxActiveListCoverLoads = 12;
     private string[] lastPrioritizedViewportIds = [];
-    private readonly SongRowHoverGroup songHoverGroup = new();
     private object GetOverviewDiagnostics()
     {
         bool favorite = (ContentFrame.Content as ShellPage)?.PageKey == "收藏";
@@ -69,16 +65,15 @@ public sealed partial class MainWindow
     private void OnOverviewViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
         if (closed) return;
-        UpdateOverviewScrollbarView(sender, e);
         long now = Stopwatch.GetTimestamp();
-        var scrollState = OverviewScrollbarFor(sender);
-        double currentOffset = (sender as ScrollViewer)?.VerticalOffset ?? scrollState?.Viewer.VerticalOffset ?? 0;
+        var scrollState = overviewScrollbars.FirstOrDefault(pair => ReferenceEquals(pair.Value.Viewer, sender));
+        double currentOffset = (sender as ScrollViewer)?.VerticalOffset ?? 0;
         double elapsedMs = lastOverviewScroll != 0 ? Stopwatch.GetElapsedTime(lastOverviewScroll, now).TotalMilliseconds : 1000.0;
         double deltaOffset = double.IsNaN(lastOverviewScrollOffset) ? 0 : Math.Abs(currentOffset - lastOverviewScrollOffset);
         lastOverviewScroll = now;
         lastOverviewScrollOffset = currentOffset;
 
-        bool dragging = scrollState?.Dragging ?? false;
+        bool dragging = scrollState.Value?.Dragging ?? false;
         // Rapid consecutive non-intermediate scroll jumps (e.g. held PgDn or non-animated wheel)
         // also represent continuous scrolling; an isolated programmatic ChangeView settles immediately.
         bool rapidDiscreteScroll = !e.IsIntermediate && !dragging && elapsedMs < 70.0 && deltaOffset > 48.0;
@@ -86,7 +81,7 @@ public sealed partial class MainWindow
 
         if (!activelyScrolling)
         {
-            SettleOverviewScrolling(scrollState?.List);
+            SettleOverviewScrolling(scrollState.Key);
             return;
         }
 
@@ -358,7 +353,7 @@ public sealed partial class MainWindow
         return false;
     }
 
-    private static T? FindChild<T>(DependencyObject root) where T : DependencyObject
+    internal static T? FindChild<T>(DependencyObject root) where T : DependencyObject
     {
         for (int index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
         {
@@ -368,26 +363,6 @@ public sealed partial class MainWindow
         }
         return null;
     }
-    private (Grid Page, Grid Hero, Canvas TitleMotion, TextBlock Title, TextBlock TitleExpanded, TextBlock TitleCompact,
-        Grid Spacer, Grid ScrollRail, ScrollBar ScrollBar)
-        GetOverviewParts(ListView list)
-    {
-        if (entityOverviews.TryGetValue(list, out var entity))
-            return (entity.PageGrid, entity.HeroLayer, entity.TitleMotionHost, entity.HeroTitle,
-                entity.HeroTitleExpanded, entity.HeroTitleCompact,
-                entity.HeaderSpace, entity.ScrollRail, entity.ScrollBarPart);
-        if (ReferenceEquals(list, CreationOverview))
-            return (CreationPage, CreationHeroLayer, CreationTitleMotion, CreationTitleBold,
-                CreationTitleExpanded, CreationTitleCompact,
-                CreationHeaderSpace, CreationScrollRail, CreationScrollBar);
-        if (ReferenceEquals(list, FavoriteSongs))
-            return (FavoritesPage, FavoriteHeroLayer, FavoriteTitleMotion, FavoriteTitleBold,
-                FavoriteTitleExpanded, FavoriteTitleCompact,
-                FavoriteHeaderSpace, FavoriteScrollRail, FavoriteScrollBar);
-        return (LibraryPage, LibraryHeroLayer, LibraryTitleMotion, LibraryTitleBold,
-            LibraryTitleExpanded, LibraryTitleCompact,
-            LibraryHeaderSpace, LibraryScrollRail, LibraryScrollBar);
-    }
 
     private void OnOverviewLoaded(object sender, RoutedEventArgs e)
     {
@@ -395,57 +370,28 @@ public sealed partial class MainWindow
         ConfigureOverview(list, rebind: true);
         SweepViewportArtwork(list);
     }
-    private void OnOverviewSizeChanged(object sender, SizeChangedEventArgs e) =>
-        ConfigureOverview(ReferenceEquals(sender, CreationPage) ? CreationOverview
-            : ReferenceEquals(sender, FavoritesPage) ? FavoriteSongs : LibrarySongs);
-
     private void ConfigureOverview(ListView list, bool rebind = false)
     {
-        var parts = GetOverviewParts(list);
-        Grid page = parts.Page;
-        overviewMotions.TryGetValue(list, out var existing);
         var scroll = FindChild<ScrollViewer>(list);
-        if (page.ActualHeight <= 0 || page.ActualWidth <= 0 || scroll is null) return;
+        if (!list.IsLoaded || scroll is null) return;
         ConfigureOverviewScrollbar(list, scroll);
-        Grid hero = parts.Hero;
-        Canvas titleMotion = parts.TitleMotion;
-        TextBlock title = parts.Title;
-        TextBlock titleExpanded = parts.TitleExpanded;
-        TextBlock titleCompact = parts.TitleCompact;
-        Grid spacer = parts.Spacer;
+        if (!entityOverviews.TryGetValue(list, out var entity)) return;
+        Grid page = entity.PageGrid;
+        if (page.ActualHeight <= 0 || page.ActualWidth <= 0) return;
+        overviewMotions.TryGetValue(list, out var existing);
+        Grid hero = entity.HeroLayer;
+        Canvas titleMotion = entity.TitleMotionHost;
+        TextBlock title = entity.HeroTitle;
+        TextBlock titleExpanded = entity.HeroTitleExpanded;
+        TextBlock titleCompact = entity.HeroTitleCompact;
         float height = (float)Math.Max(64, Math.Round(page.ActualHeight * .382));
         hero.Height = height;
-        entityOverviews.TryGetValue(list, out var entity);
-        entity?.RefreshHeaderMetrics(height);
-        bool library = ReferenceEquals(list, LibrarySongs);
-        spacer.Height = height - 48 + (library ? 52 : 16);
-        // Vertically center left-aligned empty states below the hero, leaving the library toolbar clear.
-        ScrollViewer? emptyState = library ? LibraryEmptyState
-            : ReferenceEquals(list, FavoriteSongs) ? FavoriteEmptyState
-            : ReferenceEquals(list, CreationOverview) ? CreationEmptyState : null;
-        if (emptyState is not null)
-            emptyState.Margin = new Thickness(24, height + (library ? 52 : 0) + 24, 24, 24);
-        if ((library || ReferenceEquals(list, FavoriteSongs)) && list.Footer is FrameworkElement footer)
-            footer.Height = 0;
+        entity.RefreshHeaderMetrics(height);
+        entity.HeaderSpace.Height = height - 48 + 16;
         bool refreshBindings = rebind || existing is not null && !ReferenceEquals(existing.Viewer, scroll);
         if (existing is not null)
         {
             existing.Metrics.InsertScalar("TitleLeftShift", (float)Math.Max(0, titleMotion.Margin.Left - 16));
-            if (existing.TitleText != title.Text)
-            {
-                if (entity is null)
-                {
-                    title.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-                    existing = existing with
-                    {
-                        TitleWidthPerFontUnit = title.DesiredSize.Width / title.FontSize,
-                        TitleHeightPerFontUnit = title.DesiredSize.Height / title.FontSize,
-                        TitleLineHeightPerFontUnit = title.LineHeight / title.FontSize
-                    };
-                }
-                existing.TitleText = title.Text;
-                overviewMotions[list] = existing;
-            }
             if (!refreshBindings)
             {
                 UpdateOverviewTitleLayout(existing, list, titleMotion, title, titleExpanded, titleCompact,
@@ -456,7 +402,6 @@ public sealed partial class MainWindow
                 SyncOverviewBackground(list);
                 return;
             }
-            existing.Viewer.ViewChanged -= OnOverviewViewChanged;
         }
         var visual = ElementCompositionPreview.GetElementVisual(hero);
         var compositor = visual.Compositor;
@@ -470,15 +415,13 @@ public sealed partial class MainWindow
         {
             title.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
             motion = new(scroll, properties, metrics,
-                title.DesiredSize.Width / title.FontSize, title.DesiredSize.Height / title.FontSize,
+                title.DesiredSize.Height / title.FontSize,
                 title.LineHeight / title.FontSize);
         }
         else motion = existing with { Viewer = scroll, Scroll = properties };
-        motion.TitleText = title.Text;
         overviewMotions[list] = motion;
         UpdateOverviewTitleLayout(motion, list, titleMotion, title, titleExpanded, titleCompact,
             page.ActualWidth - titleMotion.Margin.Left - 32, height, entity);
-        scroll.ViewChanged += OnOverviewViewChanged;
         const string progress = "Clamp(-scroll.Translation.Y / Max(1, metrics.Height - 48), 0, 1)";
         ExpressionAnimation Expression(string formula)
         {
@@ -516,65 +459,49 @@ public sealed partial class MainWindow
         var compactOpacity = Expression(compactGate);
         compactOpacity.Target = "Opacity";
         titleCompact.StartAnimation(compactOpacity);
-        if (entity is not null)
+        // This is the same title throughout the transition. Crop only its
+        // extra lines as it collapses; never crossfade two layers of text.
+        var titleVisual = ElementCompositionPreview.GetElementVisual(title);
+        var titleClip = compositor.CreateInsetClip();
+        titleVisual.Clip = titleClip;
+        titleClip.StartAnimation("BottomInset", Expression($"Max(0, metrics.TitleHeight - metrics.TitleLineHeight) * ({progress})"));
+        void Animate(UIElement target, string property, string formula)
         {
-            // This is the same title throughout the transition. Crop only its
-            // extra lines as it collapses; never crossfade two layers of text.
-            var titleVisual = ElementCompositionPreview.GetElementVisual(title);
-            var titleClip = compositor.CreateInsetClip();
-            titleVisual.Clip = titleClip;
-            titleClip.StartAnimation("BottomInset", Expression($"Max(0, metrics.TitleHeight - metrics.TitleLineHeight) * ({progress})"));
-            void Animate(UIElement target, string property, string formula)
-            {
-                var animation = Expression(formula);
-                animation.Target = property;
-                target.StartAnimation(animation);
-            }
-            // Shrink around the artwork's center and keep it inside the same
-            // shrinking header as the title, rather than clipping off a full-size image.
-            Animate(entity.HeroArtwork, "Scale", $"Vector3(1 - ({progress}), 1 - ({progress}), 1)");
-            Animate(entity.HeroArtwork, "Translation", $"Vector3(metrics.ArtworkShiftX * ({progress}), metrics.ArtworkShiftY * ({progress}), 0)");
-            Animate(entity.HeroArtwork, "Opacity", $"1 - Clamp((({progress}) - 0.35) / 0.65, 0, 1)");
-            Animate(entity.HeroSubtitle, "Translation", $"Vector3(-metrics.TitleLeftShift * ({progress}), metrics.SubtitleShiftY * ({progress}), 0)");
-            Animate(entity.HeroSubtitle, "Opacity", $"1 - ({progress})");
-            Animate(entity.BannerHeroHost, "Opacity", $"1 - Clamp(({progress}) / 0.85, 0, 1)");
-            Animate(entity.RefreshBackdrop, "Opacity", $"1 - Clamp(({progress}) / 0.85, 0, 1)");
-            Animate(entity.RefreshBannerGlyph, "Opacity", $"1 - Clamp(({progress}) / 0.85, 0, 1)");
-            Animate(entity.RefreshThemeGlyph, "Opacity", $"1 - metrics.HasBannerPhoto * (1 - Clamp(({progress}) / 0.85, 0, 1))");
+            var animation = Expression(formula);
+            animation.Target = property;
+            target.StartAnimation(animation);
         }
-        if (library)
-        {
-            ElementCompositionPreview.SetIsTranslationEnabled(LibraryActions, true);
-            ElementCompositionPreview.GetElementVisual(LibraryActions).StartAnimation("Translation.Y",
-                Expression($"metrics.Height * (1 - ({progress}))"));
-        }
+        // Shrink around the artwork's center and keep it inside the same
+        // shrinking header as the title, rather than clipping off a full-size image.
+        Animate(entity.HeroArtwork, "Scale", $"Vector3(1 - ({progress}), 1 - ({progress}), 1)");
+        Animate(entity.HeroArtwork, "Translation", $"Vector3(metrics.ArtworkShiftX * ({progress}), metrics.ArtworkShiftY * ({progress}), 0)");
+        Animate(entity.HeroArtwork, "Opacity", $"1 - Clamp((({progress}) - 0.35) / 0.65, 0, 1)");
+        Animate(entity.HeroSubtitle, "Translation", $"Vector3(-metrics.TitleLeftShift * ({progress}), metrics.SubtitleShiftY * ({progress}), 0)");
+        Animate(entity.HeroSubtitle, "Opacity", $"1 - ({progress})");
+        Animate(entity.BannerHeroHost, "Opacity", $"1 - Clamp(({progress}) / 0.85, 0, 1)");
+        Animate(entity.RefreshBackdrop, "Opacity", $"1 - Clamp(({progress}) / 0.85, 0, 1)");
+        Animate(entity.RefreshBannerGlyph, "Opacity", $"1 - Clamp(({progress}) / 0.85, 0, 1)");
+        Animate(entity.RefreshThemeGlyph, "Opacity", $"1 - metrics.HasBannerPhoto * (1 - Clamp(({progress}) / 0.85, 0, 1))");
         SyncOverviewBackground(list);
     }
 
     private void UpdateOverviewTitleLayout(OverviewMotion motion, ListView list, Canvas titleMotion,
         TextBlock title, TextBlock titleExpanded, TextBlock titleCompact,
-        double availableWidth, float height, EntityDetailsView? entity = null)
+        double availableWidth, float height, EntityDetailsView entity)
     {
-        // Render native glyphs at the fitted size instead of enlarging a small cached
-        // glyph layout. An unchanged fit does not invalidate text layout again.
-        double fitFontSize = Math.Max(1, Math.Min(height * .46 / Math.Max(.01, motion.TitleHeightPerFontUnit),
-            Math.Max(1, availableWidth - 2) / Math.Max(.01, motion.TitleWidthPerFontUnit)));
-        if (entity is not null)
-        {
-            // Width constrains layout, not the font size: long names wrap into
-            // the text column instead of becoming an ever-smaller single line.
-            fitFontSize = entity.IsBannerHero
-                ? Math.Clamp(height * .15, 28, 72)
-                : Math.Clamp(height * .14, 26, 72);
-            double widthLimit = entity.IsBannerHero
-                ? Math.Max(1, availableWidth - Math.Max(0, titleMotion.Margin.Left - 32))
-                : Math.Max(1, availableWidth);
-            title.Width = widthLimit;
-            title.MaxWidth = widthLimit;
-            titleExpanded.Width = title.Width;
-            titleExpanded.MaxWidth = title.MaxWidth;
-            ToolTipService.SetToolTip(title, title.Text);
-        }
+        // Width constrains layout, not the font size: long names wrap into
+        // the text column instead of becoming an ever-smaller single line.
+        double fitFontSize = entity.IsBannerHero
+            ? Math.Clamp(height * .15, 28, 72)
+            : Math.Clamp(height * .14, 26, 72);
+        double widthLimit = entity.IsBannerHero
+            ? Math.Max(1, availableWidth - Math.Max(0, titleMotion.Margin.Left - 32))
+            : Math.Max(1, availableWidth);
+        title.Width = widthLimit;
+        title.MaxWidth = widthLimit;
+        titleExpanded.Width = title.Width;
+        titleExpanded.MaxWidth = title.MaxWidth;
+        ToolTipService.SetToolTip(title, title.Text);
         if (Math.Abs(title.FontSize - fitFontSize) > .01)
         {
             title.FontSize = fitFontSize;
@@ -605,28 +532,22 @@ public sealed partial class MainWindow
         }
         double titleHeight = title.FontSize * motion.TitleHeightPerFontUnit;
         double lineHeight = Math.Max(title.LineHeight, titleHeight);
-        if (entity is not null)
-        {
-            double heightBudget = Math.Max(lineHeight, height - (entity.HasSubtitle ? 52 : 24));
-            title.MaxLines = Math.Clamp((int)Math.Floor(heightBudget / lineHeight), 1, 3);
-            titleExpanded.MaxLines = title.MaxLines;
-            title.Measure(new Windows.Foundation.Size(title.Width, double.PositiveInfinity));
-            titleHeight = Math.Max(lineHeight, title.DesiredSize.Height);
-            motion.Metrics.InsertScalar("TitleHeight", (float)titleHeight);
-            motion.Metrics.InsertScalar("TitleLineHeight", (float)lineHeight);
-        }
-        double expandedY = Math.Round(entity?.RefreshTextMetrics(height, titleHeight) ?? height - titleHeight - 16);
+        double heightBudget = Math.Max(lineHeight, height - (entity.HasSubtitle ? 52 : 24));
+        title.MaxLines = Math.Clamp((int)Math.Floor(heightBudget / lineHeight), 1, 3);
+        titleExpanded.MaxLines = title.MaxLines;
+        title.Measure(new Windows.Foundation.Size(title.Width, double.PositiveInfinity));
+        titleHeight = Math.Max(lineHeight, title.DesiredSize.Height);
+        motion.Metrics.InsertScalar("TitleHeight", (float)titleHeight);
+        motion.Metrics.InsertScalar("TitleLineHeight", (float)lineHeight);
+        double expandedY = Math.Round(entity.RefreshTextMetrics(height, titleHeight));
         titleExpanded.Margin = new Thickness(titleMotion.Margin.Left, expandedY, 0, 0);
         motion.Metrics.InsertScalar("ExpandedTitleY", (float)expandedY);
-        if (entity is not null)
-        {
-            motion.Metrics.InsertScalar("HasBannerPhoto", entity.HasBannerPhoto ? 1f : 0f);
-            var artwork = entity.HeroArtwork;
-            motion.Metrics.InsertScalar("ArtworkShiftX", (float)(16 - artwork.Margin.Left - artwork.Width / 2));
-            motion.Metrics.InsertScalar("ArtworkShiftY", (float)(24 - artwork.Margin.Top - artwork.Height / 2));
-            double compactTitleHeight = lineHeight * Math.Min(1, 24 / title.FontSize);
-            motion.Metrics.InsertScalar("SubtitleShiftY", (float)(11 + compactTitleHeight - entity.HeroSubtitle.Margin.Top));
-        }
+        motion.Metrics.InsertScalar("HasBannerPhoto", entity.HasBannerPhoto ? 1f : 0f);
+        var artwork = entity.HeroArtwork;
+        motion.Metrics.InsertScalar("ArtworkShiftX", (float)(16 - artwork.Margin.Left - artwork.Width / 2));
+        motion.Metrics.InsertScalar("ArtworkShiftY", (float)(24 - artwork.Margin.Top - artwork.Height / 2));
+        double compactTitleHeight = lineHeight * Math.Min(1, 24 / title.FontSize);
+        motion.Metrics.InsertScalar("SubtitleShiftY", (float)(11 + compactTitleHeight - entity.HeroSubtitle.Margin.Top));
         if (motion.TitleScaleAnimation is { } scaleAnim && Math.Abs(title.FontSize - motion.BoundScaleFontSize) > 1.0)
         {
             motion.BoundScaleFontSize = title.FontSize;
@@ -648,7 +569,7 @@ public sealed partial class MainWindow
             ?? (args.ItemContainer.ContentTemplateRoot is { } root ? FindChild<SongRowSurface>(root) : null);
         if (surface is not null)
         {
-            if (args.InRecycleQueue) { surface.SetHovered(false); ForgetSongRowArtwork(surface); }
+            if (args.InRecycleQueue) { ForgetSongRowArtwork(surface); }
             else
             {
                 // Compiled templates may reuse their binding root without updating inherited DataContext.
@@ -662,73 +583,15 @@ public sealed partial class MainWindow
                 }
                 ObserveSongRowArtwork(surface);
                 QueueVisibleRowMetadata(surface);
-                PaintSongRow(surface, args.ItemIndex);
+                if (sender.Tag is SongColumns layout) layout.Configure(surface);
             }
         }
         else if (!args.InRecycleQueue && args.Phase == 0)
             args.RegisterUpdateCallback(1, OnOverviewContainerChanging);
     }
-    private void SetRowBrush(ListViewItem item, int index)
-    {
-        var surface = item.ContentTemplateRoot as SongRowSurface
-            ?? (item.ContentTemplateRoot is { } root ? FindChild<SongRowSurface>(root) : null);
-        if (surface is not null) PaintSongRow(surface, index);
-    }
-    private void PaintSongRow(SongRowSurface surface, int index)
-    {
-        if (index < 0) return;
-        var normal = (Brush)Root.Resources[index % 2 == 0 ? "OverviewEvenBrush" : "OverviewOddBrush"];
-        var hover = (Brush)Root.Resources[index % 2 == 0 ? "OverviewEvenHoverBrush" : "OverviewOddHoverBrush"];
-        surface.HoverGroup = songHoverGroup;
-        surface.Prepare(index, normal, hover);
-    }
-    private void PrepareLoadedSongRow(FrameworkElement row)
-    {
-        if (row is not SongRowSurface surface) return;
-        for (DependencyObject? parent = row; parent is not null; parent = VisualTreeHelper.GetParent(parent))
-            if (parent is ListViewItem container)
-            {
-                int index = LibrarySongs.IndexFromContainer(container);
-                if (index < 0) index = FavoriteSongs.IndexFromContainer(container);
-                if (index < 0)
-                    foreach (var list in entityOverviews.Keys)
-                    { index = list.IndexFromContainer(container); if (index >= 0) break; }
-                PaintSongRow(surface, index);
-                return;
-            }
-    }
-
-    private void OnOverviewRowsChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (stripeRefreshQueued || closed) return;
-        stripeRefreshQueued = true;
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            stripeRefreshQueued = false;
-            if (closed) return;
-            foreach (var list in new[] { LibrarySongs, FavoriteSongs, CreationOverview }.Concat(entityOverviews.Keys))
-            {
-                if (list.ItemsPanelRoot is Panel panel)
-                    foreach (var container in panel.Children.OfType<ListViewItem>()) SetRowBrush(container, list.IndexFromContainer(container));
-                ConfigureOverview(list);
-            }
-        });
-    }
     private void ApplyOverviewTheme(bool dark)
     {
         ApplyHeroColors(dark);
-        ((SolidColorBrush)Root.Resources["OverviewEvenBrush"]).Color = dark ? Windows.UI.Color.FromArgb(255, 43, 43, 43) : Windows.UI.Color.FromArgb(255, 250, 250, 250);
-        ((SolidColorBrush)Root.Resources["OverviewOddBrush"]).Color = dark ? Windows.UI.Color.FromArgb(255, 34, 34, 34) : Windows.UI.Color.FromArgb(255, 239, 239, 239);
-        ((SolidColorBrush)Root.Resources["OverviewEvenHoverBrush"]).Color = dark ? Windows.UI.Color.FromArgb(255, 56, 56, 56) : Windows.UI.Color.FromArgb(255, 255, 255, 255);
-        ((SolidColorBrush)Root.Resources["OverviewOddHoverBrush"]).Color = dark ? Windows.UI.Color.FromArgb(255, 22, 22, 22) : Windows.UI.Color.FromArgb(255, 224, 224, 224);
-        foreach (var list in new[] { LibrarySongs, FavoriteSongs }.Concat(entityOverviews.Keys))
-            if (list.ItemsPanelRoot is Panel panel)
-                foreach (var item in panel.Children.OfType<ListViewItem>())
-                {
-                    var surface = item.ContentTemplateRoot as SongRowSurface
-                        ?? (item.ContentTemplateRoot is { } root ? FindChild<SongRowSurface>(root) : null);
-                    surface?.RefreshHoverPalette();
-                }
         RefreshQueueRowPalette();
     }
 }

@@ -27,6 +27,42 @@ public sealed partial class MainWindow
         { checks++; if (!passed) failures.Add("Navigation interactions: " + message); }
         async Task Settle(int turns = 24)
         { for (int i = 0; i < turns; i++) { await Task.Delay(16); Root.UpdateLayout(); } }
+        async Task CheckSettingsHeader(Grid page, string key)
+        {
+            var viewer = page.Children.OfType<ScrollViewer>().Single();
+            var line = page.Children.OfType<Border>().Single();
+            var rail = page.Children.OfType<Grid>().Single(grid => grid.Width == 16);
+            var bar = rail.Children.OfType<Microsoft.UI.Xaml.Controls.Primitives.ScrollBar>().Single();
+            var header = (FrameworkElement)page.Children[0];
+            var title = header as TextBlock ?? header switch
+            {
+                StackPanel breadcrumb => breadcrumb.Children.OfType<TextBlock>().Single(),
+                Grid toolbar => toolbar.Children.OfType<TextBlock>().Single(),
+                _ => throw new InvalidOperationException("Missing compact settings title.")
+            };
+            var anchor = (header is StackPanel ? header : title).TransformToVisual(page).TransformPoint(default);
+            Check(Math.Abs(anchor.X - 16) < .5 && title.FontSize == 21 && title.FontWeight.Weight == 700
+                && Math.Abs(viewer.TransformToVisual(page).TransformPoint(default).Y - 48) < .5,
+                key + " must keep the fixed 48px header and 16px left anchor.");
+            Check(viewer.VerticalScrollBarVisibility == ScrollBarVisibility.Hidden
+                && (viewer.ScrollableHeight > .5 ? rail.Visibility == Visibility.Visible
+                    && Math.Abs(rail.TransformToVisual(page).TransformPoint(default).X + rail.ActualWidth - page.ActualWidth) < .5
+                    : rail.Visibility == Visibility.Collapsed), key + " scrollbar is not an edge overlay.");
+            viewer.ChangeView(null, 0, null, true);
+            await Settle(10);
+            Check(line.Opacity == 0, key + " divider must be hidden at the top.");
+            if (viewer.ScrollableHeight <= 1) return;
+            viewer.ChangeView(null, Math.Min(40, viewer.ScrollableHeight), null, true);
+            // Let the 150ms opacity transition finish, still well inside the one-second indicator timeout.
+            await Settle(20);
+            routeSamples.Add(new { Label = key, viewer.VerticalOffset, viewer.ScrollableHeight,
+                line.Opacity, bar.Value, Indicator = bar.IndicatorMode.ToString() });
+            Check(viewer.VerticalOffset > .5 && line.Opacity == 1
+                && bar.IndicatorMode == Microsoft.UI.Xaml.Controls.Primitives.ScrollingIndicatorMode.MouseIndicator
+                && Math.Abs(bar.Value - viewer.VerticalOffset) < 1, $"{key} did not show the divider and synchronized scrollbar (offset={viewer.VerticalOffset}, max={viewer.ScrollableHeight}, opacity={line.Opacity}, bar={bar.Value}, indicator={bar.IndicatorMode}).");
+            viewer.ChangeView(null, 0, null, true);
+        }
+
         static Hyperlink[] Links(SongDetailsView view, string name) =>
             ((TextBlock)view.FindName(name)).Inlines.OfType<Hyperlink>().ToArray();
         static void Invoke(SongDetailsView view, string name, int index = 0)
@@ -290,52 +326,61 @@ public sealed partial class MainWindow
             await Probe("__slide-a", "forward-main", NavigationMode.Forward, horizontal: false, 1, GoShellForward, true);
 
             // Bidirectional vertical sidebar order: 搜索(0) → 首页(1) → 收藏(2) → 曲库(3) → 设置(5).
-            NavigateShell(RequestFor("首页")); await Settle();
-            Check(Math.Abs(AppTitleBar.ActualHeight - 32) <= 0.5, $"Expected 32px standard title bar height, got {AppTitleBar.ActualHeight:F2}.");
-            if (HomeSections.GetStageScreenBounds(Root) is { Height: > 0 } stageBounds)
+            var originalHomeSize = AppWindow.Size;
+            try
             {
-                var homeBounds = HomeSections.TransformToVisual(Root).TransformBounds(new Rect(0, 0, HomeSections.ActualWidth, HomeSections.ActualHeight));
-                Check(Math.Abs(stageBounds.Width / stageBounds.Height - 16.0 / 9.0) < 0.02
-                    && stageBounds.Left > homeBounds.Left + homeBounds.Width * 0.45,
-                    $"Expected 16:9 Home stage on Hero right, got {stageBounds.Width:F1}x{stageBounds.Height:F1} at X={stageBounds.Left:F1}.");
-
-                // Scroll Home to collapse Hero and verify stage smoothly docks above PendingQueueBorder with 16:9 preserved.
-                HomeSections.ScrollHost.ChangeView(null, HomeSections.HeroCollapseDistance, null, true);
-                await Settle(8);
-                if (HomeSections.GetStageScreenBounds(Root) is { Height: > 0 } dockedStage)
+                double scale = Root.XamlRoot.RasterizationScale;
+                AppWindow.Resize(new Windows.Graphics.SizeInt32((int)Math.Ceiling(1320 * scale), (int)Math.Ceiling(800 * scale)));
+                NavigateShell(RequestFor("首页")); await Settle();
+                Check(HomeSections.ActualWidth >= 780, $"Home docking requires a two-column viewport, got {HomeSections.ActualWidth:F1}.");
+                Check(Math.Abs(AppTitleBar.ActualHeight - 32) <= 0.5, $"Expected 32px standard title bar height, got {AppTitleBar.ActualHeight:F2}.");
+                if (HomeSections.GetStageScreenBounds(Root) is { Height: > 0 } stageBounds)
                 {
-                    var queueBounds = HomeSections.PendingQueueFrame.TransformToVisual(Root)
-                        .TransformBounds(new Rect(0, 0, HomeSections.PendingQueueFrame.ActualWidth, HomeSections.PendingQueueFrame.ActualHeight));
-                    Check(HomeSections.ScrollHost.VerticalOffset > 1
-                        && Math.Abs(dockedStage.Width / dockedStage.Height - 16.0 / 9.0) < 0.02
-                        && dockedStage.Width < stageBounds.Width - 4
-                        && Math.Abs(dockedStage.Right - stageBounds.Right) <= 4
-                        && dockedStage.Bottom <= queueBounds.Top + 2,
-                        $"Home scroll-docked stage did not settle cleanly above queue card (offset={HomeSections.ScrollHost.VerticalOffset:F1}, stage={dockedStage.Width:F1}x{dockedStage.Height:F1}, stageBottom={dockedStage.Bottom:F1}, queueTop={queueBounds.Top:F1}).");
+                    var homeBounds = HomeSections.TransformToVisual(Root).TransformBounds(new Rect(0, 0, HomeSections.ActualWidth, HomeSections.ActualHeight));
+                    Check(Math.Abs(stageBounds.Width / stageBounds.Height - 16.0 / 9.0) < 0.02
+                        && stageBounds.Left > homeBounds.Left + homeBounds.Width * 0.45,
+                        $"Expected 16:9 Home stage on Hero right, got {stageBounds.Width:F1}x{stageBounds.Height:F1} at X={stageBounds.Left:F1}.");
+
+                    // Scroll Home to collapse Hero and verify stage smoothly docks above PendingQueueBorder with 16:9 preserved.
+                    HomeSections.ScrollHost.ChangeView(null, HomeSections.HeroCollapseDistance, null, true);
+                    await Settle(8);
+                    if (HomeSections.GetStageScreenBounds(Root) is { Height: > 0 } dockedStage)
+                    {
+                        var queueBounds = HomeSections.PendingQueueFrame.TransformToVisual(Root)
+                            .TransformBounds(new Rect(0, 0, HomeSections.PendingQueueFrame.ActualWidth, HomeSections.PendingQueueFrame.ActualHeight));
+                        Check(HomeSections.ScrollHost.VerticalOffset > 1
+                            && Math.Abs(dockedStage.Width / dockedStage.Height - 16.0 / 9.0) < 0.02
+                            && dockedStage.Width < stageBounds.Width - 4
+                            && Math.Abs(dockedStage.Right - stageBounds.Right) <= 4
+                            && dockedStage.Bottom <= queueBounds.Top + 2,
+                            $"Home scroll-docked stage did not settle cleanly above queue card (offset={HomeSections.ScrollHost.VerticalOffset:F1}, stage={dockedStage.Width:F1}x{dockedStage.Height:F1}, stageBottom={dockedStage.Bottom:F1}, queueTop={queueBounds.Top:F1}).");
+                    }
+                    else Check(false, "Home stage bounds disappeared after Hero scroll collapse.");
+
+                    // Zero horizontal shift regression guard when status/monitoring state or empty-library banner updates.
+                    Check(viewModel.HasNoDirectories && HomeSections.EmptyLibraryGuideVisible,
+                        "Home empty-library first-run guide banner must be visible when library has no directories.");
+                    double deckLeftBefore = HomeSections.ControlsDeck.TransformToVisual(Root).TransformPoint(default).X;
+                    monitoring.SelectedMode = MonitoringMode.Exclusive;
+                    await Settle(2);
+                    double deckLeftAfter = HomeSections.ControlsDeck.TransformToVisual(Root).TransformPoint(default).X;
+                    monitoring.SelectedMode = MonitoringMode.LowLatency;
+                    HomeSections.SetEmptyLibraryGuide(false, true);
+                    await Settle(2);
+                    double deckLeftWithoutGuide = HomeSections.ControlsDeck.TransformToVisual(Root).TransformPoint(default).X;
+                    Check(!HomeSections.EmptyLibraryGuideVisible && Math.Abs(deckLeftWithoutGuide - deckLeftBefore) <= 0.5,
+                        $"Hiding Home empty-library guide shifted controls deck horizontally ({deckLeftBefore:F2} -> {deckLeftWithoutGuide:F2}).");
+                    UpdateHomeEmptyLibraryGuide();
+                    Check(Math.Abs(deckLeftAfter - deckLeftBefore) <= 0.5,
+                        $"Home controls deck shifted horizontally ({deckLeftBefore:F2} -> {deckLeftAfter:F2}) on status update.");
+
+                    HomeSections.ScrollHost.ChangeView(null, 0, null, true);
+                    await Settle(4);
                 }
-                else Check(false, "Home stage bounds disappeared after Hero scroll collapse.");
-
-                // Zero horizontal shift regression guard when status/monitoring state or empty-library banner updates.
-                Check(viewModel.HasNoDirectories && HomeSections.EmptyLibraryGuideVisible,
-                    "Home empty-library first-run guide banner must be visible when library has no directories.");
-                double deckLeftBefore = HomeSections.ControlsDeck.TransformToVisual(Root).TransformPoint(default).X;
-                monitoring.SelectedMode = MonitoringMode.Exclusive;
-                await Settle(2);
-                double deckLeftAfter = HomeSections.ControlsDeck.TransformToVisual(Root).TransformPoint(default).X;
-                monitoring.SelectedMode = MonitoringMode.LowLatency;
-                HomeSections.SetEmptyLibraryGuide(false, true);
-                await Settle(2);
-                double deckLeftWithoutGuide = HomeSections.ControlsDeck.TransformToVisual(Root).TransformPoint(default).X;
-                Check(!HomeSections.EmptyLibraryGuideVisible && Math.Abs(deckLeftWithoutGuide - deckLeftBefore) <= 0.5,
-                    $"Hiding Home empty-library guide shifted controls deck horizontally ({deckLeftBefore:F2} -> {deckLeftWithoutGuide:F2}).");
-                UpdateHomeEmptyLibraryGuide();
-                Check(Math.Abs(deckLeftAfter - deckLeftBefore) <= 0.5,
-                    $"Home controls deck shifted horizontally ({deckLeftBefore:F2} -> {deckLeftAfter:F2}) on status update.");
-
-                HomeSections.ScrollHost.ChangeView(null, 0, null, true);
-                await Settle(4);
+                else Check(false, "Home 16:9 stage bounds did not lay out.");
             }
-            else Check(false, "Home 16:9 stage bounds did not lay out.");
+            finally { AppWindow.Resize(originalHomeSize); }
+            await Settle();
             await Probe("曲库", "sidebar-down-home-to-library", NavigationMode.New, horizontal: false, 1, () => NavigateShell(RequestFor("曲库"), fromSidebar: true));
             await Probe("首页", "sidebar-up-library-to-home", NavigationMode.New, horizontal: false, -1, () => NavigateShell(RequestFor("首页"), fromSidebar: true));
             await Probe("曲库", "back-reverses-up-to-down", NavigationMode.Back, horizontal: false, 1, GoShellBack);
@@ -409,6 +454,7 @@ public sealed partial class MainWindow
                 && Math.Abs(AppearanceContentHost.Width - ComputeSettingsContentWidth(AppearancePanel.ActualWidth)) < 2.0,
                 $"AppearanceContentHost layout mismatch: align={AppearanceContentHost.HorizontalAlignment}, width={AppearanceContentHost.Width}, viewport={AppearancePanel.ActualWidth}");
 
+            await CheckSettingsHeader(AppearancePanelHost, "设置");
             foreach (string subKey in new[]
             {
                 SettingsGeneralPageKey,
@@ -422,6 +468,15 @@ public sealed partial class MainWindow
                 OpenSettingsSubpage(subKey); await Settle();
                 Check(Current() == subKey && ReferenceEquals(Navigation.SelectedItem, Navigation.SettingsItem),
                     $"Opening Settings subpage '{subKey}' failed or dropped Settings nav selection.");
+                await CheckSettingsHeader((Grid)pageContent[subKey], subKey);
+                if (subKey == SettingsAudioAiPageKey)
+                {
+                    NavigateToModelManager();
+                    await Settle();
+                    await CheckSettingsHeader((Grid)GetOrCreateModelManagerView().Content, ModelManagerPageKey);
+                    Check(GoShellBack(), "Model manager must return to audio settings.");
+                    await Settle();
+                }
                 Check(GoShellBack(), $"Going back from Settings subpage '{subKey}' was rejected.");
                 await Settle();
                 Check(Current() == "设置", $"Going back from '{subKey}' did not return to Settings root.");

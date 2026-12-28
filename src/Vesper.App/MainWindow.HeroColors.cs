@@ -74,13 +74,6 @@ public sealed partial class MainWindow
             brush.GradientStops[2].Color = HeroStopColor(palette.Bottom, 0x00);
             PageArea.Background = new SolidColorBrush(Colors.Transparent);
             var titleBrush = new SolidColorBrush(HeroColor(palette.Foreground));
-            foreach (var title in new[]
-            {
-                LibraryTitleBold, LibraryTitleExpanded, LibraryTitleCompact,
-                FavoriteTitleBold, FavoriteTitleExpanded, FavoriteTitleCompact,
-                CreationTitleBold, CreationTitleExpanded, CreationTitleCompact
-            })
-                title.Foreground = titleBrush;
             HomeSections.ApplyHeroTheme(brush, titleBrush);
         }
         foreach (var entity in entityOverviews.Values.Distinct()) entity.ApplyHeroPalette(dark, entity.ArtworkColor);

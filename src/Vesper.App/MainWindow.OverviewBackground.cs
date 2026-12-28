@@ -14,13 +14,8 @@ public sealed partial class MainWindow
 
     private void PrepareOverviewBackground(string key, string? songId)
     {
-        overviewBackdropList = songId is not null ? null : key switch
-        {
-            "曲库" => LibrarySongs,
-            "收藏" => FavoriteSongs,
-            "创作" => CreationOverview,
-            _ => pageContent.GetValueOrDefault(key) is EntityDetailsView entity ? entity.SongList : null
-        };
+        overviewBackdropList = songId is null && pageContent.GetValueOrDefault(key) is EntityDetailsView entity
+            ? entity.SongList : null;
         OverviewBackdrop.Visibility = overviewBackdropList is null ? Visibility.Collapsed : Visibility.Visible;
         if (overviewBackdropList is { } list)
         {
@@ -29,7 +24,7 @@ public sealed partial class MainWindow
             // only fills the gap it uncovers, using the same height and scroll clip.
             OverviewBackdrop.SetBinding(FrameworkElement.HeightProperty, new Binding
             {
-                Source = GetOverviewParts(list).Hero,
+                Source = entityOverviews[list].HeroLayer,
                 Path = new PropertyPath(nameof(FrameworkElement.Height)),
                 Mode = BindingMode.OneWay
             });
@@ -62,7 +57,7 @@ public sealed partial class MainWindow
         clip.StopAnimation(nameof(InsetClip.BottomInset));
         overviewBackdropMotion = motion;
         clip.BottomInset = (float)Math.Clamp(motion.Viewer.VerticalOffset, 0,
-            Math.Max(0, GetOverviewParts(list).Hero.Height - 48));
+            Math.Max(0, entityOverviews[list].HeroLayer.Height - 48));
         // Both layers read the current scroll source directly. Chaining an
         // animated Visual.Clip through another expression can retain a stale
         // clip value when a cached page leaves and re-enters the Frame.

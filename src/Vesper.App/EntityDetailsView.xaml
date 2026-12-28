@@ -7,37 +7,18 @@
     <LinearGradientBrush x:Key="EntityHeroBrush" StartPoint="0,0" EndPoint="0,1">
       <GradientStop Color="#303034" Offset="0"/><GradientStop Color="#29292C" Offset="0.58"/><GradientStop Color="#242426" Offset="1"/>
     </LinearGradientBrush>
-    <Style x:Key="EntitySongContainerStyle" TargetType="ListViewItem">
-      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-      <Setter Property="Padding" Value="0"/>
-      <Setter Property="Margin" Value="0,2"/>
-      <Setter Property="MaxWidth" Value="1120"/>
-      <Setter Property="UseSystemFocusVisuals" Value="True"/>
-      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListViewItem">
-        <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
-            Padding="{TemplateBinding Padding}" HorizontalContentAlignment="Stretch" VerticalAlignment="Center"
-            CornerRadius="8" Control.IsTemplateFocusTarget="True"/>
-      </ControlTemplate></Setter.Value></Setter>
-    </Style>
   </UserControl.Resources>
   <Grid x:Name="EntityPage" SizeChanged="OnPageSizeChanged">
-    <ListView x:Name="EntitySongs" Margin="24,48,24,0" Padding="0,0,0,12" SelectionMode="None"
-        IsItemClickEnabled="True" ItemClick="OnSongClick" ItemContainerStyle="{StaticResource EntitySongContainerStyle}"
+    <ListView x:Name="EntitySongs" Margin="16,48,16,0" Padding="0,0,0,12" SelectionMode="None"
+        IsItemClickEnabled="True" ItemClick="OnSongClick" ItemContainerStyle="{StaticResource SongRowStyle}"
         ScrollViewer.IsScrollInertiaEnabled="True" ScrollViewer.IsDeferredScrollingEnabled="False"
         ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
         ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Hidden">
       <ListView.ItemContainerTransitions><TransitionCollection/></ListView.ItemContainerTransitions>
       <ListView.Header>
-        <StackPanel MaxWidth="1120" HorizontalAlignment="Stretch">
+        <StackPanel HorizontalAlignment="Stretch">
           <Grid x:Name="EntityHeaderSpace" Height="280"/>
-          <TextBlock x:Name="EntitySongHeading" Text="歌曲" FontSize="20" FontWeight="SemiBold" Margin="8,0,8,12"/>
-          <Grid x:Name="AlbumColumnHeader" Visibility="Collapsed" Margin="0,0,0,12">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="44"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <TextBlock Text="#" Width="44" TextAlignment="Center" VerticalAlignment="Center" FontSize="12"
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.Name="专辑曲序"/>
-            <TextBlock Grid.Column="1" Text="歌曲" Margin="8,0,8,0" FontSize="14" FontWeight="SemiBold"
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-          </Grid>
+          <Grid x:Name="EntityColumns" Style="{StaticResource SongTableHeaderStyle}" Visibility="Collapsed"/>
           <StackPanel x:Name="EntityEmptyState" Margin="8,16,8,28" Spacing="8" Visibility="Collapsed">
             <FontIcon Glyph="&#xE8D6;" FontSize="36" HorizontalAlignment="Left"
                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
@@ -68,7 +49,7 @@
       </ListView.ItemTemplate>
       <ListView.Footer>
         <StackPanel x:Name="RelatedAlbumsSection" Spacing="12" Margin="8,24,8,16"
-            MaxWidth="1120" HorizontalAlignment="Stretch" Visibility="Collapsed">
+            HorizontalAlignment="Stretch" Visibility="Collapsed">
           <TextBlock Text="相关专辑" FontSize="20" FontWeight="SemiBold"/>
           <ItemsControl x:Name="RelatedAlbums">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapGrid Orientation="Horizontal" ItemWidth="292" ItemHeight="128"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>

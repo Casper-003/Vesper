@@ -18,6 +18,7 @@ public sealed partial class MainWindow
             throw new InvalidOperationException("Search-entry checks require isolated runtime mode with preference writes disabled.");
         bool originalOpen = Navigation.IsPaneOpen;
         string originalText = GlobalSearchBox.Text;
+        string originalQuery = searchText;
         var originalPage = ContentFrame.Content;
         var originalFocus = FocusManager.GetFocusedElement(Root.XamlRoot) as Control;
         var spacing = new List<object>();
@@ -89,7 +90,9 @@ public sealed partial class MainWindow
             await Task.Delay(150); Root.UpdateLayout();
             if (compactSearchButton is null) throw new InvalidOperationException("Native compact search button was not initialized.");
             compactSearchButton.Click += OnClicked;
-            GlobalSearchBox.Text = "搜索回归 mixed 123";
+            // Programmatic assignment bypasses the user-input handler. Seed the same
+            // query the Frame will restore on entry, without triggering a debounce.
+            searchText = GlobalSearchBox.Text = "搜索回归 mixed 123";
             Navigation.IsPaneOpen = false;
             await Task.Delay(450); Root.UpdateLayout();
             CheckSettled(false); CheckSpacing();
@@ -123,6 +126,7 @@ public sealed partial class MainWindow
             }
             else limitations.Add("System animations are disabled; midpoint and in-flight reversal checks were skipped.");
 
+            movement.Add(new { Label = "BeforeInvoke", GlobalSearchBox.Text, searchText, navigations });
             var provider = new ButtonAutomationPeer(compactSearchButton).GetPattern(PatternInterface.Invoke) as IInvokeProvider;
             if (provider is null)
             {
@@ -137,6 +141,7 @@ public sealed partial class MainWindow
                 if (ReferenceEquals(node, GlobalSearchBox)) { focused = true; break; }
             if (invoked) Check(clicks == 1 && Navigation.IsPaneOpen && focused && (ContentFrame.Content as ShellPage)?.PageKey == "搜索",
                 "the native compact search Click must expand the pane, switch to search and focus its input.");
+            movement.Add(new { Label = "AfterInvoke", GlobalSearchBox.Text, searchText, navigations });
             Check(GlobalSearchBox.Text == "搜索回归 mixed 123" && navigations == (invoked ? 1 : 0)
                 && (invoked ? (ContentFrame.Content as ShellPage)?.PageKey == "搜索" : ReferenceEquals(ContentFrame.Content, originalPage)),
                 "programmatic text changes and pane motion must retain input, while compact search Click switches to the search page.");
@@ -144,6 +149,7 @@ public sealed partial class MainWindow
         finally
         {
             if (compactSearchButton is not null) compactSearchButton.Click -= OnClicked;
+            searchText = originalQuery;
             GlobalSearchBox.Text = originalText;
             if ((ContentFrame.Content as ShellPage)?.PageKey != (originalPage as ShellPage)?.PageKey && ContentFrame.CanGoBack)
                 ContentFrame.GoBack();

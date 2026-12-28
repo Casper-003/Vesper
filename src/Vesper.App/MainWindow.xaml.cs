@@ -50,6 +50,18 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         { canSave = false; }
         InitializeComponent();
+        EdgeScrollBinding.Bind(AppearancePanel, AppearancePanelDivider);
+        EdgeScrollBinding.Bind(SettingsGeneralPage, SettingsGeneralPageDivider);
+        EdgeScrollBinding.Bind(SettingsLibraryPage, SettingsLibraryPageDivider);
+        EdgeScrollBinding.Bind(SettingsSingingPage, SettingsSingingPageDivider);
+        EdgeScrollBinding.Bind(SettingsAudioAiPage, SettingsAudioAiPageDivider);
+        EdgeScrollBinding.Bind(SettingsStoragePage, SettingsStoragePageDivider);
+        EdgeScrollBinding.Bind(SettingsAboutPage, SettingsAboutPageDivider);
+        EdgeScrollBinding.Bind(CreationEmptyState, CreationDivider);
+        EdgeScrollBinding.Bind(LibraryEmptyState);
+        EdgeScrollBinding.Bind(FavoriteEmptyState);
+        EdgeScrollBinding.Bind(QueueSongs);
+        EdgeScrollBinding.Bind(HomeSections.QueueList);
         AppVersionText.Text = $"当前版本：{GetAppDisplayVersion()}";
         ReportBugLink.NavigateUri = BuildBugReportUri();
         if (Environment.GetEnvironmentVariable("VESPER_PERF_TRACE_PATH") is { Length: > 0 } tracePath)
@@ -142,6 +154,10 @@ public sealed partial class MainWindow : Window
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         if (Navigation.SettingsItem is NavigationViewItem settingsItem) settingsItem.Content = "设置";
+        var root = Root.XamlRoot;
+        root.Changed += OnShellRootChanged;
+        Closed += (_, _) => root.Changed -= OnShellRootChanged;
+        RefreshShellSeam(root);
         ApplyTheme(); UpdateTitleLayout(); SyncWin10BridgeBounds();
         if (IsIsolatedUiCheck()) PageLoading.Visibility = Visibility.Collapsed;
         else if (!canSave && Environment.GetEnvironmentVariable("VESPER_PAGE_CHECK_PATH") is not { Length: > 0 }) PreferenceNotice.IsOpen = true;
@@ -534,7 +550,7 @@ public sealed partial class MainWindow : Window
             content = songId is not null ? new SongDetailsView(this, songId)
                 : entityId is not null ? CreateEntityDetails(key, entityId, isAlbum)
                 : ResolveSettingsSubpageContent(key)
-                ?? (key switch { "首页" => HomePage, "曲库" => LibraryPage, "收藏" => FavoritesPage, "创作" => CreationPage, "设置" => AppearancePanel, "搜索" => SearchResults, ModelManagerPageKey => GetOrCreateModelManagerView(), _ => new Grid() });
+                ?? (key switch { "首页" => HomePage, "曲库" => LibraryPage, "收藏" => FavoritesPage, "创作" => CreationPage, "设置" => AppearancePanelHost, "搜索" => SearchResults, ModelManagerPageKey => GetOrCreateModelManagerView(), _ => new Grid() });
             PageStorage.Children.Remove(content);
             pageContent[key] = content;
         }
@@ -542,7 +558,7 @@ public sealed partial class MainWindow : Window
         if (content is EntityDetailsView entity && entityId is not null) RefreshEntityDetails(entity, entityId, isAlbum);
         PrepareOverviewBackground(key, songId);
         content.Visibility = Visibility.Visible;
-        if (content is ScrollViewer settingsScroller && (key == "设置" || IsSettingsSubpageKey(key)))
+        if ((key == "设置" || IsSettingsSubpageKey(key)) && content is Grid host && host.Children.OfType<ScrollViewer>().FirstOrDefault() is { } settingsScroller)
             UpdateSettingsPageWidth(settingsScroller, PageArea.ActualWidth, PageArea.ActualHeight);
         else if (content is ModelManagerView modelManager)
             modelManager.UpdateResponsiveWidth(PageArea.ActualWidth, PageArea.ActualHeight);

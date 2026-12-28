@@ -37,6 +37,20 @@ public sealed class LibrarySongItem(Song song) : INotifyPropertyChanged
     }
     public string ArtistDetail => Effective.Artist;
     public string Album => Effective.Album;
+    public string AlbumDisplay => string.IsNullOrWhiteSpace(Album) ? "—" : Album.Trim();
+    public string DurationText
+    {
+        get
+        {
+            if (DurationSeconds <= 0 || !double.IsFinite(DurationSeconds)) return "—";
+            long seconds = (long)DurationSeconds;
+            return seconds >= 3600
+                ? FormattableString.Invariant($"{seconds / 3600}:{seconds / 60 % 60:00}:{seconds % 60:00}")
+                : FormattableString.Invariant($"{seconds / 60}:{seconds % 60:00}");
+        }
+    }
+    public string Badge => IsUnavailable ? "不可用" : Resolution;
+    public bool HasBadge => Badge.Length > 0;
     public string Publisher => Effective.Publisher;
     public string Year => Effective.Year;
     public string Lyrics => displayLyrics;
@@ -138,6 +152,7 @@ public sealed class LibrarySongItem(Song song) : INotifyPropertyChanged
     {
         if (details == value) return;
         var old = Effective;
+        double oldDuration = DurationSeconds;
         string previousArtwork = ArtworkIdentity;
         string oldLyrics = displayLyrics, oldLyricsSource = LyricsSourceUrl, oldMessage = LookupMessage;
         bool oldHasNoDetails = HasNoDetails;
@@ -162,7 +177,9 @@ public sealed class LibrarySongItem(Song song) : INotifyPropertyChanged
         Changed(oldLyricsSource, LyricsSourceUrl, nameof(LyricsSourceUrl));
         Changed(oldLyricsSource.Length > 0, HasLyricsSource, nameof(HasLyricsSource));
         if (oldLyricsSource != LyricsSourceUrl) Notify(nameof(LyricsSourceLabel));
-        Changed(old.DurationSeconds, DurationSeconds, nameof(DurationSeconds));
+        Changed(oldDuration, DurationSeconds, nameof(DurationSeconds));
+        if (oldDuration != DurationSeconds) Notify(nameof(DurationText));
+        if (old.Album != Album) Notify(nameof(AlbumDisplay));
         Changed(oldVideo?.Url ?? "", MatchedVideoUrl, nameof(MatchedVideoUrl));
         Changed(oldVideo is not null, HasMatchedVideo, nameof(HasMatchedVideo));
         Changed(oldMessage, LookupMessage, nameof(LookupMessage));
@@ -171,7 +188,7 @@ public sealed class LibrarySongItem(Song song) : INotifyPropertyChanged
     private void Changed<T>(T before, T after, string property)
     { if (!EqualityComparer<T>.Default.Equals(before, after)) Notify(property); }
     private void NotifyLookup() { Notify(nameof(LookupMessage)); Notify(nameof(HasLookupMessage)); Notify(nameof(HasNoDetails)); Notify(nameof(HasNoLyrics)); }
-    public string Resolution { get => resolution; set { if (resolution == value) return; resolution = value; Notify(); Notify(nameof(HasResolution)); } }
+    public string Resolution { get => resolution; set { if (resolution == value) return; resolution = value; Notify(); Notify(nameof(HasResolution)); Notify(nameof(Badge)); Notify(nameof(HasBadge)); } }
     public bool HasResolution => Resolution.Length > 0;
     public bool IsAvailable { get; private set; } = song.Sources.Count > 0;
     public bool IsUnavailable => !IsAvailable;
@@ -200,7 +217,7 @@ public sealed class LibrarySongItem(Song song) : INotifyPropertyChanged
         IsAvailable = available;
         IsFavorite = isFavorite;
         if (titleChanged) Notify(nameof(Title));
-        if (availabilityChanged) { Notify(nameof(IsAvailable)); Notify(nameof(IsUnavailable)); Notify(nameof(RowOpacity)); Notify(nameof(UnavailableLabel)); }
+        if (availabilityChanged) { Notify(nameof(IsAvailable)); Notify(nameof(IsUnavailable)); Notify(nameof(RowOpacity)); Notify(nameof(UnavailableLabel)); Notify(nameof(Badge)); Notify(nameof(HasBadge)); }
     }
     private void Notify([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new(name));
 }

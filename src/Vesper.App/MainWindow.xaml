@@ -5,8 +5,6 @@
   <Grid x:Name="Root" Loaded="OnLoaded" SizeChanged="OnLayoutChanged">
     <Grid.Resources>
       <local:BooleanToVisibilityConverter x:Key="BoolVisibility"/><local:CoverColorConverter x:Key="CoverColor"/>
-      <SolidColorBrush x:Key="OverviewEvenBrush" Color="#1A808080"/>
-      <SolidColorBrush x:Key="OverviewOddBrush" Color="#05808080"/><SolidColorBrush x:Key="OverviewEvenHoverBrush" Color="#383838"/><SolidColorBrush x:Key="OverviewOddHoverBrush" Color="#303030"/>
       <LinearGradientBrush x:Key="OverviewNeutralBrush" StartPoint="0,0" EndPoint="0,1">
         <GradientStop Color="#303034" Offset="0"/><GradientStop Color="#29292C" Offset="0.58"/><GradientStop Color="#242426" Offset="1"/>
       </LinearGradientBrush>
@@ -86,8 +84,8 @@
         <Setter Property="Padding" Value="0"/>
         <Setter Property="MinWidth" Value="0"/>
         <Setter Property="MinHeight" Value="0"/>
-        <Setter Property="FontSize" Value="28"/>
-        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="FontSize" Value="21"/>
+        <Setter Property="FontWeight" Value="Bold"/>
         <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
         <Setter Property="UseSystemFocusVisuals" Value="True"/>
         <Setter Property="Template">
@@ -223,7 +221,7 @@
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
         <Setter Property="Padding" Value="0"/>
         <Setter Property="Margin" Value="0,2"/>
-        <Setter Property="MaxWidth" Value="1120"/><Setter Property="BorderBrush" Value="{ThemeResource SubtleFillColorSecondaryBrush}"/>
+        <Setter Property="BorderBrush" Value="{ThemeResource SubtleFillColorSecondaryBrush}"/>
         <Setter Property="UseSystemFocusVisuals" Value="True"/>
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListViewItem">
           <primitives:ListViewItemPresenter x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="8"
@@ -235,38 +233,33 @@
           </primitives:ListViewItemPresenter>
         </ControlTemplate></Setter.Value></Setter>
       </Style>
-      <Style x:Key="SongRowStyle" TargetType="ListViewItem" BasedOn="{StaticResource LibraryRowStyle}">
-        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListViewItem">
-          <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
-              Padding="{TemplateBinding Padding}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
-              CornerRadius="8" Control.IsTemplateFocusTarget="True"/>
-        </ControlTemplate></Setter.Value></Setter>
-      </Style>
       <DataTemplate x:Key="SongRowTemplate" x:DataType="local:LibrarySongItem">
-        <local:SongRowSurface Height="64" Padding="8" ColumnSpacing="14" Opacity="{x:Bind RowOpacity, Mode=OneWay}" Loaded="OnSongRowLoaded" Unloaded="OnSongRowUnloaded" DataContextChanged="OnSongRowContextChanged">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <Border Width="48" Height="48" CornerRadius="4" Background="{ThemeResource ControlFillColorSecondaryBrush}">
+        <local:SongRowSurface Height="56" Padding="2,0,0,0" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+            Opacity="{x:Bind RowOpacity, Mode=OneWay}" Loaded="OnSongRowLoaded" Unloaded="OnSongRowUnloaded" DataContextChanged="OnSongRowContextChanged">
+          <Border Grid.Column="1" Width="40" Height="40" HorizontalAlignment="Left" CornerRadius="4" Background="{ThemeResource ControlFillColorSecondaryBrush}">
             <Grid>
-              <FontIcon Glyph="&#xE93C;" FontSize="22" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Visibility="{Binding HasNoListCover, Converter={StaticResource BoolVisibility}}"/>
+              <FontIcon Glyph="&#xE93C;" FontSize="20" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Visibility="{Binding HasNoListCover, Converter={StaticResource BoolVisibility}}"/>
               <Image Source="{Binding ListCover}" Stretch="UniformToFill" Visibility="{Binding HasListCover, Converter={StaticResource BoolVisibility}}"/>
             </Grid>
           </Border>
-          <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
-            <TextBlock Text="{x:Bind Title, Mode=OneWay}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Title, Mode=OneWay}"/>
-            <StackPanel Orientation="Horizontal" Spacing="8">
-              <TextBlock Text="{x:Bind Resolution, Mode=OneWay}" Visibility="{x:Bind HasResolution, Mode=OneWay}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-              <TextBlock Text="{x:Bind Artist, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-              <TextBlock Text="{x:Bind UnavailableLabel, Mode=OneWay}" Visibility="{x:Bind IsUnavailable, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-            </StackPanel>
-          </StackPanel>
-          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <Grid Grid.Column="1" Margin="50,0,12,0" HorizontalAlignment="Left" VerticalAlignment="Center">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock Text="{x:Bind Title, Mode=OneWay}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Title, Mode=OneWay}"/>
+            <Border Grid.Column="1" Margin="6,0,0,0" Padding="4,1" CornerRadius="4" Background="{ThemeResource SubtleFillColorSecondaryBrush}" Visibility="{x:Bind HasBadge, Mode=OneWay}">
+              <TextBlock Text="{x:Bind Badge, Mode=OneWay}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            </Border>
+          </Grid>
+          <TextBlock Grid.Column="2" Margin="0,0,12,0" Text="{x:Bind Artist, Mode=OneWay}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          <TextBlock Grid.Column="3" Margin="0,0,8,0" Text="{x:Bind AlbumDisplay, Mode=OneWay}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          <TextBlock Grid.Column="4" Text="{x:Bind DurationText, Mode=OneWay}" Typography.NumeralAlignment="Tabular" TextAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          <StackPanel Grid.Column="5" HorizontalAlignment="Right" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
             <Button Width="32" Height="32" Padding="0" Click="OnFavoriteSong" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="{x:Bind FavoriteHint, Mode=OneWay}" AutomationProperties.Name="{x:Bind FavoriteHint, Mode=OneWay}"><FontIcon Glyph="{x:Bind FavoriteGlyph, Mode=OneWay}" FontSize="16"/></Button>
             <Button Width="32" Height="32" Padding="0" Click="OnQueueSong" IsEnabled="{x:Bind IsAvailable, Mode=OneWay}" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="点歌" AutomationProperties.Name="加入待播"><FontIcon Glyph="&#xE710;" FontSize="16"/></Button>
           </StackPanel>
         </local:SongRowSurface>
       </DataTemplate>
       <DataTemplate x:Key="QueueRowTemplate" x:DataType="local:QueueSongItem">
-        <local:SongRowSurface Height="72" Padding="8"
+        <local:SongRowSurface Height="72" Padding="8" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
               Opacity="{x:Bind RowOpacity, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind AccompanimentTooltip, Mode=OneWay}"
               Loaded="OnQueueRowLoaded" Unloaded="OnQueueRowUnloaded"
               PointerEntered="OnQueueRowEntered" PointerExited="OnQueueRowExited"
@@ -314,7 +307,7 @@
         <Thickness x:Key="NavigationViewMinimalContentGridBorderThickness">0</Thickness>
         <Thickness x:Key="TopNavigationViewContentGridBorderThickness">0</Thickness>
         <CornerRadius x:Key="NavigationViewContentGridCornerRadius">0</CornerRadius>
-        <Thickness x:Key="NavigationViewContentMargin">0,0,0,4</Thickness>
+        <Thickness x:Key="NavigationViewContentMargin">0</Thickness>
       </NavigationView.Resources>
       <NavigationView.AutoSuggestBox>
         <AutoSuggestBox x:Name="GlobalSearchBox" PlaceholderText="搜索曲库"
@@ -494,41 +487,30 @@
         <Grid x:Name="HomePage">
           <local:HomeContent x:Name="HomeSections" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
         </Grid>
-        <Grid x:Name="CreationPage" Visibility="Collapsed" SizeChanged="OnOverviewSizeChanged">
-          <ListView x:Name="CreationOverview" Margin="24,48,24,0" Padding="0,0,0,12" SelectionMode="None" ScrollViewer.IsScrollInertiaEnabled="True" ScrollViewer.IsDeferredScrollingEnabled="False" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" Loaded="OnOverviewLoaded">
-            <ListView.Header><Grid x:Name="CreationHeaderSpace" Height="280"/></ListView.Header>
-          </ListView>
-          <Grid x:Name="CreationHeroLayer" Height="260" VerticalAlignment="Top" IsHitTestVisible="False">
-            <Grid Background="{StaticResource OverviewNeutralBrush}"/>
-            <Canvas x:Name="CreationTitleMotion" Margin="32,0,0,0"><TextBlock x:Name="CreationTitleBold" Canvas.Left="0" Text="Create" FontSize="96" LineHeight="116" FontWeight="Bold" Foreground="White"/></Canvas>
-            <TextBlock x:Name="CreationTitleExpanded" Text="Create" FontSize="96" LineHeight="116" FontWeight="Bold" Foreground="White" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="32,0,0,0" Opacity="0" IsHitTestVisible="False"/>
-            <TextBlock x:Name="CreationTitleCompact" Text="Create" FontSize="24" LineHeight="29" FontWeight="Bold" Foreground="White" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="16,11,32,0" MaxLines="1" TextTrimming="CharacterEllipsis" Opacity="0" IsHitTestVisible="False"/>
+        <Grid x:Name="CreationPage" Visibility="Collapsed">
+          <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <Grid x:Name="CreationHeader" Height="48" Padding="16,0" Background="Transparent">
+            <TextBlock x:Name="CreationTitleBold" Text="创作" Style="{StaticResource CompactTitleStyle}"/>
           </Grid>
-          <ScrollViewer x:Name="CreationEmptyState" Margin="24,284,24,24" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
+          <Border x:Name="CreationDivider" Style="{StaticResource ScrollDividerStyle}"/>
+          <ScrollViewer x:Name="CreationEmptyState" Grid.Row="1" Padding="16,0" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
             <StackPanel MaxWidth="320" Spacing="8" Margin="0,12" HorizontalAlignment="Left">
               <FontIcon Glyph="&#xE70F;" FontSize="36" Margin="0,0,0,8" HorizontalAlignment="Left" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
               <TextBlock Text="编辑演唱作品" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Left"/>
               <TextBlock Text="功能尚未开放" FontSize="14" TextWrapping="Wrap" TextAlignment="Left" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             </StackPanel>
           </ScrollViewer>
-          <Grid x:Name="CreationScrollRail" Width="16" HorizontalAlignment="Right" Background="Transparent" Visibility="Collapsed">
-            <primitives:ScrollBar x:Name="CreationScrollBar" Margin="1,0" Orientation="Vertical" IndicatorMode="None" IsTabStop="False" AutomationProperties.Name="创作滚动条"/>
-          </Grid>
         </Grid>
-        <Grid x:Name="LibraryPage" Visibility="Collapsed" SizeChanged="OnOverviewSizeChanged">
-            <ListView x:Name="LibrarySongs" Margin="24,48,24,0" Padding="0,0,0,12" ItemsSource="{Binding Results}" SelectionMode="None" ScrollViewer.IsScrollInertiaEnabled="True" ScrollViewer.IsDeferredScrollingEnabled="False" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" IsItemClickEnabled="True" ItemClick="OnOpenSong" Loaded="OnOverviewLoaded" ContainerContentChanging="OnOverviewContainerChanging" ItemContainerStyle="{StaticResource SongRowStyle}" ItemTemplate="{StaticResource SongRowTemplate}">
+        <Grid x:Name="LibraryPage" Visibility="Collapsed">
+          <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <Grid x:Name="LibraryHeader" Height="48" Padding="16,0" Background="Transparent">
+            <TextBlock x:Name="LibraryTitleBold" Text="曲库" Style="{StaticResource CompactTitleStyle}"/>
+          </Grid>
+          <Grid x:Name="LibraryColumns" Grid.Row="1" Padding="18,0,16,0" Style="{StaticResource SongTableHeaderStyle}" Visibility="Collapsed"/>
+          <ListView x:Name="LibrarySongs" Grid.Row="2" Margin="16,0" Padding="0,0,0,12" ItemsSource="{Binding Results}" SelectionMode="None" ScrollViewer.IsScrollInertiaEnabled="True" ScrollViewer.IsDeferredScrollingEnabled="False" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" IsItemClickEnabled="True" ItemClick="OnOpenSong" Loaded="OnOverviewLoaded" ContainerContentChanging="OnOverviewContainerChanging" ItemContainerStyle="{StaticResource SongRowStyle}" ItemTemplate="{StaticResource SongRowTemplate}">
               <ListView.ItemContainerTransitions><TransitionCollection/></ListView.ItemContainerTransitions>
-            <ListView.Header>
-                <Grid x:Name="LibraryHeaderSpace" Height="280"/>
-              </ListView.Header><ListView.Footer><Grid/></ListView.Footer>
-            </ListView>
-            <Grid x:Name="LibraryHeroLayer" Height="260" VerticalAlignment="Top" IsHitTestVisible="False">
-              <Grid x:Name="LibraryHeroArtwork" Background="{StaticResource OverviewNeutralBrush}"/>
-              <Canvas x:Name="LibraryTitleMotion" Margin="32,0,0,0"><TextBlock x:Name="LibraryTitleBold" Canvas.Left="0" Text="Library" FontSize="96" LineHeight="116" FontWeight="Bold" Foreground="White"/></Canvas>
-              <TextBlock x:Name="LibraryTitleExpanded" Text="Library" FontSize="96" LineHeight="116" FontWeight="Bold" Foreground="White" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="32,0,0,0" Opacity="0" IsHitTestVisible="False"/>
-              <TextBlock x:Name="LibraryTitleCompact" Text="Library" FontSize="24" LineHeight="29" FontWeight="Bold" Foreground="White" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="16,11,32,0" MaxLines="1" TextTrimming="CharacterEllipsis" Opacity="0" IsHitTestVisible="False"/>
-            </Grid>
-          <StackPanel x:Name="LibraryActions" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16,6,16,0" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+          </ListView>
+          <StackPanel x:Name="LibraryActions" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="16,0" Orientation="Horizontal" Spacing="4" Visibility="Collapsed">
             <Button x:Name="AddFolderButton" Click="OnAddFolder" IsEnabled="{Binding CanManage}" Style="{StaticResource ToolbarIconStyle}" ToolTipService.ToolTip="添加目录" AutomationProperties.Name="添加歌曲文件夹">
               <FontIcon Glyph="&#xE8F4;" FontSize="16"/>
             </Button>
@@ -571,45 +553,44 @@
               <FontIcon Glyph="&#xE72C;" FontSize="16"/>
             </Button>
           </StackPanel>
-            <ScrollViewer x:Name="LibraryEmptyState" Margin="24,336,24,24" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" Visibility="{Binding HasNoResults, Converter={StaticResource BoolVisibility}}">
+            <ScrollViewer x:Name="LibraryEmptyState" Grid.Row="2" Padding="16,0" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" Visibility="{Binding HasNoResults, Converter={StaticResource BoolVisibility}}">
               <StackPanel MaxWidth="320" Spacing="8" Margin="0,12" HorizontalAlignment="Left">
                 <FontIcon Glyph="&#xE8F1;" FontSize="36" Margin="0,0,0,8" HorizontalAlignment="Left" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                 <TextBlock Text="{Binding EmptyMessage}" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Left"/>
                 <TextBlock Text="{Binding EmptyHint}" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Left"/>
               </StackPanel>
             </ScrollViewer>
-            <Grid x:Name="LibraryScrollRail" Width="16" HorizontalAlignment="Right" Background="Transparent" Visibility="Collapsed">
+            <Grid x:Name="LibraryScrollRail" Grid.Row="2" Width="16" HorizontalAlignment="Right" Background="Transparent" Visibility="Collapsed">
               <primitives:ScrollBar x:Name="LibraryScrollBar" Margin="1,0" Orientation="Vertical" IndicatorMode="None" IsTabStop="False" AutomationProperties.Name="曲库滚动条"/>
             </Grid>
         </Grid>
-        <Grid x:Name="FavoritesPage" Visibility="Collapsed" SizeChanged="OnOverviewSizeChanged">
-          <ListView x:Name="FavoriteSongs" Margin="24,48,24,0" Padding="0,0,0,12" ItemsSource="{Binding FavoriteResults}" SelectionMode="None" ScrollViewer.IsScrollInertiaEnabled="True" ScrollViewer.IsDeferredScrollingEnabled="False" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" IsItemClickEnabled="True" ItemClick="OnOpenSong" Loaded="OnOverviewLoaded" ContainerContentChanging="OnOverviewContainerChanging" ItemContainerStyle="{StaticResource SongRowStyle}" ItemTemplate="{StaticResource SongRowTemplate}">
-            <ListView.ItemContainerTransitions><TransitionCollection/></ListView.ItemContainerTransitions>
-            <ListView.Header>
-              <Grid x:Name="FavoriteHeaderSpace" Height="280"/>
-            </ListView.Header><ListView.Footer><Grid/></ListView.Footer>
-          </ListView>
-          <Grid x:Name="FavoriteHeroLayer" Height="260" VerticalAlignment="Top" IsHitTestVisible="False">
-            <Grid x:Name="FavoriteHeroArtwork" Background="{StaticResource OverviewNeutralBrush}"/>
-            <Canvas x:Name="FavoriteTitleMotion" Margin="32,0,0,0"><TextBlock x:Name="FavoriteTitleBold" Canvas.Left="0" Text="Favourites" FontSize="96" LineHeight="116" FontWeight="Bold" Foreground="White"/></Canvas>
-            <TextBlock x:Name="FavoriteTitleExpanded" Text="Favourites" FontSize="96" LineHeight="116" FontWeight="Bold" Foreground="White" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="32,0,0,0" Opacity="0" IsHitTestVisible="False"/>
-            <TextBlock x:Name="FavoriteTitleCompact" Text="Favourites" FontSize="24" LineHeight="29" FontWeight="Bold" Foreground="White" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="16,11,32,0" MaxLines="1" TextTrimming="CharacterEllipsis" Opacity="0" IsHitTestVisible="False"/>
+        <Grid x:Name="FavoritesPage" Visibility="Collapsed">
+          <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <Grid x:Name="FavoriteHeader" Height="48" Padding="16,0" Background="Transparent">
+            <TextBlock x:Name="FavoriteTitleBold" Text="收藏" Style="{StaticResource CompactTitleStyle}"/>
           </Grid>
-          <ScrollViewer x:Name="FavoriteEmptyState" Margin="24,284,24,24" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" Visibility="{Binding HasNoFavorites, Converter={StaticResource BoolVisibility}}">
+          <Grid x:Name="FavoriteColumns" Grid.Row="1" Padding="18,0,16,0" Style="{StaticResource SongTableHeaderStyle}" Visibility="Collapsed"/>
+          <ListView x:Name="FavoriteSongs" Grid.Row="2" Margin="16,0" Padding="0,0,0,12" ItemsSource="{Binding FavoriteResults}" SelectionMode="None" ScrollViewer.IsScrollInertiaEnabled="True" ScrollViewer.IsDeferredScrollingEnabled="False" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" IsItemClickEnabled="True" ItemClick="OnOpenSong" Loaded="OnOverviewLoaded" ContainerContentChanging="OnOverviewContainerChanging" ItemContainerStyle="{StaticResource SongRowStyle}" ItemTemplate="{StaticResource SongRowTemplate}">
+            <ListView.ItemContainerTransitions><TransitionCollection/></ListView.ItemContainerTransitions>
+          </ListView>
+          <ScrollViewer x:Name="FavoriteEmptyState" Grid.Row="2" Padding="16,0" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" Visibility="{Binding HasNoFavorites, Converter={StaticResource BoolVisibility}}">
             <StackPanel MaxWidth="320" Spacing="8" Margin="0,12" HorizontalAlignment="Left">
               <FontIcon Glyph="&#xEB51;" FontSize="36" Margin="0,0,0,8" HorizontalAlignment="Left" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
               <TextBlock Text="{Binding FavoriteEmptyMessage}" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Left"/>
               <TextBlock Text="{Binding FavoriteEmptyHint}" FontSize="14" TextWrapping="Wrap" TextAlignment="Left" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             </StackPanel>
           </ScrollViewer>
-          <Grid x:Name="FavoriteScrollRail" Width="16" HorizontalAlignment="Right" Background="Transparent" Visibility="Collapsed">
+          <Grid x:Name="FavoriteScrollRail" Grid.Row="2" Width="16" HorizontalAlignment="Right" Background="Transparent" Visibility="Collapsed">
             <primitives:ScrollBar x:Name="FavoriteScrollBar" Margin="1,0" Orientation="Vertical" IndicatorMode="None" IsTabStop="False" AutomationProperties.Name="收藏滚动条"/>
           </Grid>
         </Grid>
-        <ScrollViewer x:Name="AppearancePanel" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged" Visibility="Collapsed">
+        <Grid x:Name="AppearancePanelHost" Visibility="Collapsed">
+          <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <TextBlock Text="设置" Style="{StaticResource CompactTitleStyle}" Margin="16,0"/>
+          <Border x:Name="AppearancePanelDivider" Style="{StaticResource ScrollDividerStyle}"/>
+        <ScrollViewer x:Name="AppearancePanel" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged">
           <Grid HorizontalAlignment="Stretch" Padding="0,24,0,36">
             <StackPanel x:Name="AppearanceContentHost" HorizontalAlignment="Center" Spacing="0">
-              <TextBlock Text="设置" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,18"/>
 
               <!-- Win11 设置顶部概览头 -->
               <Grid x:Name="SettingsHeroGrid" Margin="0,0,0,22" ColumnSpacing="16" RowSpacing="12">
@@ -761,16 +742,20 @@
             </StackPanel>
           </Grid>
         </ScrollViewer>
+        </Grid>
 
         <!-- 二级子页 1：常规与外观 -->
-        <ScrollViewer x:Name="SettingsGeneralPage" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged" Visibility="Collapsed">
+        <Grid x:Name="SettingsGeneralPageHost" Visibility="Collapsed">
+          <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <StackPanel Orientation="Horizontal" Spacing="10" Margin="16,0" VerticalAlignment="Center">
+                <Button Content="设置" Style="{StaticResource Win11BreadcrumbRootButtonStyle}" Click="OnSettingsBreadcrumbRootClicked"/>
+                <FontIcon Glyph="&#xE76C;" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock Text="常规与外观" Style="{StaticResource CompactTitleStyle}"/>
+              </StackPanel>
+          <Border x:Name="SettingsGeneralPageDivider" Style="{StaticResource ScrollDividerStyle}"/>
+        <ScrollViewer x:Name="SettingsGeneralPage" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged">
           <Grid HorizontalAlignment="Stretch" Padding="0,24,0,36">
             <StackPanel x:Name="SettingsGeneralContentHost" HorizontalAlignment="Center" Spacing="18">
-              <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,2">
-                <Button Content="设置" Style="{StaticResource Win11BreadcrumbRootButtonStyle}" Click="OnSettingsBreadcrumbRootClicked"/>
-                <FontIcon Glyph="&#xE76C;" FontSize="14" VerticalAlignment="Center" Margin="0,4,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                <TextBlock Text="常规与外观" Style="{StaticResource TitleTextBlockStyle}"/>
-              </StackPanel>
               <StackPanel Spacing="4">
                 <TextBlock Text="外观" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="4,0,4,4"/>
                 <Border CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Padding="18,14">
@@ -836,16 +821,20 @@
             </StackPanel>
           </Grid>
         </ScrollViewer>
+        </Grid>
 
         <!-- 二级子页 2：曲库与网络 -->
-        <ScrollViewer x:Name="SettingsLibraryPage" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged" Visibility="Collapsed">
+        <Grid x:Name="SettingsLibraryPageHost" Visibility="Collapsed">
+          <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <StackPanel Orientation="Horizontal" Spacing="10" Margin="16,0" VerticalAlignment="Center">
+                <Button Content="设置" Style="{StaticResource Win11BreadcrumbRootButtonStyle}" Click="OnSettingsBreadcrumbRootClicked"/>
+                <FontIcon Glyph="&#xE76C;" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock Text="曲库与网络" Style="{StaticResource CompactTitleStyle}"/>
+              </StackPanel>
+          <Border x:Name="SettingsLibraryPageDivider" Style="{StaticResource ScrollDividerStyle}"/>
+        <ScrollViewer x:Name="SettingsLibraryPage" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged">
           <Grid HorizontalAlignment="Stretch" Padding="0,24,0,36">
             <StackPanel x:Name="SettingsLibraryContentHost" HorizontalAlignment="Center" Spacing="18">
-              <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,2">
-                <Button Content="设置" Style="{StaticResource Win11BreadcrumbRootButtonStyle}" Click="OnSettingsBreadcrumbRootClicked"/>
-                <FontIcon Glyph="&#xE76C;" FontSize="14" VerticalAlignment="Center" Margin="0,4,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                <TextBlock Text="曲库与网络" Style="{StaticResource TitleTextBlockStyle}"/>
-              </StackPanel>
               <StackPanel Spacing="4">
                 <TextBlock Text="曲库展示" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="4,0,4,4"/>
                 <Border CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Padding="18,14" MinHeight="68">
@@ -888,16 +877,20 @@
             </StackPanel>
           </Grid>
         </ScrollViewer>
+        </Grid>
 
         <!-- 二级子页 3：演唱与操控 -->
-        <ScrollViewer x:Name="SettingsSingingPage" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged" Visibility="Collapsed" PreviewKeyDown="OnSettingsShortcutPreviewKeyDown">
+        <Grid x:Name="SettingsSingingPageHost" Visibility="Collapsed">
+          <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <StackPanel Orientation="Horizontal" Spacing="10" Margin="16,0" VerticalAlignment="Center">
+                <Button Content="设置" Style="{StaticResource Win11BreadcrumbRootButtonStyle}" Click="OnSettingsBreadcrumbRootClicked"/>
+                <FontIcon Glyph="&#xE76C;" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock Text="演唱与操控" Style="{StaticResource CompactTitleStyle}"/>
+              </StackPanel>
+          <Border x:Name="SettingsSingingPageDivider" Style="{StaticResource ScrollDividerStyle}"/>
+        <ScrollViewer x:Name="SettingsSingingPage" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged"  PreviewKeyDown="OnSettingsShortcutPreviewKeyDown">
           <Grid HorizontalAlignment="Stretch" Padding="0,24,0,36">
             <StackPanel x:Name="SettingsSingingContentHost" HorizontalAlignment="Center" Spacing="18">
-              <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,2">
-                <Button Content="设置" Style="{StaticResource Win11BreadcrumbRootButtonStyle}" Click="OnSettingsBreadcrumbRootClicked"/>
-                <FontIcon Glyph="&#xE76C;" FontSize="14" VerticalAlignment="Center" Margin="0,4,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                <TextBlock Text="演唱与操控" Style="{StaticResource TitleTextBlockStyle}"/>
-              </StackPanel>
               <StackPanel Spacing="4">
                 <TextBlock Text="播放控制" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="4,0,4,4"/>
                 <Border CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Padding="18,14" MinHeight="68">
@@ -986,16 +979,20 @@
             </StackPanel>
           </Grid>
         </ScrollViewer>
+        </Grid>
 
         <!-- 二级子页 4：音频与 AI 伴奏 -->
-        <ScrollViewer x:Name="SettingsAudioAiPage" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged" Visibility="Collapsed">
+        <Grid x:Name="SettingsAudioAiPageHost" Visibility="Collapsed">
+          <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <StackPanel Orientation="Horizontal" Spacing="10" Margin="16,0" VerticalAlignment="Center">
+                <Button Content="设置" Style="{StaticResource Win11BreadcrumbRootButtonStyle}" Click="OnSettingsBreadcrumbRootClicked"/>
+                <FontIcon Glyph="&#xE76C;" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock Text="音频与 AI 伴奏" Style="{StaticResource CompactTitleStyle}"/>
+              </StackPanel>
+          <Border x:Name="SettingsAudioAiPageDivider" Style="{StaticResource ScrollDividerStyle}"/>
+        <ScrollViewer x:Name="SettingsAudioAiPage" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged">
           <Grid HorizontalAlignment="Stretch" Padding="0,24,0,36">
             <StackPanel x:Name="SettingsAudioAiContentHost" HorizontalAlignment="Center" Spacing="18">
-              <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,2">
-                <Button Content="设置" Style="{StaticResource Win11BreadcrumbRootButtonStyle}" Click="OnSettingsBreadcrumbRootClicked"/>
-                <FontIcon Glyph="&#xE76C;" FontSize="14" VerticalAlignment="Center" Margin="0,4,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                <TextBlock Text="音频与 AI 伴奏" Style="{StaticResource TitleTextBlockStyle}"/>
-              </StackPanel>
               <StackPanel Spacing="4">
                 <TextBlock x:Name="AudioDiagnosticsHeading" Text="音频诊断与进阶" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="4,0,4,4"/>
                 <Border x:Name="AudioDiagnosticsCard" CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Padding="18,14">
@@ -1094,16 +1091,20 @@
             </StackPanel>
           </Grid>
         </ScrollViewer>
+        </Grid>
 
         <!-- 二级子页 5：存储与缓存 -->
-        <ScrollViewer x:Name="SettingsStoragePage" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged" Visibility="Collapsed">
+        <Grid x:Name="SettingsStoragePageHost" Visibility="Collapsed">
+          <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <StackPanel Orientation="Horizontal" Spacing="10" Margin="16,0" VerticalAlignment="Center">
+                <Button Content="设置" Style="{StaticResource Win11BreadcrumbRootButtonStyle}" Click="OnSettingsBreadcrumbRootClicked"/>
+                <FontIcon Glyph="&#xE76C;" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock Text="存储与缓存" Style="{StaticResource CompactTitleStyle}"/>
+              </StackPanel>
+          <Border x:Name="SettingsStoragePageDivider" Style="{StaticResource ScrollDividerStyle}"/>
+        <ScrollViewer x:Name="SettingsStoragePage" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged">
           <Grid HorizontalAlignment="Stretch" Padding="0,24,0,36">
             <StackPanel x:Name="SettingsStorageContentHost" HorizontalAlignment="Center" Spacing="18">
-              <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,2">
-                <Button Content="设置" Style="{StaticResource Win11BreadcrumbRootButtonStyle}" Click="OnSettingsBreadcrumbRootClicked"/>
-                <FontIcon Glyph="&#xE76C;" FontSize="14" VerticalAlignment="Center" Margin="0,4,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                <TextBlock Text="存储与缓存" Style="{StaticResource TitleTextBlockStyle}"/>
-              </StackPanel>
               <StackPanel Spacing="4">
                 <TextBlock Text="无损伴奏缓存（FLAC）" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="4,0,4,4"/>
                 <Border CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Padding="18,14">
@@ -1171,16 +1172,20 @@
             </StackPanel>
           </Grid>
         </ScrollViewer>
+        </Grid>
 
         <!-- 二级子页 6：更新与关于 -->
-        <ScrollViewer x:Name="SettingsAboutPage" Margin="0" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged" Visibility="Collapsed">
+        <Grid x:Name="SettingsAboutPageHost" Visibility="Collapsed">
+          <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <StackPanel Orientation="Horizontal" Spacing="10" Margin="16,0" VerticalAlignment="Center">
+                <Button Content="设置" Style="{StaticResource Win11BreadcrumbRootButtonStyle}" Click="OnSettingsBreadcrumbRootClicked"/>
+                <FontIcon Glyph="&#xE76C;" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock Text="更新与关于" Style="{StaticResource CompactTitleStyle}"/>
+              </StackPanel>
+          <Border x:Name="SettingsAboutPageDivider" Style="{StaticResource ScrollDividerStyle}"/>
+        <ScrollViewer x:Name="SettingsAboutPage" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Loaded="OnSettingsScrollViewerLoaded" SizeChanged="OnSettingsScrollViewerSizeChanged">
           <Grid HorizontalAlignment="Stretch" Padding="0,24,0,36">
             <StackPanel x:Name="SettingsAboutContentHost" HorizontalAlignment="Center" Spacing="18">
-              <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,2">
-                <Button Content="设置" Style="{StaticResource Win11BreadcrumbRootButtonStyle}" Click="OnSettingsBreadcrumbRootClicked"/>
-                <FontIcon Glyph="&#xE76C;" FontSize="14" VerticalAlignment="Center" Margin="0,4,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                <TextBlock Text="更新与关于" Style="{StaticResource TitleTextBlockStyle}"/>
-              </StackPanel>
               <StackPanel Spacing="4">
                 <TextBlock Text="应用更新" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="4,0,4,4"/>
                 <Border CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Padding="18,14">
@@ -1241,6 +1246,7 @@
             </StackPanel>
           </Grid>
         </ScrollViewer>
+        </Grid>
 
         </Grid>
         <StackPanel x:Name="SongFeedbackPanel" VerticalAlignment="Bottom" Margin="24,0,24,12" Spacing="8" Visibility="Collapsed">
@@ -1258,10 +1264,10 @@
       <Grid x:Name="QueueSidebarSlot" Grid.Column="1" SizeChanged="OnQueueSidebarSizeChanged">
       <Grid.RowDefinitions>
         <RowDefinition x:Name="SingingShellRow" Height="238"/>
-        <RowDefinition Height="4"/>
+        <RowDefinition x:Name="QueueShellGap" Height="0"/>
         <RowDefinition x:Name="QueueShellRow" Height="*"/>
       </Grid.RowDefinitions>
-      <Grid x:Name="SingingShell" Grid.Row="0" Margin="4,0,0,0" HorizontalAlignment="Right" PointerEntered="OnSingingShellEntered" PointerExited="OnSingingShellExited">
+      <Grid x:Name="SingingShell" Grid.Row="0" HorizontalAlignment="Right" PointerEntered="OnSingingShellEntered" PointerExited="OnSingingShellExited">
       <Grid x:Name="SingingShellHover" IsHitTestVisible="False">
         <Border x:Name="SingingShellChrome" Style="{StaticResource RightDockShellStyle}"/>
       </Grid>
@@ -1332,7 +1338,7 @@
       </Grid>
       </Grid>
       </Grid>
-      <Grid x:Name="QueueShell" Grid.Row="2" Margin="4,0,0,0" HorizontalAlignment="Right" PointerEntered="OnQueueShellEntered" PointerExited="OnQueueShellExited">
+      <Grid x:Name="QueueShell" Grid.Row="2" HorizontalAlignment="Right" PointerEntered="OnQueueShellEntered" PointerExited="OnQueueShellExited">
       <Grid x:Name="QueueShellHover" IsHitTestVisible="False">
         <Border x:Name="QueueShellChrome" Style="{StaticResource RightDockShellStyle}"/>
       </Grid>
@@ -1355,7 +1361,7 @@
               <ContentControl x:Name="QueueCurrentContent" HorizontalContentAlignment="Stretch" ContentTemplate="{StaticResource QueueRowTemplate}"/>
             </StackPanel>
             <Grid Grid.Row="2">
-              <ListView x:Name="QueueSongs" Padding="0,0,12,0" SelectionMode="None" HorizontalContentAlignment="Stretch" ItemContainerStyle="{StaticResource SongRowStyle}" ItemTemplate="{StaticResource QueueRowTemplate}" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled" PointerMoved="OnQueueDragPointerMoved" PointerReleased="OnQueueDragPointerReleased" PointerCanceled="OnQueueDragPointerCanceled" PointerCaptureLost="OnQueueDragPointerCaptureLost"><ListView.ItemContainerTransitions><TransitionCollection/></ListView.ItemContainerTransitions></ListView>
+              <ListView x:Name="QueueSongs" ScrollViewer.VerticalScrollBarVisibility="Hidden" Padding="0,0,12,0" SelectionMode="None" HorizontalContentAlignment="Stretch" ItemContainerStyle="{StaticResource SongRowStyle}" ItemTemplate="{StaticResource QueueRowTemplate}" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled" PointerMoved="OnQueueDragPointerMoved" PointerReleased="OnQueueDragPointerReleased" PointerCanceled="OnQueueDragPointerCanceled" PointerCaptureLost="OnQueueDragPointerCaptureLost"><ListView.ItemContainerTransitions><TransitionCollection/></ListView.ItemContainerTransitions></ListView>
               <ScrollViewer x:Name="QueueEmpty" Margin="12,12,24,12" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
                 <StackPanel MaxWidth="280" Spacing="6" Margin="0,12" HorizontalAlignment="Left">
                   <TextBlock x:Name="QueueEmptyTitle" Text="暂无待播" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Left"/>
