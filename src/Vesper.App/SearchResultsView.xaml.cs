@@ -56,6 +56,7 @@ public sealed partial class SearchResultsView : UserControl
         EdgeScrollBinding.Bind(Songs, SearchDivider);
         Unloaded += (_, _) =>
         {
+            if (IsLoaded) return;
             if (attachedScrollViewer is not null) attachedScrollViewer.ViewChanged -= OnSongsScrollChanged;
             attachedScrollViewer = null;
         };

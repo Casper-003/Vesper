@@ -7,10 +7,24 @@
     <LinearGradientBrush x:Key="EntityHeroBrush" StartPoint="0,0" EndPoint="0,1">
       <GradientStop Color="#303034" Offset="0"/><GradientStop Color="#29292C" Offset="0.58"/><GradientStop Color="#242426" Offset="1"/>
     </LinearGradientBrush>
+    <Style x:Key="EntitySongContainerStyle" TargetType="ListViewItem">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="Margin" Value="0"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="UseSystemFocusVisuals" Value="True"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListViewItem">
+        <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+            ContentTransitions="{TemplateBinding ContentTransitions}"
+            HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+            VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+            Margin="{TemplateBinding Padding}"/>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
   </UserControl.Resources>
   <Grid x:Name="EntityPage" SizeChanged="OnPageSizeChanged">
     <ListView x:Name="EntitySongs" Margin="16,48,16,0" Padding="0,0,0,12" SelectionMode="None"
-        IsItemClickEnabled="True" ItemClick="OnSongClick" ItemContainerStyle="{StaticResource SongRowStyle}"
+        IsItemClickEnabled="True" ItemClick="OnSongClick" ItemContainerStyle="{StaticResource EntitySongContainerStyle}"
         ScrollViewer.IsScrollInertiaEnabled="True" ScrollViewer.IsDeferredScrollingEnabled="False"
         ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
         ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Hidden">
@@ -35,14 +49,24 @@
               <TextBlock Text="{x:Bind DiscHeading, Mode=OneWay}" FontSize="14" FontWeight="SemiBold"
                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             </Border>
-            <Grid Grid.Row="1" ColumnSpacing="0">
+            <Grid x:Name="EntitySongRowHost" Grid.Row="1" Background="Transparent" ColumnSpacing="0"
+                PointerEntered="OnEntitySongRowEntered" PointerExited="OnEntitySongRowExited"
+                PointerPressed="OnEntitySongRowPressed" PointerReleased="OnEntitySongRowReleased"
+                PointerCanceled="OnEntitySongRowExited" PointerCaptureLost="OnEntitySongRowExited"
+                DataContextChanged="OnEntitySongRowDataContextChanged">
               <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <Border x:Name="EntitySongHoverPill" Grid.ColumnSpan="2" CornerRadius="8"
+                  Background="{ThemeResource SubtleFillColorSecondaryBrush}" Opacity="0" IsHitTestVisible="False"/>
+              <Border x:Name="EntitySongPressPill" Grid.ColumnSpan="2" CornerRadius="8"
+                  Background="{ThemeResource SubtleFillColorTertiaryBrush}" Opacity="0" IsHitTestVisible="False"/>
               <TextBlock Text="{x:Bind Number, Mode=OneWay}" Visibility="{x:Bind NumberVisibility, Mode=OneWay}"
                   Width="44" FontSize="12" TextAlignment="Center" VerticalAlignment="Center"
                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
               <ContentControl Grid.Column="1" Content="{x:Bind Song, Mode=OneWay}"
                   ContentTemplate="{x:Bind SongTemplate, Mode=OneWay}" HorizontalContentAlignment="Stretch"
                   VerticalContentAlignment="Center" IsTabStop="False"/>
+              <Border x:Name="EntitySongDivider" Grid.ColumnSpan="2" Height="1" VerticalAlignment="Bottom"
+                  Background="{ThemeResource DividerStrokeColorDefaultBrush}" IsHitTestVisible="False"/>
             </Grid>
           </Grid>
         </DataTemplate>

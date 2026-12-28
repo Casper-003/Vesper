@@ -22,7 +22,12 @@ public sealed partial class MainWindow
         list.Unloaded += OnOverviewUnloaded;
     }
 
-    private void OnOverviewUnloaded(object sender, RoutedEventArgs args) => DetachOverviewScrollbar((ListView)sender);
+    private void OnOverviewUnloaded(object sender, RoutedEventArgs args)
+    {
+        var list = (ListView)sender;
+        if (list.IsLoaded) return;
+        DetachOverviewScrollbar(list);
+    }
 
     private void DetachOverviewScrollbar(ListView list)
     {

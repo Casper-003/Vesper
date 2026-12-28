@@ -42,7 +42,7 @@ public sealed class LibrarySongItem(Song song) : INotifyPropertyChanged
     {
         get
         {
-            if (DurationSeconds <= 0 || !double.IsFinite(DurationSeconds)) return "—";
+            if (DurationSeconds <= 0 || !double.IsFinite(DurationSeconds) || DurationSeconds >= long.MaxValue) return "—";
             long seconds = (long)DurationSeconds;
             return seconds >= 3600
                 ? FormattableString.Invariant($"{seconds / 3600}:{seconds / 60 % 60:00}:{seconds % 60:00}")

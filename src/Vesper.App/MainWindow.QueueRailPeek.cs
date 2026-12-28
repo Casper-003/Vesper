@@ -22,12 +22,15 @@ public sealed partial class MainWindow
     private float browserPeekPanelFillInset, singingPeekPanelFillInset, queuePeekPanelFillInset;
     private double browserPeekPanelOpacity, singingPeekPanelOpacity, queuePeekPanelOpacity;
 
+    private float QueueToggleBaseShift => (float)((shellSeam > 0 ? shellSeam : 4.0) * 0.5);
+
     private void InitializeQueueRailPeek()
     {
-        // The wider, constant hit area is centered two units left of the 34-unit
-        // rail. Only the content's facade translation compensates that difference.
-        SingingToggleContent.Translation = new Vector3(2, 0, 0);
-        QueueToggleContent.Translation = new Vector3(2, 0, 0);
+        // The wider hit area extends left by one shellSeam outside the 34-unit
+        // rail. Only the content facade translation compensates half that difference.
+        float baseShift = QueueToggleBaseShift;
+        SingingToggleContent.Translation = new Vector3(baseShift, 0, 0);
+        QueueToggleContent.Translation = new Vector3(baseShift, 0, 0);
         Root.SizeChanged += OnQueuePeekRootSizeChanged;
         Root.ActualThemeChanged += OnQueuePeekThemeChanged;
     }
@@ -195,10 +198,13 @@ public sealed partial class MainWindow
         BindQueuePeekChrome(singingPanelPeekChrome!, "SingingSize", singingPeekPanelFillInset);
         BindQueuePeekChrome(queuePanelPeekChrome!, "PanelSize", queuePeekPanelFillInset);
         browserContentClipGeometry!.StartAnimation("Size", QueuePeekExpression("Vector2(Max(0, hint.ContentSize.X - hint.Amount), hint.ContentSize.Y)"));
-        singingPeekContentTranslation ??= QueuePeekExpression("Vector3(2 - hint.Amount * 0.5, 0, 0)");
+        float baseShift = QueueToggleBaseShift;
+        singingPeekContentTranslation ??= QueuePeekExpression("Vector3(baseShift - hint.Amount * 0.5, 0, 0)");
+        singingPeekContentTranslation.SetScalarParameter("baseShift", baseShift);
         singingPeekContentTranslation.Target = "Translation";
         SingingToggleContent.StartAnimation(singingPeekContentTranslation);
-        queuePeekContentTranslation ??= QueuePeekExpression("Vector3(2 - hint.Amount * 0.5, 0, 0)");
+        queuePeekContentTranslation ??= QueuePeekExpression("Vector3(baseShift - hint.Amount * 0.5, 0, 0)");
+        queuePeekContentTranslation.SetScalarParameter("baseShift", baseShift);
         queuePeekContentTranslation.Target = "Translation";
         QueueToggleContent.StartAnimation(queuePeekContentTranslation);
         queuePeekContentTranslationRunning = true;
@@ -240,8 +246,9 @@ public sealed partial class MainWindow
             browserContentClipGeometry.Size = new Vector2(Math.Max(0, queuePeekContentSize.X - amount), queuePeekContentSize.Y);
             browserContentClipGeometry.StopAnimation("Size");
         }
-        SingingToggleContent.Translation = new Vector3(2 - amount * .5f, 0, 0);
-        QueueToggleContent.Translation = new Vector3(2 - amount * .5f, 0, 0);
+        float baseShift = QueueToggleBaseShift;
+        SingingToggleContent.Translation = new Vector3(baseShift - amount * .5f, 0, 0);
+        QueueToggleContent.Translation = new Vector3(baseShift - amount * .5f, 0, 0);
         if (queuePeekContentTranslationRunning)
         {
             SingingToggleContent.StopAnimation(singingPeekContentTranslation!);
@@ -292,7 +299,8 @@ public sealed partial class MainWindow
         }
         queueRailPeekAmount = 0;
         queueRailPeekTarget = false;
-        SingingToggleContent.Translation = new Vector3(2, 0, 0);
-        QueueToggleContent.Translation = new Vector3(2, 0, 0);
+        float baseShift = QueueToggleBaseShift;
+        SingingToggleContent.Translation = new Vector3(baseShift, 0, 0);
+        QueueToggleContent.Translation = new Vector3(baseShift, 0, 0);
     }
 }

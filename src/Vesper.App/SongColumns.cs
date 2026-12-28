@@ -41,6 +41,7 @@ internal sealed class SongColumns
 
     private void OnSizeChanged(object sender, SizeChangedEventArgs args)
     {
+        if (args.NewSize.Width <= 0) return;
         bool next = args.NewSize.Width < 760;
         if (next == narrow) return;
         narrow = next;
@@ -68,6 +69,8 @@ internal sealed class SongColumns
             if (row.Table == this && row.Narrow == narrow) return;
             row.Table = this;
             row.Narrow = narrow;
+            if (kind != SongTableKind.Catalog)
+                row.BorderThickness = new Thickness(0);
         }
         var columns = grid.ColumnDefinitions;
         if (columns.Count == 0)

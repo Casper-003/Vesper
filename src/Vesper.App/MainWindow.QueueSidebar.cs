@@ -34,6 +34,10 @@ public sealed partial class MainWindow
             }
         SingingShell.Margin = QueueShell.Margin = new Thickness(seam, 0, 0, 0);
         QueueShellGap.Height = new GridLength(seam);
+        SingingOpenButton.Width = QueueOpenButton.Width = 34 + seam;
+        SingingOpenButton.Margin = QueueOpenButton.Margin = new Thickness(-seam, 0, 0, 0);
+        float toggleShift = (float)(seam * 0.5);
+        SingingToggleContent.Translation = QueueToggleContent.Translation = new System.Numerics.Vector3(toggleShift, 0, 0);
         if (queueSidebarAnimating) StopQueueSidebarTransition();
         if (queueLayoutAnimating) StopQueueLayoutTransition();
         SettleQueueSidebar();

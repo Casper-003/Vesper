@@ -394,6 +394,19 @@ public sealed partial class EntityDetailsView : UserControl
 
     private void OnDiscHeadingPointer(object sender, PointerRoutedEventArgs args) => args.Handled = true;
 
+    private static void SetEntitySongRowVisual(object sender, double hoverOpacity, double pressOpacity)
+    {
+        if (sender is not Grid row) return;
+        if (row.FindName("EntitySongHoverPill") is Border hover) hover.Opacity = hoverOpacity;
+        if (row.FindName("EntitySongPressPill") is Border press) press.Opacity = pressOpacity;
+    }
+
+    private void OnEntitySongRowEntered(object sender, PointerRoutedEventArgs args) => SetEntitySongRowVisual(sender, 1, 0);
+    private void OnEntitySongRowExited(object sender, PointerRoutedEventArgs args) => SetEntitySongRowVisual(sender, 0, 0);
+    private void OnEntitySongRowPressed(object sender, PointerRoutedEventArgs args) => SetEntitySongRowVisual(sender, 0, 1);
+    private void OnEntitySongRowReleased(object sender, PointerRoutedEventArgs args) => SetEntitySongRowVisual(sender, 1, 0);
+    private void OnEntitySongRowDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args) => SetEntitySongRowVisual(sender, 0, 0);
+
     private void OnInteractionKeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (args.Key is not (VirtualKey.Enter or VirtualKey.Space)) return;

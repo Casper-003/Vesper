@@ -13,6 +13,7 @@ internal sealed class EdgeScrollBinding : IDisposable
     private readonly Border? divider;
     private readonly Action? dragEnded;
     private readonly DispatcherTimer HideTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer SettleTimer = new() { Interval = TimeSpan.FromMilliseconds(220) };
     private readonly List<(DependencyProperty Property, long Token)> MetricCallbacks = [];
     private readonly Dictionary<RoutedEvent, PointerEventHandler> PointerHandlers = [];
     private bool CanScroll, Hovered, Pressed, Scrolling, Syncing, disposed;
@@ -29,7 +30,7 @@ internal sealed class EdgeScrollBinding : IDisposable
         {
             Width = 16, HorizontalAlignment = HorizontalAlignment.Right, Visibility = Visibility.Collapsed,
             Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            Margin = margin ?? new Thickness(0), Children = { bar }
+            Margin = margin ?? new Thickness(0), Tag = source, Children = { bar }
         };
         Grid.SetRow(rail, Grid.GetRow(source));
         Grid.SetColumn(rail, Grid.GetColumn(source));
@@ -39,10 +40,25 @@ internal sealed class EdgeScrollBinding : IDisposable
             if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(source) is not Grid host) return;
             if (!host.Children.Contains(rail)) host.Children.Add(rail);
             var viewer = source as ScrollViewer ?? MainWindow.FindChild<ScrollViewer>(source);
+            if (viewer is null && source is Control control)
+            {
+                control.ApplyTemplate();
+                viewer = MainWindow.FindChild<ScrollViewer>(source);
+            }
+            if (viewer is null) return;
+            if (binding is not null && ReferenceEquals(binding.Viewer, viewer))
+            {
+                binding.Sync();
+                return;
+            }
             binding?.Dispose();
-            if (viewer is not null) binding = new(viewer, rail, bar, divider);
+            binding = new(viewer, rail, bar, divider);
         }
         source.Loaded += (_, _) => Attach();
+        source.SizeChanged += (_, _) =>
+        {
+            if (binding is null && source.IsLoaded) Attach();
+        };
         // WinUI 3 can dispatch a queued Unloaded from reparenting (e.g. PageStorage -> ShellPage)
         // after the element is already loaded in its new host; ignore stale Unloaded events.
         source.Unloaded += (_, _) =>
@@ -65,6 +81,7 @@ internal sealed class EdgeScrollBinding : IDisposable
         Rail.PointerEntered += OnRailEntered;
         Rail.PointerExited += OnRailExited;
         HideTimer.Tick += OnHideTimer;
+        SettleTimer.Tick += OnSettleTimer;
         foreach (var property in new[] { ScrollViewer.ExtentHeightProperty, ScrollViewer.ViewportHeightProperty, ScrollViewer.ScrollableHeightProperty })
             MetricCallbacks.Add((property, viewer.RegisterPropertyChangedCallback(property, (_, _) => Sync())));
         TrackRailPointer(UIElement.PointerPressedEvent, OnRailPressed);
@@ -114,6 +131,7 @@ internal sealed class EdgeScrollBinding : IDisposable
             if (!canScroll)
             {
                 HideTimer.Stop();
+                SettleTimer.Stop();
                 Hovered = Pressed = Dragging = Scrolling = false;
                 Bar.IndicatorMode = ScrollingIndicatorMode.None;
             }
@@ -133,11 +151,28 @@ internal sealed class EdgeScrollBinding : IDisposable
         LastOffset = Viewer.VerticalOffset;
         Scrolling = args.IsIntermediate || Dragging;
         if (moved || Scrolling) Show();
-        if (!Scrolling) ScheduleHide();
+        if (Scrolling && !Dragging)
+        {
+            SettleTimer.Stop();
+            SettleTimer.Start();
+        }
+        else
+        {
+            SettleTimer.Stop();
+            if (!Scrolling) ScheduleHide();
+        }
+    }
+
+    private void OnSettleTimer(object? sender, object args)
+    {
+        SettleTimer.Stop();
+        if (disposed || !Rail.IsLoaded) return;
+        Settle();
     }
 
     internal void Settle()
     {
+        SettleTimer.Stop();
         if (!Scrolling || Dragging) return;
         Scrolling = false;
         ScheduleHide();
@@ -206,17 +241,24 @@ internal sealed class EdgeScrollBinding : IDisposable
     private void OnHideTimer(object? sender, object args)
     {
         HideTimer.Stop();
-        if (!disposed && !Hovered && !Pressed && !Dragging && !Scrolling)
+        if (disposed || !Rail.IsLoaded)
+        {
+            SettleTimer.Stop();
+            return;
+        }
+        if (!Hovered && !Pressed && !Dragging && !Scrolling)
             Bar.IndicatorMode = ScrollingIndicatorMode.None;
     }
 
     public void Dispose()
     {
         HideTimer.Stop();
+        SettleTimer.Stop();
         disposed = true;
         Viewer.ViewChanged -= OnViewChanged;
         Bar.IndicatorMode = ScrollingIndicatorMode.None;
         HideTimer.Tick -= OnHideTimer;
+        SettleTimer.Tick -= OnSettleTimer;
         Viewer.SizeChanged -= OnViewportChanged;
         Bar.Scroll -= OnBarScroll;
         Rail.PointerEntered -= OnRailEntered;

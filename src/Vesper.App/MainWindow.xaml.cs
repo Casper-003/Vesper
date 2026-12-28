@@ -61,6 +61,7 @@ public sealed partial class MainWindow : Window
         EdgeScrollBinding.Bind(LibraryEmptyState);
         EdgeScrollBinding.Bind(FavoriteEmptyState);
         EdgeScrollBinding.Bind(QueueSongs);
+        EdgeScrollBinding.Bind(QueueEmpty);
         EdgeScrollBinding.Bind(HomeSections.QueueList);
         AppVersionText.Text = $"当前版本：{GetAppDisplayVersion()}";
         ReportBugLink.NavigateUri = BuildBugReportUri();

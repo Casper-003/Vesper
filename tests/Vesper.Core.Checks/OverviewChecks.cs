@@ -11,7 +11,7 @@ internal static class OverviewChecks
         check(sample.DurationText == "—" && sample.AlbumDisplay == "—", "缺失时长和专辑显示占位符");
         var changed = new HashSet<string?>();
         sample.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
-        foreach (var (seconds, display) in new[] { (-1d, "—"), (9.8, "0:09"), (3599d, "59:59"), (3600d, "1:00:00"), (90061d, "25:01:01") })
+        foreach (var (seconds, display) in new[] { (-1d, "—"), (double.NaN, "—"), (double.PositiveInfinity, "—"), (double.NegativeInfinity, "—"), (double.MaxValue, "—"), (9.8, "0:09"), (59.9, "0:59"), (3599d, "59:59"), (3600d, "1:00:00"), (90061d, "25:01:01") })
         {
             sample.ApplyDetails(new(Local: new(Album: "  专辑  ", DurationSeconds: seconds)));
             check(sample.DurationText == display && sample.AlbumDisplay == "专辑", $"列表时长和专辑格式化 {display}");

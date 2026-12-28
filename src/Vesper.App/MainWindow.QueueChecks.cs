@@ -191,6 +191,50 @@ public sealed partial class MainWindow
                     ResetQueueTitle(host); ResetQueueTitle(host); marqueeResets++;
                 }
                 if (activeRows == 0) failures.Add("No active queue row was checked.");
+                if (cycle == 0)
+                {
+                    var queueParent = (Grid)VisualTreeHelper.GetParent(QueueSongs);
+                    var queueRail = queueParent.Children.OfType<Grid>().FirstOrDefault(grid => ReferenceEquals(grid.Tag, QueueSongs) && Math.Abs(grid.Width - 16) < .1);
+                    var queueBar = queueRail?.Children.OfType<Microsoft.UI.Xaml.Controls.Primitives.ScrollBar>().FirstOrDefault();
+                    var queueViewer = FindChild<ScrollViewer>(QueueSongs);
+                    if (queueViewer is null || queueRail is null || queueBar is null)
+                    {
+                        failures.Add($"QueueSongs must bind a 16px EdgeScrollBinding rail after expanding (viewer={queueViewer is not null}, rail={queueRail is not null}, bar={queueBar is not null}).");
+                    }
+                    else
+                    {
+                        var addedIds = new List<string>();
+                        for (int extra = 0; queueViewer.ScrollableHeight <= 1 && extra < 16; extra++)
+                        {
+                            string extraId = $"queue-scroll-probe-{extra}";
+                            viewModel.Queue.Add(new(extraId, $"滚动检查 {extra}", [probe]));
+                            addedIds.Add(extraId);
+                            Root.UpdateLayout();
+                        }
+                        await Task.Delay(60); Root.UpdateLayout();
+                        double railRight = queueRail.TransformToVisual(queueParent).TransformPoint(new Point(queueRail.ActualWidth, 0)).X;
+                        if (queueViewer.ScrollableHeight <= 1 || queueRail.Visibility != Visibility.Visible
+                            || Math.Abs(railRight - queueParent.ActualWidth) > .5)
+                            failures.Add($"QueueSongs overflow rail must be visible and right-aligned (scrollable={queueViewer.ScrollableHeight:F1}, vis={queueRail.Visibility}, railRight={railRight:F1}/{queueParent.ActualWidth:F1}).");
+                        else
+                        {
+                            double scrollTarget = Math.Min(120, queueViewer.ScrollableHeight);
+                            queueViewer.ChangeView(null, scrollTarget, null, true);
+                            await Task.Delay(160); Root.UpdateLayout();
+                            if (Math.Abs(queueBar.Value - queueViewer.VerticalOffset) >= 1
+                                || queueBar.IndicatorMode != Microsoft.UI.Xaml.Controls.Primitives.ScrollingIndicatorMode.MouseIndicator)
+                                failures.Add($"QueueSongs edge scrollbar did not sync on scroll (offset={queueViewer.VerticalOffset:F1}, bar={queueBar.Value:F1}, indicator={queueBar.IndicatorMode}).");
+                            queueViewer.ChangeView(null, 0, null, true);
+                            await Task.Delay(40); Root.UpdateLayout();
+                        }
+                        foreach (string extraId in addedIds)
+                        {
+                            var match = viewModel.Queue.Pending.FirstOrDefault(item => item.SongId == extraId);
+                            if (match is not null) viewModel.Queue.RemovePending(match.Id);
+                        }
+                        await Task.Delay(40); Root.UpdateLayout();
+                    }
+                }
                 if (cycle < 3) dragPreviewChecks += await CheckQueueDragPreviewAsync(failures, cycle);
                 browserLayouts = 0;
                 OnQueueToggle(QueueOpenButton, new RoutedEventArgs()); transitions++;

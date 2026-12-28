@@ -36,7 +36,8 @@ public sealed partial class MainWindow
             LibrarySongs.IsHitTestVisible = false;
             await Task.Delay(350);
             Root.UpdateLayout();
-            ConfigureOverview(LibrarySongs);
+            if (!overviewScrollbars.ContainsKey(LibrarySongs))
+                failures.Add("Initial Library route must keep its overview scrollbar attached without manual ConfigureOverview.");
             await Task.Delay(80);
             var scroll = FindChild<ScrollViewer>(LibrarySongs) ?? throw new InvalidOperationException("List ScrollViewer was not created.");
             if (scroll.ViewportHeight <= 0 || LibrarySongs.ActualHeight <= 0)

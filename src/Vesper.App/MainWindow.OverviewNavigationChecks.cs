@@ -253,13 +253,18 @@ public sealed partial class MainWindow
                 {
                     Navigate(source); await Settle();
                     var list = ListFor(source)!;
-                    ConfigureOverview(list); await Settle(2);
+                    string mode = compact ? "deep" : "shallow";
+                    Check(overviewScrollbars.TryGetValue(list, out var attachedScroll),
+                        source + "/" + mode + ": normal navigation detached the overview scrollbar before scrolling.");
                     var viewer = FindChild<ScrollViewer>(list)!;
                     double target = compact ? 384 : 36;
                     viewer.ChangeView(null, Math.Min(viewer.ScrollableHeight, target), null, true);
                     await Settle(4);
                     double expectedOffset = viewer.VerticalOffset;
-                    string mode = compact ? "deep" : "shallow";
+                    if (attachedScroll is not null && viewer.ScrollableHeight > .5)
+                        Check(Math.Abs(attachedScroll.Bar.Value - viewer.VerticalOffset) < 1
+                            && attachedScroll.Bar.IndicatorMode == Microsoft.UI.Xaml.Controls.Primitives.ScrollingIndicatorMode.MouseIndicator,
+                            source + "/" + mode + ": overview scrollbar did not synchronize on scroll after normal navigation.");
                     var title = await Snapshot(source, source + "/" + mode + "/before", expectedOffset);
                     foreach (string destination in new[] { "曲库", "收藏", "首页", "创作", "设置", "搜索" }.Where(key => key != source))
                     {
@@ -313,7 +318,8 @@ public sealed partial class MainWindow
                 entityOverviews.Add(entity.SongList, entity);
                 var entityRows = Enumerable.Range(0, 96).Select(index => new EntitySongRow(
                     new LibrarySongItem(new Song($"{key}-{index:D3}", $"Entity navigation song {index:D3}", []))
-                        { MetadataLoaded = true }, isAlbum ? (index + 1).ToString("00") : "")).ToArray();
+                        { MetadataLoaded = true }, isAlbum ? ((index % 48) + 1).ToString("00") : "",
+                    isAlbum ? (index / 48) + 1 : null, isAlbum ? (index % 48) + 1 : null)).ToArray();
                 entity.Apply(isAlbum ? "隔离专辑长标题\n第二行导航恢复\n第三行裁切检查" : "隔离艺人长标题\n第二行导航恢复\n第三行裁切检查",
                     isAlbum ? "测试艺人 · 2026" : "", null, entityRows, []);
                 foreach (bool compact in new[] { true, false })
@@ -324,6 +330,23 @@ public sealed partial class MainWindow
                         ?? throw new InvalidOperationException("The isolated entity fixture has no native ScrollViewer.");
                     Check(entity.SongList.Items.Count == 96 && entity.HeroTitle.Text.Count(character => character == '\n') == 2,
                         key + ": synthetic rows or the three-line title were replaced by a catalog refresh.");
+                    if (isAlbum && !compact && entity.SongList.ContainerFromIndex(0) is ListViewItem firstItem
+                        && firstItem.ContentTemplateRoot is Grid itemRoot
+                        && itemRoot.FindName("EntitySongRowHost") is Grid rowHost
+                        && rowHost.FindName("EntitySongDivider") is Border rowDivider
+                        && rowHost.FindName("EntitySongHoverPill") is Border hoverPill
+                        && FindChild<SongRowSurface>(rowHost) is { } albumSurface)
+                    {
+                        var discBorder = itemRoot.Children.OfType<Border>().First();
+                        Check(discBorder.Visibility == Visibility.Visible
+                            && !ReferenceEquals(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(discBorder), rowHost)
+                            && Grid.GetRow(discBorder) == 0 && Grid.GetRow(rowHost) == 1
+                            && FindChild<Microsoft.UI.Xaml.Controls.Primitives.ListViewItemPresenter>(firstItem) is null
+                            && Math.Abs(rowDivider.ActualWidth - rowHost.ActualWidth) <= .5
+                            && Math.Abs(hoverPill.ActualWidth - rowHost.ActualWidth) <= .5
+                            && albumSurface.BorderThickness.Bottom == 0,
+                            key + ": multi-disc heading must sit outside the hover pill and row divider must span full width under #.");
+                    }
                     double target = compact ? parts.HeroLayer.Height - 48 + 96 : (parts.HeroLayer.Height - 48) * .45;
                     viewer.ChangeView(null, Math.Min(viewer.ScrollableHeight, target), null, true);
                     await Settle(4);
