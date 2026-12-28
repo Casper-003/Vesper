@@ -342,10 +342,20 @@ public sealed partial class MainWindow
                             && !ReferenceEquals(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(discBorder), rowHost)
                             && Grid.GetRow(discBorder) == 0 && Grid.GetRow(rowHost) == 1
                             && FindChild<Microsoft.UI.Xaml.Controls.Primitives.ListViewItemPresenter>(firstItem) is null
+                            && FindChild<ContentPresenter>(firstItem)?.CornerRadius.TopLeft == 8
                             && Math.Abs(rowDivider.ActualWidth - rowHost.ActualWidth) <= .5
                             && Math.Abs(hoverPill.ActualWidth - rowHost.ActualWidth) <= .5
                             && albumSurface.BorderThickness.Bottom == 0,
                             key + ": multi-disc heading must sit outside the hover pill and row divider must span full width under #.");
+                        if (rowHost.FindName("EntitySongPressPill") is Border pressPill)
+                        {
+                            hoverPill.Opacity = 1;
+                            pressPill.Opacity = 1;
+                            Navigate("设置"); await Settle(4);
+                            Navigate(key); await Settle();
+                            Check(hoverPill.Opacity == 0 && pressPill.Opacity == 0,
+                                key + ": unloading cached entity rows must clear hover and press highlights.");
+                        }
                     }
                     double target = compact ? parts.HeroLayer.Height - 48 + 96 : (parts.HeroLayer.Height - 48) * .45;
                     viewer.ChangeView(null, Math.Min(viewer.ScrollableHeight, target), null, true);

@@ -16,6 +16,7 @@
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListViewItem">
         <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
             ContentTransitions="{TemplateBinding ContentTransitions}"
+            CornerRadius="8" Control.IsTemplateFocusTarget="True"
             HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
             VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
             Margin="{TemplateBinding Padding}"/>
@@ -53,7 +54,8 @@
                 PointerEntered="OnEntitySongRowEntered" PointerExited="OnEntitySongRowExited"
                 PointerPressed="OnEntitySongRowPressed" PointerReleased="OnEntitySongRowReleased"
                 PointerCanceled="OnEntitySongRowExited" PointerCaptureLost="OnEntitySongRowExited"
-                DataContextChanged="OnEntitySongRowDataContextChanged">
+                DataContextChanged="OnEntitySongRowDataContextChanged"
+                Unloaded="OnEntitySongRowUnloaded">
               <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
               <Border x:Name="EntitySongHoverPill" Grid.ColumnSpan="2" CornerRadius="8"
                   Background="{ThemeResource SubtleFillColorSecondaryBrush}" Opacity="0" IsHitTestVisible="False"/>
