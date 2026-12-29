@@ -56,31 +56,31 @@ public partial class App : Application
     }
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        if (Environment.GetEnvironmentVariable("VESPER_MONITORING_INIT_CHECK_PATH") is { Length: > 0 } initializationReport)
+        if (Program.GetNonEmptyEnv("VESPER_MONITORING_INIT_CHECK_PATH") is { } initializationReport)
         {
             window = new MonitoringCheckWindow(initializationReport, initialize: true);
             window.Activate();
             return;
         }
-        if (Environment.GetEnvironmentVariable("VESPER_MONITORING_CHECK_PATH") is { Length: > 0 } monitoringReport)
+        if (Program.GetNonEmptyEnv("VESPER_MONITORING_CHECK_PATH") is { } monitoringReport)
         {
             window = new MonitoringCheckWindow(monitoringReport);
             window.Activate();
             return;
         }
-        if (Environment.GetEnvironmentVariable("VESPER_SINGING_CHECK_PATH") is { Length: > 0 } singingReport)
+        if (Program.GetNonEmptyEnv("VESPER_SINGING_CHECK_PATH") is { } singingReport)
         {
             window = new SingingCheckWindow(singingReport);
             window.Activate();
             return;
         }
-        if (Environment.GetEnvironmentVariable("VESPER_PREVIEW_CHECK_PATH") is { Length: > 0 } previewReport)
+        if (Program.GetNonEmptyEnv("VESPER_PREVIEW_CHECK_PATH") is { } previewReport)
         {
             window = new PreviewCheckWindow(previewReport);
             window.Activate();
             return;
         }
-        if (Environment.GetEnvironmentVariable("VESPER_PLAYBACK_CHECK_PATH") is { Length: > 0 } report)
+        if (Program.GetNonEmptyEnv("VESPER_PLAYBACK_CHECK_PATH") is { } report)
         {
             window = new PlaybackCheckWindow(report);
             window.Activate();

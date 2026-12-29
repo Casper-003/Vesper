@@ -17,7 +17,7 @@ public sealed partial class MainWindow
 {
     private async Task<object> CheckNavigationInteractionsAsync(List<string> failures)
     {
-        if (Environment.GetEnvironmentVariable("VESPER_NAVIGATION_CHECK_PATH") is not { Length: > 0 }
+        if (!Program.HasEnv("VESPER_NAVIGATION_CHECK_PATH")
             || viewModel.Library.Songs.Count != 0)
             throw new InvalidOperationException("Navigation interactions require the fresh isolated navigation runner.");
         int checks = 0, captures = 0, observedDirections = 0;

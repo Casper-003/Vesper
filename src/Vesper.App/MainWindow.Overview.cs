@@ -50,8 +50,8 @@ public sealed partial class MainWindow
     }
 
     private static bool SkipAutoRowArtworkChecks() =>
-        Environment.GetEnvironmentVariable("VESPER_RUNTIME_CHECK_PATH") is { Length: > 0 }
-        || Environment.GetEnvironmentVariable("VESPER_SEARCH_CHECK_PATH") is { Length: > 0 };
+        Program.HasEnv("VESPER_RUNTIME_CHECK_PATH")
+        || Program.HasEnv("VESPER_SEARCH_CHECK_PATH");
 
     private ListView? ActiveOverviewSongList()
     {

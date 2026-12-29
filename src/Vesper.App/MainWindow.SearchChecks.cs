@@ -16,14 +16,13 @@ public sealed partial class MainWindow
     // user's library, including when initialization fails before its first query.
     private static string? SearchCheckStorePath()
     {
-        string? report = Environment.GetEnvironmentVariable("VESPER_SEARCH_CHECK_PATH")
-            ?? Environment.GetEnvironmentVariable("VESPER_NAVIGATION_CHECK_PATH")
-            ?? Environment.GetEnvironmentVariable("VESPER_ARTWORK_CHECK_PATH")
-            ?? Environment.GetEnvironmentVariable("VESPER_PAGE_CHECK_PATH")
-            ?? Environment.GetEnvironmentVariable("VESPER_COLOR_CHECK_PATH");
+        string? report = Program.FirstNonEmptyEnv(
+            "VESPER_SEARCH_CHECK_PATH",
+            "VESPER_NAVIGATION_CHECK_PATH",
+            "VESPER_ARTWORK_CHECK_PATH",
+            "VESPER_PAGE_CHECK_PATH",
+            "VESPER_COLOR_CHECK_PATH");
         if (report is null) return null;
-        if (string.IsNullOrWhiteSpace(report))
-            throw new InvalidOperationException("VESPER_SEARCH_CHECK_PATH requires a report filename.");
         string directory = Path.GetDirectoryName(Path.GetFullPath(report))!;
         return Path.Combine(directory, $"search-runtime-isolated-{Environment.ProcessId}", "library.json");
     }

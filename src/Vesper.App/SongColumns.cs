@@ -173,7 +173,7 @@ internal sealed class SongColumns
             HorizontalAlignment = HorizontalAlignment.Right;
             Margin = new Thickness(0, 0, -5, 0);
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            guide.Background = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+            guide.Style = (Style)Application.Current.Resources["SongColumnGuideStyle"];
             Children.Add(guide);
             ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
             PointerEntered += (_, _) => guide.Opacity = 1;

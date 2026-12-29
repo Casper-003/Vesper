@@ -12,7 +12,7 @@ public sealed partial class MainWindow
 {
     private async Task<object> CheckOverviewBackgroundAsync(List<string> failures)
     {
-        if (Environment.GetEnvironmentVariable("VESPER_RUNTIME_CHECK_PATH") is not { Length: > 0 })
+        if (!Program.HasEnv("VESPER_RUNTIME_CHECK_PATH"))
             throw new InvalidOperationException("Background checks require isolated runtime mode.");
         var originalRows = viewModel.Results.ToArray();
         var samples = new List<object>();

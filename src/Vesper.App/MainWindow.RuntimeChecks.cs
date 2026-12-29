@@ -16,8 +16,8 @@ public sealed partial class MainWindow
     // Isolated control regression mode. It never initializes the user's library or opens media.
     private async Task RunOverviewRuntimeChecksAsync()
     {
-        string? outputPath = Environment.GetEnvironmentVariable("VESPER_RUNTIME_CHECK_PATH");
-        if (string.IsNullOrWhiteSpace(outputPath)) return;
+        string? outputPath = Program.GetNonEmptyEnv("VESPER_RUNTIME_CHECK_PATH");
+        if (outputPath is null) return;
         bool previousCanSave = canSave;
         canSave = false;
         var clock = Stopwatch.StartNew();

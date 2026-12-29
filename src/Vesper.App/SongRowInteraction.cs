@@ -47,6 +47,7 @@ public sealed partial class SongRowSurface
         cells ??= Children.OfType<TextBlock>().Where(cell => GetColumn(cell) is >= 3 and <= 5).ToArray();
         item.PointerEntered += Enter;
         item.PointerExited += Exit;
+        item.PointerCanceled += Exit;
         ActualThemeChanged += ThemeChanged;
         item.GotFocus += FocusIn;
         item.LostFocus += FocusOut;
@@ -76,6 +77,7 @@ public sealed partial class SongRowSurface
         if (Container is not { } item) return;
         item.PointerEntered -= Enter;
         item.PointerExited -= Exit;
+        item.PointerCanceled -= Exit;
         ActualThemeChanged -= ThemeChanged;
         item.GotFocus -= FocusIn;
         item.LostFocus -= FocusOut;
@@ -132,6 +134,7 @@ public sealed partial class SongRowSurface
             cell.Inlines.Clear();
             cell.PointerMoved -= LinkHover;
             cell.PointerExited -= LinkExit;
+            cell.PointerCanceled -= LinkExit;
             string role = GetColumn(cell) switch { 3 => "performer", 4 => "album", _ => "composer" };
             if (current is { } song)
             {
@@ -144,6 +147,7 @@ public sealed partial class SongRowSurface
             {
                 cell.PointerMoved += LinkHover;
                 cell.PointerExited += LinkExit;
+                cell.PointerCanceled += LinkExit;
             }
 
             void Add(string name, MusicArtistCredit? credit)

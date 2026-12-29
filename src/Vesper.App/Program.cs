@@ -22,15 +22,32 @@ public static class Program
         "VESPER_SINGING_CHECK_PATH",
         "VESPER_PREVIEW_CHECK_PATH",
         "VESPER_PLAYBACK_CHECK_PATH",
-        "VESPER_MONITORING_CHECK_PATH"
+        "VESPER_MONITORING_CHECK_PATH",
+        "VESPER_MONITORING_INIT_CHECK_PATH"
     ];
 
     private static readonly Lock activationLock = new();
     private static Action? activationHandler;
     private static bool pendingActivation;
 
-    internal static bool IsIsolatedCheckProcess() =>
-        IsolatedCheckEnvVars.Any(name => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name)));
+    internal static string? GetNonEmptyEnv(string name)
+    {
+        string? value = Environment.GetEnvironmentVariable(name);
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
+    internal static string? FirstNonEmptyEnv(params string[] names)
+    {
+        foreach (string name in names)
+        {
+            if (GetNonEmptyEnv(name) is { } value) return value;
+        }
+        return null;
+    }
+
+    internal static bool HasEnv(string name) => GetNonEmptyEnv(name) is not null;
+
+    internal static bool IsIsolatedCheckProcess() => IsolatedCheckEnvVars.Any(HasEnv);
 
     internal static void RegisterSingleInstanceActivationHandler(Action? handler)
     {

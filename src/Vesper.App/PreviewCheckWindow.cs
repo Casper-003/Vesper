@@ -46,7 +46,7 @@ internal sealed class PreviewCheckWindow : Window
         try
         {
             Check(!session.BackgroundRetentionEnabled, "默认仅前台详情预览，后台留存入口预留且默认关闭");
-            string path = Environment.GetEnvironmentVariable("VESPER_PLAYBACK_CHECK_MEDIA") ?? throw new InvalidOperationException("Missing fixture");
+            string path = Program.GetNonEmptyEnv("VESPER_PLAYBACK_CHECK_MEDIA") ?? throw new InvalidOperationException("Missing fixture");
             await session.StartAsync("one", "详情预览测试", "合成媒体", null, path);
             await Until(() => session.Playback.Position.TotalMilliseconds > 250);
             Check(session.Error.Length == 0 && session.Playback.VideoWidth > 0, "真实本地 MV 前台预览播放");

@@ -9,8 +9,8 @@ namespace Vesper.App;
 
 public sealed partial class MainWindow
 {
-    private const nuint Win10MainSubclassId = 2u;
-    private const nuint Win10BridgeSubclassId = 3u;
+    private const nuint ChromeMainSubclassId = 2u;
+    private const nuint ChromeBridgeSubclassId = 3u;
     private const string DesktopChildSiteBridgeClass = "Microsoft.UI.Content.DesktopChildSiteBridge";
 
     private const uint WmSize = 0x0005;
@@ -27,16 +27,19 @@ public sealed partial class MainWindow
     private const uint SwpNoOwnerZOrder = 0x0200;
     private const uint PwRenderFullContent = 2u;
 
-    private static readonly bool IsWindows10ChromeFixNeeded = !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
+    // WinUI 3 with ExtendsContentIntoTitleBar shifts DesktopChildSiteBridge down by 1 physical px
+    // in non-maximized windowed and fullscreen modes on both Windows 10 and Windows 11 (e.g. build 26300),
+    // exposing row y=0 of the white Win32 host background (including a 1px white line in fullscreen singing).
+    private const bool WindowChromeBridgeFixEnabled = true;
 
-    private nint win10MainHwnd;
-    private nint win10BridgeHwnd;
-    private SubclassProc? win10MainSubclassProc;
-    private SubclassProc? win10BridgeSubclassProc;
-    private bool win10MainSubclassed;
-    private bool win10BridgeSubclassed;
-    private bool win10ChromeInitialized;
-    private bool win10SyncingBridge;
+    private nint chromeMainHwnd;
+    private nint chromeBridgeHwnd;
+    private SubclassProc? chromeMainSubclassProc;
+    private SubclassProc? chromeBridgeSubclassProc;
+    private bool chromeMainSubclassed;
+    private bool chromeBridgeSubclassed;
+    private bool windowChromeInitialized;
+    private bool syncingChromeBridge;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Win32Rect
@@ -61,75 +64,75 @@ public sealed partial class MainWindow
 
     private delegate bool EnumChildProc(nint hwnd, nint lParam);
 
-    private void InitializeWin10WindowChrome()
+    private void InitializeWindowChromeBridge()
     {
-        if (!IsWindows10ChromeFixNeeded || win10ChromeInitialized) return;
-        win10MainHwnd = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
-        if (win10MainHwnd == 0) return;
+        if (!WindowChromeBridgeFixEnabled || windowChromeInitialized) return;
+        chromeMainHwnd = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
+        if (chromeMainHwnd == 0) return;
 
-        win10MainSubclassProc = OnWin10MainMessage;
-        win10MainSubclassed = SetWindowSubclass(win10MainHwnd, win10MainSubclassProc, Win10MainSubclassId, 0);
-        AppWindow.Changed += OnWin10AppWindowChanged;
-        win10ChromeInitialized = true;
-        SyncWin10BridgeBounds();
+        chromeMainSubclassProc = OnChromeMainMessage;
+        chromeMainSubclassed = SetWindowSubclass(chromeMainHwnd, chromeMainSubclassProc, ChromeMainSubclassId, 0);
+        AppWindow.Changed += OnChromeAppWindowChanged;
+        windowChromeInitialized = true;
+        SyncWindowChromeBridgeBounds();
     }
 
-    private void DisposeWin10WindowChrome()
+    private void DisposeWindowChromeBridge()
     {
-        if (win10ChromeInitialized)
+        if (windowChromeInitialized)
         {
-            AppWindow.Changed -= OnWin10AppWindowChanged;
-            win10ChromeInitialized = false;
+            AppWindow.Changed -= OnChromeAppWindowChanged;
+            windowChromeInitialized = false;
         }
-        if (win10BridgeSubclassed && win10BridgeHwnd != 0 && IsWindow(win10BridgeHwnd) && win10BridgeSubclassProc is not null)
-            RemoveWindowSubclass(win10BridgeHwnd, win10BridgeSubclassProc, Win10BridgeSubclassId);
-        if (win10MainSubclassed && win10MainHwnd != 0 && IsWindow(win10MainHwnd) && win10MainSubclassProc is not null)
-            RemoveWindowSubclass(win10MainHwnd, win10MainSubclassProc, Win10MainSubclassId);
+        if (chromeBridgeSubclassed && chromeBridgeHwnd != 0 && IsWindow(chromeBridgeHwnd) && chromeBridgeSubclassProc is not null)
+            RemoveWindowSubclass(chromeBridgeHwnd, chromeBridgeSubclassProc, ChromeBridgeSubclassId);
+        if (chromeMainSubclassed && chromeMainHwnd != 0 && IsWindow(chromeMainHwnd) && chromeMainSubclassProc is not null)
+            RemoveWindowSubclass(chromeMainHwnd, chromeMainSubclassProc, ChromeMainSubclassId);
 
-        win10BridgeSubclassed = false;
-        win10MainSubclassed = false;
-        win10BridgeHwnd = 0;
-        win10MainHwnd = 0;
-        win10BridgeSubclassProc = null;
-        win10MainSubclassProc = null;
+        chromeBridgeSubclassed = false;
+        chromeMainSubclassed = false;
+        chromeBridgeHwnd = 0;
+        chromeMainHwnd = 0;
+        chromeBridgeSubclassProc = null;
+        chromeMainSubclassProc = null;
     }
 
-    private void OnWin10AppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    private void OnChromeAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
-        if (closed || !IsWindows10ChromeFixNeeded) return;
+        if (closed || !WindowChromeBridgeFixEnabled) return;
         if (args.DidSizeChange || args.DidPositionChange || args.DidPresenterChange)
-            SyncWin10BridgeBounds();
+            SyncWindowChromeBridgeBounds();
     }
 
-    private void EnsureWin10BridgeSubclassed()
+    private void EnsureChromeBridgeSubclassed()
     {
-        if (!IsWindows10ChromeFixNeeded || win10MainHwnd == 0 || !IsWindow(win10MainHwnd)) return;
-        if (win10BridgeHwnd != 0 && IsWindow(win10BridgeHwnd)) return;
+        if (!WindowChromeBridgeFixEnabled || chromeMainHwnd == 0 || !IsWindow(chromeMainHwnd)) return;
+        if (chromeBridgeHwnd != 0 && IsWindow(chromeBridgeHwnd)) return;
 
-        win10BridgeSubclassed = false;
-        win10BridgeHwnd = FindWindowExW(win10MainHwnd, 0, DesktopChildSiteBridgeClass, null);
-        if (win10BridgeHwnd == 0) return;
+        chromeBridgeSubclassed = false;
+        chromeBridgeHwnd = FindWindowExW(chromeMainHwnd, 0, DesktopChildSiteBridgeClass, null);
+        if (chromeBridgeHwnd == 0) return;
 
-        win10BridgeSubclassProc ??= OnWin10BridgeMessage;
-        win10BridgeSubclassed = SetWindowSubclass(win10BridgeHwnd, win10BridgeSubclassProc, Win10BridgeSubclassId, 0);
+        chromeBridgeSubclassProc ??= OnChromeBridgeMessage;
+        chromeBridgeSubclassed = SetWindowSubclass(chromeBridgeHwnd, chromeBridgeSubclassProc, ChromeBridgeSubclassId, 0);
     }
 
     /// <summary>
-    /// On Windows 10 with ExtendsContentIntoTitleBar, WinUI shifts DesktopChildSiteBridge down by 1 px,
-    /// exposing row y=0 of the Win32 host window background (white) in windowed and fullscreen modes.
+    /// With ExtendsContentIntoTitleBar, WinUI shifts DesktopChildSiteBridge down by 1 px on Windows 10
+    /// and Windows 11 (e.g. build 26300), exposing row y=0 of the white Win32 host background in windowed and fullscreen modes.
     /// </summary>
-    private void SyncWin10BridgeBounds()
+    private void SyncWindowChromeBridgeBounds()
     {
-        if (closed || !IsWindows10ChromeFixNeeded || win10SyncingBridge) return;
-        if (win10MainHwnd == 0 || !IsWindow(win10MainHwnd)) return;
+        if (closed || !WindowChromeBridgeFixEnabled || syncingChromeBridge) return;
+        if (chromeMainHwnd == 0 || !IsWindow(chromeMainHwnd)) return;
 
-        EnsureWin10BridgeSubclassed();
-        if (win10BridgeHwnd == 0 || !IsWindow(win10BridgeHwnd)) return;
-        if (!GetClientRect(win10MainHwnd, out Win32Rect client) || client.Right <= 0 || client.Bottom <= 0) return;
-        if (!GetWindowRect(win10BridgeHwnd, out Win32Rect bridgeRect)) return;
+        EnsureChromeBridgeSubclassed();
+        if (chromeBridgeHwnd == 0 || !IsWindow(chromeBridgeHwnd)) return;
+        if (!GetClientRect(chromeMainHwnd, out Win32Rect client) || client.Right <= 0 || client.Bottom <= 0) return;
+        if (!GetWindowRect(chromeBridgeHwnd, out Win32Rect bridgeRect)) return;
 
         Win32Point origin = default;
-        if (!ClientToScreen(win10MainHwnd, ref origin)) return;
+        if (!ClientToScreen(chromeMainHwnd, ref origin)) return;
 
         int bridgeWidth = bridgeRect.Right - bridgeRect.Left;
         int bridgeHeight = bridgeRect.Bottom - bridgeRect.Top;
@@ -139,50 +142,50 @@ public sealed partial class MainWindow
             && bridgeHeight == client.Bottom)
             return;
 
-        win10SyncingBridge = true;
+        syncingChromeBridge = true;
         try
         {
-            SetWindowPos(win10BridgeHwnd, 0, 0, 0, client.Right, client.Bottom,
+            SetWindowPos(chromeBridgeHwnd, 0, 0, 0, client.Right, client.Bottom,
                 SwpNoZOrder | SwpNoActivate | SwpNoOwnerZOrder);
         }
         finally
         {
-            win10SyncingBridge = false;
+            syncingChromeBridge = false;
         }
     }
 
-    private nint OnWin10MainMessage(nint hwnd, uint uMsg, nuint wParam, nint lParam, nuint uIdSubclass, nuint dwRefData)
+    private nint OnChromeMainMessage(nint hwnd, uint uMsg, nuint wParam, nint lParam, nuint uIdSubclass, nuint dwRefData)
     {
         if (uMsg == WmNcDestroy)
         {
-            if (win10MainSubclassed && win10MainSubclassProc is not null)
-                RemoveWindowSubclass(hwnd, win10MainSubclassProc, Win10MainSubclassId);
-            win10MainSubclassed = false;
-            win10MainHwnd = 0;
+            if (chromeMainSubclassed && chromeMainSubclassProc is not null)
+                RemoveWindowSubclass(hwnd, chromeMainSubclassProc, ChromeMainSubclassId);
+            chromeMainSubclassed = false;
+            chromeMainHwnd = 0;
             return DefSubclassProc(hwnd, uMsg, wParam, lParam);
         }
 
         nint result = DefSubclassProc(hwnd, uMsg, wParam, lParam);
         if (!closed && uMsg is WmSize or WmWindowPosChanged or WmDpiChanged or WmParentNotify)
-            SyncWin10BridgeBounds();
+            SyncWindowChromeBridgeBounds();
         return result;
     }
 
-    private nint OnWin10BridgeMessage(nint hwnd, uint uMsg, nuint wParam, nint lParam, nuint uIdSubclass, nuint dwRefData)
+    private nint OnChromeBridgeMessage(nint hwnd, uint uMsg, nuint wParam, nint lParam, nuint uIdSubclass, nuint dwRefData)
     {
         if (uMsg == WmNcDestroy)
         {
-            if (win10BridgeSubclassed && win10BridgeSubclassProc is not null)
-                RemoveWindowSubclass(hwnd, win10BridgeSubclassProc, Win10BridgeSubclassId);
-            win10BridgeSubclassed = false;
-            win10BridgeHwnd = 0;
+            if (chromeBridgeSubclassed && chromeBridgeSubclassProc is not null)
+                RemoveWindowSubclass(hwnd, chromeBridgeSubclassProc, ChromeBridgeSubclassId);
+            chromeBridgeSubclassed = false;
+            chromeBridgeHwnd = 0;
             return DefSubclassProc(hwnd, uMsg, wParam, lParam);
         }
 
-        if (!closed && uMsg == WmWindowPosChanging && lParam != 0 && win10MainHwnd != 0 && IsWindow(win10MainHwnd))
+        if (!closed && uMsg == WmWindowPosChanging && lParam != 0 && chromeMainHwnd != 0 && IsWindow(chromeMainHwnd))
         {
             var pos = Marshal.PtrToStructure<Win32WindowPos>(lParam);
-            if (GetClientRect(win10MainHwnd, out Win32Rect client) && client.Right > 0 && client.Bottom > 0)
+            if (GetClientRect(chromeMainHwnd, out Win32Rect client) && client.Right > 0 && client.Bottom > 0)
             {
                 bool shiftedTop = (pos.flags & SwpNoMove) == 0 && pos.y > 0 && pos.y <= 4;
                 bool clippedHeight = (pos.flags & SwpNoSize) == 0 && pos.cy > 0 && pos.cy < client.Bottom && client.Bottom - pos.cy <= 4;
@@ -231,7 +234,7 @@ public sealed partial class MainWindow
 
     private ChromeStateSnapshot CaptureChromeState(string stage, params int[] sampleClientYs)
     {
-        nint hwnd = win10MainHwnd != 0 ? win10MainHwnd : Win32Interop.GetWindowFromWindowId(AppWindow.Id);
+        nint hwnd = chromeMainHwnd != 0 ? chromeMainHwnd : Win32Interop.GetWindowFromWindowId(AppWindow.Id);
         Win32Rect winRect = default;
         Win32Rect client = default;
         Win32Point origin = default;
@@ -364,7 +367,7 @@ public sealed partial class MainWindow
             nint hwnd = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
             if (hwnd != 0) SetForegroundWindow(hwnd);
             await Task.Delay(450);
-            SyncWin10BridgeBounds();
+            SyncWindowChromeBridgeBounds();
 
             GetClientRect(hwnd, out Win32Rect normClient);
             var normal = CaptureChromeState("Normal", 0, 1, 2, normClient.Bottom - 2, normClient.Bottom - 1);
@@ -532,7 +535,7 @@ public sealed partial class MainWindow
                 {
                     Passed = failures.Count == 0,
                     OsBuild = Environment.OSVersion.Version.ToString(),
-                    IsWindows10ChromeFixNeeded,
+                    WindowChromeBridgeFixEnabled,
                     CheckCount = checks.Count,
                     Checks = checks,
                     Failures = failures,

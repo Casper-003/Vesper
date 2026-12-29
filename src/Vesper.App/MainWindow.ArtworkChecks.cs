@@ -135,7 +135,7 @@ public sealed partial class MainWindow
 
         try
         {
-            if (storePath is null || Environment.GetEnvironmentVariable("VESPER_ARTWORK_CHECK_PATH") is not { Length: > 0 })
+            if (storePath is null || !Program.HasEnv("VESPER_ARTWORK_CHECK_PATH"))
                 throw new InvalidOperationException("Artwork checks require their isolated store and report environment.");
             var green = new Uri("https://cdn-images.dzcdn.net/vesper-artwork-check-green.png");
             var blue = new Uri("https://cdn-images.dzcdn.net/vesper-artwork-check-blue.png");

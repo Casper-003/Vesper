@@ -135,8 +135,9 @@ public sealed partial class MainViewModel
                 {
                     int index = combined.FindIndex(old => old.Role == credit.Role && (
                         (old.ExternalIds ?? []).Intersect(credit.ExternalIds ?? []).Any()
-                        || old.Name == credit.Name && !(old.ExternalIds ?? []).Any(prior => (credit.ExternalIds ?? []).Any(next =>
-                            prior.Provider == next.Provider && prior.Kind == next.Kind && prior.Value != next.Value))));
+                        || string.Equals(old.Name.Trim(), credit.Name.Trim(), StringComparison.OrdinalIgnoreCase)
+                            && !(old.ExternalIds ?? []).Any(prior => (credit.ExternalIds ?? []).Any(next =>
+                                prior.Provider == next.Provider && prior.Kind == next.Kind && prior.Value != next.Value))));
                     if (index < 0) combined.Add(credit);
                     else
                     {

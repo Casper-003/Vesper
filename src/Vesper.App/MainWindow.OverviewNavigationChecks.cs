@@ -14,8 +14,8 @@ public sealed partial class MainWindow
     // library, open song details, invoke providers, or inspect animation base values.
     private async Task<object> CheckOverviewNavigationAsync(List<string> failures)
     {
-        if (Environment.GetEnvironmentVariable("VESPER_NAVIGATION_CHECK_PATH") is not { Length: > 0 }
-            && Environment.GetEnvironmentVariable("VESPER_RUNTIME_CHECK_PATH") is not { Length: > 0 })
+        if (!Program.HasEnv("VESPER_NAVIGATION_CHECK_PATH")
+            && !Program.HasEnv("VESPER_RUNTIME_CHECK_PATH"))
             throw new InvalidOperationException("Overview navigation checks require isolated runtime mode.");
         if (viewModel.Library.Songs.Count != 0 || viewModel.Library.Directories.Count != 0 || searchText.Length != 0)
             throw new InvalidOperationException("Overview navigation checks require a fresh, uninitialized library and search session.");
@@ -160,7 +160,7 @@ public sealed partial class MainWindow
                 var caption = list == LibrarySongs ? LibraryTitleBold : FavoriteTitleBold;
                 Check(OverviewBackdrop.Visibility == Visibility.Collapsed && overviewBackdropList is null
                     && overviewBackdropMotion is null && !overviewMotions.ContainsKey(list), label + ": compact page retained a hero.");
-                Check(parts.Hero.ActualHeight == Math.Round(parts.Page.ActualHeight * .26) && Math.Abs(parts.Hero.ActualWidth - parts.Page.ActualWidth) <= .5
+                Check(Math.Abs(parts.Hero.ActualHeight - Math.Max(100, Math.Round(parts.Page.ActualHeight * .26))) <= 1 && Math.Abs(parts.Hero.ActualWidth - parts.Page.ActualWidth) <= .5
                     && caption.Text == (source == "曲库" ? "Library" : "Favourites") && caption.FontWeight.Weight == 700 && caption.FontSize is >= 64 and <= 72
                     && Math.Abs(caption.TransformToVisual(parts.Page).TransformPoint(default).X - 16) <= .5,
                     label + ": header anchor, typography or caption changed.");

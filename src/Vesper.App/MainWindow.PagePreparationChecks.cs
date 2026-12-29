@@ -72,7 +72,7 @@ public sealed partial class MainWindow
         ContentFrame.Navigated += OnPreparedNavigation;
         try
         {
-            if (storePath is null || Environment.GetEnvironmentVariable("VESPER_PAGE_CHECK_PATH") is not { Length: > 0 })
+            if (storePath is null || !Program.HasEnv("VESPER_PAGE_CHECK_PATH"))
                 throw new InvalidOperationException("Page checks require an isolated store and their report environment.");
             var cover = new Uri("https://cdn-images.dzcdn.net/vesper-page-check-cover.png");
             var alternative = new Uri("https://cdn-images.dzcdn.net/vesper-page-check-alternative.png");

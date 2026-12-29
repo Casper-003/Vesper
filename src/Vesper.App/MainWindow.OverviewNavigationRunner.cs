@@ -9,7 +9,7 @@ public sealed partial class MainWindow
         canSave = false;
         var failures = new List<string>();
         object? result = null, interactions = null;
-        bool interactionsOnly = Environment.GetEnvironmentVariable("VESPER_NAVIGATION_CHECK_SCOPE") == "interactions";
+        bool interactionsOnly = string.Equals(Program.GetNonEmptyEnv("VESPER_NAVIGATION_CHECK_SCOPE"), "interactions", StringComparison.OrdinalIgnoreCase);
         if (!interactionsOnly)
         {
             try { result = await CheckOverviewNavigationAsync(failures); }

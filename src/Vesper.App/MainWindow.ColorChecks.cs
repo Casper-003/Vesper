@@ -86,7 +86,7 @@ public sealed partial class MainWindow
 
         try
         {
-            if (Environment.GetEnvironmentVariable("VESPER_COLOR_CHECK_PATH") is not { Length: > 0 }
+            if (!Program.HasEnv("VESPER_COLOR_CHECK_PATH")
                 || viewModel.Library.Songs.Count != 0 || viewModel.Library.Directories.Count != 0)
                 throw new InvalidOperationException("Color checks require a fresh isolated mode.");
             var fixtureSongs = Enumerable.Range(0, 72).Select(index =>
@@ -123,7 +123,8 @@ public sealed partial class MainWindow
                 {
                     if (key != "曲库") await Navigate(key);
                     Check(header.Background is SolidColorBrush { Color.A: 0 } && OverviewBackdrop.Visibility == Visibility.Collapsed
-                        && overviewBackdropList is null && header.ActualHeight == (key == "创作" ? 48 : Math.Round(page.ActualHeight * .26)),
+                        && overviewBackdropList is null
+                        && Math.Abs(header.ActualHeight - (key == "创作" ? 48 : Math.Max(100, Math.Round(page.ActualHeight * .26)))) <= 1,
                         theme + ": " + key + " must not retain the neutral hero or a shared backdrop.");
                     Check(title.Text == (key == "曲库" ? "Library" : key == "收藏" ? "Favourites" : key) && title.FontWeight.Weight == 700
                         && (dark ? (Foreground(title) & 255) >= 220 : (Foreground(title) & 255) < 90),

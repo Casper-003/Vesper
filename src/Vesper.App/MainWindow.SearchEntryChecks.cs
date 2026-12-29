@@ -14,7 +14,7 @@ public sealed partial class MainWindow
 {
     private async Task<object> CheckSearchEntryAsync(List<string> failures)
     {
-        if (Environment.GetEnvironmentVariable("VESPER_RUNTIME_CHECK_PATH") is not { Length: > 0 } || canSave)
+        if (!Program.HasEnv("VESPER_RUNTIME_CHECK_PATH") || canSave)
             throw new InvalidOperationException("Search-entry checks require isolated runtime mode with preference writes disabled.");
         bool originalOpen = Navigation.IsPaneOpen;
         string originalText = GlobalSearchBox.Text;

@@ -43,7 +43,7 @@ public sealed partial class MainWindow : Window
         ShellPreferences preferences = new();
         try
         {
-            if (IsIsolatedUiCheck() || Environment.GetEnvironmentVariable("VESPER_PAGE_CHECK_PATH") is { Length: > 0 }) canSave = false;
+            if (IsIsolatedUiCheck() || Program.HasEnv("VESPER_PAGE_CHECK_PATH")) canSave = false;
             else if (File.Exists(preferencesPath))
                 preferences = JsonSerializer.Deserialize<ShellPreferences>(File.ReadAllText(preferencesPath)) ?? new();
         }
@@ -65,7 +65,7 @@ public sealed partial class MainWindow : Window
         EdgeScrollBinding.Bind(HomeSections.QueueList);
         AppVersionText.Text = $"当前版本：{GetAppDisplayVersion()}";
         ReportBugLink.NavigateUri = BuildBugReportUri();
-        if (Environment.GetEnvironmentVariable("VESPER_PERF_TRACE_PATH") is { Length: > 0 } tracePath)
+        if (Program.GetNonEmptyEnv("VESPER_PERF_TRACE_PATH") is { } tracePath)
             responsivenessTrace = new(DispatcherQueue, tracePath, GetOverviewDiagnostics);
         PageArea.DataContext = viewModel;
         InitializeColumns(preferences);
@@ -90,7 +90,7 @@ public sealed partial class MainWindow : Window
         SetTitleBar(AppTitleBar);
         ApplyWindowImmersiveDarkMode(initialDark);
         ApplyTitleBarButtonColors(initialDark);
-        InitializeWin10WindowChrome();
+        InitializeWindowChromeBridge();
         InitializeBrowserCardTransition();
         ApplyWindowIcons();
         monitoring = new MonitoringPanel(preferences, () => viewModel.Queue.Current is not null || preview?.SongId is not null
@@ -140,7 +140,7 @@ public sealed partial class MainWindow : Window
             SavePreferences();
         });
         systemUi.ColorValuesChanged += OnSystemColorsChanged;
-        Closed += (_, _) => { closed = true; activeThemedBackdrop = null; DisposeWin10WindowChrome(); DisposeTrayIcon(); DisposeWindowIcons(); ResetBrowserCardTransition(); responsivenessTrace?.Dispose(); systemUi.ColorValuesChanged -= OnSystemColorsChanged; CloseSearchPresentation(); CloseQueuePresentation(); CloseOverviewScrollbars(); CloseLibraryPresentation(); };
+        Closed += (_, _) => { closed = true; activeThemedBackdrop = null; DisposeWindowChromeBridge(); DisposeTrayIcon(); DisposeWindowIcons(); ResetBrowserCardTransition(); responsivenessTrace?.Dispose(); systemUi.ColorValuesChanged -= OnSystemColorsChanged; CloseSearchPresentation(); CloseQueuePresentation(); CloseOverviewScrollbars(); CloseLibraryPresentation(); };
         Activated += (_, args) =>
         {
             if (closed) return;
@@ -160,46 +160,46 @@ public sealed partial class MainWindow : Window
         root.Changed += OnShellRootChanged;
         Closed += (_, _) => root.Changed -= OnShellRootChanged;
         RefreshShellSeam(root);
-        ApplyTheme(); UpdateTitleLayout(); SyncWin10BridgeBounds();
+        ApplyTheme(); UpdateTitleLayout(); SyncWindowChromeBridgeBounds();
         if (IsIsolatedUiCheck()) PageLoading.Visibility = Visibility.Collapsed;
-        else if (!canSave && Environment.GetEnvironmentVariable("VESPER_PAGE_CHECK_PATH") is not { Length: > 0 }) PreferenceNotice.IsOpen = true;
-        if (Environment.GetEnvironmentVariable("VESPER_CHROME_CHECK_PATH") is { Length: > 0 } chromeCheckPath)
+        else if (!canSave && !Program.HasEnv("VESPER_PAGE_CHECK_PATH")) PreferenceNotice.IsOpen = true;
+        if (Program.GetNonEmptyEnv("VESPER_CHROME_CHECK_PATH") is { } chromeCheckPath)
         {
             if (!libraryInitialized) { libraryInitialized = true; await RunWindowChromeChecksAsync(chromeCheckPath); }
             return;
         }
-        if (Environment.GetEnvironmentVariable("VESPER_COLOR_CHECK_PATH") is { Length: > 0 } colorCheckPath)
+        if (Program.GetNonEmptyEnv("VESPER_COLOR_CHECK_PATH") is { } colorCheckPath)
         {
             if (!libraryInitialized) { libraryInitialized = true; await RunColorChecksAsync(colorCheckPath); }
             return;
         }
-        if (Environment.GetEnvironmentVariable("VESPER_PAGE_CHECK_PATH") is { Length: > 0 } pageCheckPath)
+        if (Program.GetNonEmptyEnv("VESPER_PAGE_CHECK_PATH") is { } pageCheckPath)
         {
             PageLoading.Visibility = Visibility.Collapsed;
             if (!libraryInitialized) { libraryInitialized = true; await RunPagePreparationChecksAsync(pageCheckPath); }
             return;
         }
-        if (Environment.GetEnvironmentVariable("VESPER_ARTWORK_CHECK_PATH") is { Length: > 0 } artworkCheckPath)
+        if (Program.GetNonEmptyEnv("VESPER_ARTWORK_CHECK_PATH") is { } artworkCheckPath)
         {
             if (!libraryInitialized) { libraryInitialized = true; await RunArtworkChecksAsync(artworkCheckPath); }
             return;
         }
-        if (Environment.GetEnvironmentVariable("VESPER_NAVIGATION_CHECK_PATH") is { Length: > 0 } navigationCheckPath)
+        if (Program.GetNonEmptyEnv("VESPER_NAVIGATION_CHECK_PATH") is { } navigationCheckPath)
         {
             if (!libraryInitialized) { libraryInitialized = true; await RunOverviewNavigationChecksAsync(navigationCheckPath); }
             return;
         }
-        if (Environment.GetEnvironmentVariable("VESPER_SEARCH_CHECK_PATH") is { Length: > 0 } searchCheckPath)
+        if (Program.GetNonEmptyEnv("VESPER_SEARCH_CHECK_PATH") is { } searchCheckPath)
         {
             if (!libraryInitialized) { libraryInitialized = true; await RunSearchRuntimeChecksAsync(searchCheckPath); }
             return;
         }
-        if (Environment.GetEnvironmentVariable("VESPER_QUEUE_CHECK_PATH") is { Length: > 0 } queueCheckPath)
+        if (Program.GetNonEmptyEnv("VESPER_QUEUE_CHECK_PATH") is { } queueCheckPath)
         {
             if (!libraryInitialized) { libraryInitialized = true; await RunQueueRuntimeChecksAsync(queueCheckPath); }
             return;
         }
-        if (Environment.GetEnvironmentVariable("VESPER_RUNTIME_CHECK_PATH") is { Length: > 0 })
+        if (Program.HasEnv("VESPER_RUNTIME_CHECK_PATH"))
         {
             if (!libraryInitialized) { libraryInitialized = true; await RunOverviewRuntimeChecksAsync(); }
             return;
@@ -223,11 +223,11 @@ public sealed partial class MainWindow : Window
                 StartStartupArtworkWarmup();
                 StartUpdateChecksAfterLoad();
             }
-            if (!closed && Environment.GetEnvironmentVariable("VESPER_PREVIEW_PAGE") is "曲库" or "收藏" &&
+            if (!closed && Program.GetNonEmptyEnv("VESPER_PREVIEW_PAGE") is ("曲库" or "收藏") and var previewPage &&
                 Navigation.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(item =>
-                    (string)item.Tag == Environment.GetEnvironmentVariable("VESPER_PREVIEW_PAGE")) is { } previewItem)
+                    (string)item.Tag == previewPage) is { } previewItem)
                 Navigation.SelectedItem = previewItem;
-            if (!closed && Environment.GetEnvironmentVariable("VESPER_PREVIEW_QUEUE") == "1") SetQueueOpen(true);
+            if (!closed && Program.GetNonEmptyEnv("VESPER_PREVIEW_QUEUE") == "1") SetQueueOpen(true);
         }
     }
 

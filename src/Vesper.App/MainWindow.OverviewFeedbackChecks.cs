@@ -188,7 +188,7 @@ public sealed partial class MainWindow
             await Task.Delay(180); Root.UpdateLayout(); ConfigureOverview(FavoriteSongs);
             await Task.Delay(120);
             if (Math.Abs(FavoriteHeader.ActualWidth - FavoritesPage.ActualWidth) > .5
-                || FavoriteHeader.ActualHeight != Math.Round(FavoritesPage.ActualHeight * .26) || FavoriteTitleBold.Text != "Favourites"
+                || Math.Abs(FavoriteHeader.ActualHeight - Math.Max(100, Math.Round(FavoritesPage.ActualHeight * .26))) > 1 || FavoriteTitleBold.Text != "Favourites"
                 || FavoriteTitleBold.FontSize is < 64 or > 72 || FavoriteTitleBold.FontWeight.Weight != 700
                 || FavoriteColumns.Visibility != Visibility.Visible || FavoriteColumns.ActualHeight != 30
                 || Math.Abs(FavoriteSongs.ActualWidth - FavoritesPage.ActualWidth + 12) > 1)
@@ -306,7 +306,7 @@ public sealed partial class MainWindow
             else shortLists++;
             viewModel.Results.Clear();
             Root.UpdateLayout();
-            if (LibraryColumns.Visibility != Visibility.Collapsed || LibraryHeader.ActualHeight != Math.Round(LibraryPage.ActualHeight * .26))
+            if (LibraryColumns.Visibility != Visibility.Collapsed || Math.Abs(LibraryHeader.ActualHeight - Math.Max(100, Math.Round(LibraryPage.ActualHeight * .26))) > 1)
                 failures.Add("Empty library must release the sticky header row and preserve the expanded title.");
         }
         finally

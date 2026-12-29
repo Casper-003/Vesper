@@ -49,10 +49,7 @@ public sealed partial class MainWindow
     private readonly ArtworkDiskCache artworkCache = new(artworkHttp, ArtworkCacheDirectory());
     private static string ArtworkCacheDirectory()
     {
-        string? report = Environment.GetEnvironmentVariable("VESPER_ARTWORK_CHECK_PATH")
-            ?? Environment.GetEnvironmentVariable("VESPER_PAGE_CHECK_PATH")
-            ?? Environment.GetEnvironmentVariable("VESPER_COLOR_CHECK_PATH");
-        if (report is { Length: > 0 })
+        if (Program.FirstNonEmptyEnv("VESPER_ARTWORK_CHECK_PATH", "VESPER_PAGE_CHECK_PATH", "VESPER_COLOR_CHECK_PATH") is { } report)
             return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(report))!, "artwork-check-cache-" + Environment.ProcessId);
         return AppStoragePaths.GetArtworkCacheDirectory();
     }

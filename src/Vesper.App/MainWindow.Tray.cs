@@ -90,7 +90,7 @@ public sealed partial class MainWindow
 
     private void InitializeTrayIcon()
     {
-        if (trayInitialized || IsIsolatedUiCheck() || Environment.GetEnvironmentVariable("VESPER_PAGE_CHECK_PATH") is { Length: > 0 })
+        if (trayInitialized || IsIsolatedUiCheck() || Program.HasEnv("VESPER_PAGE_CHECK_PATH"))
             return;
 
         trayHwnd = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
