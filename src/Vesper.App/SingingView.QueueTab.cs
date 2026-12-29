@@ -364,7 +364,7 @@ internal sealed partial class SingingView
                       <Button Width="28" Height="28" Padding="0" CornerRadius="5" Background="Transparent" BorderThickness="0" Command="{Binding InsertNextCommand}" Visibility="{Binding InsertNextVisibility}" IsEnabled="{Binding CanInsertNext}" ToolTipService.ToolTip="插播到下一首" AutomationProperties.Name="插播到下一首">
                         <FontIcon Glyph="&#xE74A;" FontSize="12" Foreground="White"/>
                       </Button>
-                      <Button Width="28" Height="28" Padding="0" CornerRadius="5" Background="Transparent" BorderThickness="0" Command="{Binding RemoveCommand}" ToolTipService.ToolTip="移除" AutomationProperties.Name="从待播移除">
+                      <Button Width="26" Height="26" MinWidth="0" MinHeight="0" Padding="0" CornerRadius="5" Background="Transparent" BorderThickness="0" Command="{Binding RemoveCommand}" ToolTipService.ToolTip="移除" AutomationProperties.Name="从待播移除">
                         <FontIcon Glyph="&#xE738;" FontSize="12" Foreground="#D0FFFFFF"/>
                       </Button>
                     </StackPanel>

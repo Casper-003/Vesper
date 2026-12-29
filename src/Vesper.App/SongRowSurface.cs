@@ -7,7 +7,7 @@ using Microsoft.UI.Xaml.Hosting;
 namespace Vesper.App;
 
 // Native ListViewItemPresenter owns hover and press. Only queue rows need composition overlays.
-public sealed class SongRowSurface : Grid
+public sealed partial class SongRowSurface : Grid
 {
     private Grid? overlayHost;
     private ContainerVisual? layerRoot;
@@ -30,10 +30,12 @@ public sealed class SongRowSurface : Grid
     internal bool HasSeparatingProgressFill => progressVisual?.Opacity > 0.5f;
     internal double AccompanimentFillFraction => accompanimentFillFraction;
 
-    internal SongColumns? Table { get; set; }
-    internal bool Narrow { get; set; }
-
-    public SongRowSurface() => Loaded += SongColumns.AttachRow;
+    public SongRowSurface()
+    {
+        Loaded += SongColumns.AttachRow;
+        Unloaded += (_, _) => Detach();
+        DataContextChanged += (_, _) => BindSong();
+    }
 
     internal void SetAccompanimentVisual(bool isReady, bool isSeparating, double fillFraction, Windows.UI.Color accentColor, bool isDark)
     {

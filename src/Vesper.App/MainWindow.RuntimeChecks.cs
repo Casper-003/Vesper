@@ -43,6 +43,8 @@ public sealed partial class MainWindow
             if (scroll.ViewportHeight <= 0 || LibrarySongs.ActualHeight <= 0)
                 throw new InvalidOperationException("List has no finite viewport.");
 
+            if (FavoriteNavigationIcon.FontSize != 20 || FavoriteNavigationIcon.Glyph != "\uE734")
+                failures.Add("Navigation must use the standard 20px Fluent favorite star.");
             double[] fractions = [0, .01, .15, .95, .4, .8, .25, .65, .05, 1, .3, .9, .1, .7, .55, .2, .97, .38, .05, .88, .02, .78, .33, .99];
             for (int step = 0; step < fractions.Length; step++)
             {
@@ -69,13 +71,15 @@ public sealed partial class MainWindow
                     if (position.Y < 1 || position.Y + surface.ActualHeight >= LibrarySongs.ActualHeight - 1) continue;
                     visible.Add((index, surface, position));
                     if (surface.ActualHeight != 56 || Math.Abs(surface.ActualWidth - LibrarySongs.ActualWidth) > 1
-                        || surface.ColumnDefinitions.Count != 6 || surface.ColumnDefinitions[3].Width.IsStar != (LibrarySongs.ActualWidth >= 760)
-                        || Math.Abs(surface.ColumnDefinitions[1].ActualWidth - LibraryColumns.ColumnDefinitions[1].ActualWidth) > 1)
+                        || surface.ColumnDefinitions.Count != 9 || surface.ColumnDefinitions[4].Width.IsStar != (LibrarySongs.ActualWidth >= 626)
+                        || surface.FindName("RowNumber") is not TextBlock number || number.Text != (index + 1).ToString()
+                        || Math.Abs(surface.ColumnDefinitions[2].ActualWidth - LibraryColumns.ColumnDefinitions[2].ActualWidth) > 1)
                         failures.Add($"step {step}: recycled row {index} no longer matches the full-width sticky columns.");
                     if (!ReferenceEquals(surface.DataContext, viewModel.Results[index]))
                         failures.Add($"step {step}: stale row context at {index}");
-                    if (surface.Background is not null || surface.BorderThickness.Bottom != 1
-                        || surface.BorderBrush is not SolidColorBrush { Color.A: > 0 }
+                    if (surface.Background is not null || surface.FindName("SongDivider") is not Border
+                            { Height: 1, Background: SolidColorBrush { Color.A: > 0 } } divider
+                        || Math.Abs(divider.ActualWidth - surface.ActualWidth + 90) > 1
                         || container.Background is not SolidColorBrush { Color.A: 0 })
                         failures.Add($"step {step}: wrong row fill or divider at {index}");
                 }
@@ -125,6 +129,23 @@ public sealed partial class MainWindow
                 if (pair.Length != 2) failures.Add("Not enough realized row surfaces for hover/recycle regression.");
                 else
                 {
+                    if (pair[0].ContentTemplateRoot is SongRowSurface row && row.DataContext is LibrarySongItem model
+                        && row.FindName("StarButton") is SongActionButton star)
+                    {
+                        if (star.Opacity != 0 || model.FavoriteGlyph != "\uE734") failures.Add("An idle unstarred row must hide its empty star.");
+                        model.IsFavorite = true;
+                        if (star.Opacity <= 0 || model.FavoriteGlyph != "\uE735") failures.Add("A favorite must keep its filled star.");
+                        model.IsFavorite = false;
+                        foreach (var button in row.Children.OfType<SongActionButton>())
+                        {
+                            button.SetPressed(true);
+                            if (button.Scale.X >= 1 || button.Width != 26 || button.Height != 26 || button.Content is not FontIcon { FontSize: 12 })
+                                failures.Add("Mini actions must shrink on press and have equal dimensions.");
+                            button.SetPressed(false);
+                            if (button.Scale.X != 1) failures.Add("Mini action did not return to its normal size.");
+                        }
+                    }
+                    else failures.Add("Missing native star button.");
                     var savedTheme = Root.RequestedTheme;
                     Windows.UI.Color? previousHover = null;
                     foreach (var theme in new[] { ElementTheme.Dark, ElementTheme.Light })

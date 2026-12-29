@@ -74,9 +74,11 @@ public sealed partial class MainWindow
             Check(OverviewBackdrop.Visibility == Visibility.Collapsed && overviewBackdropList is null
                 && overviewBackdropMotion is null && !overviewMotions.ContainsKey(LibrarySongs),
                 "the compact header must not attach a hero motion or backdrop.");
-            Check(LibraryHeader.Height == 48 && title.TransformToVisual(LibraryPage).TransformPoint(default) == initialAnchor
-                && columns.TransformToVisual(LibraryPage).TransformPoint(default).Y == 48,
-                "scroll moved the fixed title or column header.");
+            var anchor = title.TransformToVisual(LibraryPage).TransformPoint(default);
+            double columnY = columns.TransformToVisual(LibraryPage).TransformPoint(default).Y;
+            Check(LibraryHeader.Height == Math.Round(LibraryPage.ActualHeight * .26)
+                && anchor.Y < initialAnchor.Y && Math.Abs(columnY - 48) <= 1 && LibraryCompactFill.BorderThickness.Bottom == 1,
+                $"title or sticky columns did not collapse ({initialAnchor.Y} -> {anchor.Y}, columns={columnY}).");
             Point belowHeader = LibraryPage.TransformToVisual(Root).TransformPoint(new Point(8, 64));
             int[] visible = await Sample(belowHeader, "CompactBelowHeaderVisible", clock);
             int[] hidden;

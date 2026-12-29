@@ -234,28 +234,30 @@
         </ControlTemplate></Setter.Value></Setter>
       </Style>
       <DataTemplate x:Key="SongRowTemplate" x:DataType="local:LibrarySongItem">
-        <local:SongRowSurface Height="56" Padding="2,0,0,0" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+        <local:SongRowSurface Height="56" Padding="12,0"
             Opacity="{x:Bind RowOpacity, Mode=OneWay}" Loaded="OnSongRowLoaded" Unloaded="OnSongRowUnloaded" DataContextChanged="OnSongRowContextChanged">
-          <Border Grid.Column="1" Width="40" Height="40" HorizontalAlignment="Left" CornerRadius="4" Background="{ThemeResource ControlFillColorSecondaryBrush}">
+          <Border Grid.Column="2" Width="40" Height="40" HorizontalAlignment="Left" CornerRadius="4" Background="{ThemeResource ControlFillColorSecondaryBrush}">
             <Grid>
               <FontIcon Glyph="&#xE93C;" FontSize="20" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Visibility="{Binding HasNoListCover, Converter={StaticResource BoolVisibility}}"/>
               <Image Source="{Binding ListCover}" Stretch="UniformToFill" Visibility="{Binding HasListCover, Converter={StaticResource BoolVisibility}}"/>
             </Grid>
           </Border>
-          <Grid Grid.Column="1" Margin="50,0,12,0" HorizontalAlignment="Left" VerticalAlignment="Center">
+          <Grid Grid.Column="2" Margin="50,0,12,0" HorizontalAlignment="Left" VerticalAlignment="Center">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <TextBlock Text="{x:Bind Title, Mode=OneWay}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Title, Mode=OneWay}"/>
             <Border Grid.Column="1" Margin="6,0,0,0" Padding="4,1" CornerRadius="4" Background="{ThemeResource SubtleFillColorSecondaryBrush}" Visibility="{x:Bind HasBadge, Mode=OneWay}">
               <TextBlock Text="{x:Bind Badge, Mode=OneWay}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             </Border>
           </Grid>
-          <TextBlock Grid.Column="2" Margin="0,0,12,0" Text="{x:Bind Artist, Mode=OneWay}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-          <TextBlock Grid.Column="3" Margin="0,0,8,0" Text="{x:Bind AlbumDisplay, Mode=OneWay}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-          <TextBlock Grid.Column="4" Text="{x:Bind DurationText, Mode=OneWay}" Typography.NumeralAlignment="Tabular" TextAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-          <StackPanel Grid.Column="5" HorizontalAlignment="Right" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-            <Button Width="32" Height="32" Padding="0" Click="OnFavoriteSong" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="{x:Bind FavoriteHint, Mode=OneWay}" AutomationProperties.Name="{x:Bind FavoriteHint, Mode=OneWay}"><FontIcon Glyph="{x:Bind FavoriteGlyph, Mode=OneWay}" FontSize="16"/></Button>
-            <Button Width="32" Height="32" Padding="0" Click="OnQueueSong" IsEnabled="{x:Bind IsAvailable, Mode=OneWay}" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="点歌" AutomationProperties.Name="加入待播"><FontIcon Glyph="&#xE710;" FontSize="16"/></Button>
-          </StackPanel>
+          <local:SongActionButton x:Name="StarButton" Click="OnFavoriteSong" Style="{StaticResource MiniSongActionStyle}" ToolTipService.ToolTip="{x:Bind FavoriteHint, Mode=OneWay}" AutomationProperties.Name="{x:Bind FavoriteHint, Mode=OneWay}"><FontIcon Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="{x:Bind FavoriteGlyph, Mode=OneWay}" FontSize="12"/></local:SongActionButton>
+          <TextBlock x:Name="RowNumber" Grid.Column="1" TextAlignment="Center" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          <TextBlock Grid.Column="3" Margin="0,0,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          <TextBlock Grid.Column="4" Margin="0,0,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          <TextBlock Grid.Column="5" Margin="0,0,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          <TextBlock Grid.Column="6" Text="{Binding Year}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          <TextBlock Grid.Column="7" Text="{x:Bind DurationText, Mode=OneWay}" Typography.NumeralAlignment="Tabular" TextAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          <local:SongActionButton Grid.Column="8" HorizontalAlignment="Right" Click="OnQueueSong" IsEnabled="{x:Bind IsAvailable, Mode=OneWay}" Style="{StaticResource MiniSongActionStyle}" ToolTipService.ToolTip="点歌" AutomationProperties.Name="加入待播"><FontIcon Glyph="&#xE710;" FontSize="12"/></local:SongActionButton>
+          <Border x:Name="SongDivider" Grid.Column="2" Grid.ColumnSpan="7" Height="1" VerticalAlignment="Bottom" Background="{ThemeResource DividerStrokeColorDefaultBrush}" IsHitTestVisible="False"/>
         </local:SongRowSurface>
       </DataTemplate>
       <DataTemplate x:Key="QueueRowTemplate" x:DataType="local:QueueSongItem">
@@ -281,7 +283,7 @@
             <TextBlock Text="文件不可用" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="{x:Bind IsUnavailable, Mode=OneWay}"/>
           </StackPanel>
           <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Visibility="{x:Bind IsPending, Mode=OneWay}">
-            <Button Width="28" Height="32" Padding="0" Click="OnQueueRemove" Style="{StaticResource SubtleButtonStyle}" Opacity="{x:Bind ActionsOpacity, Mode=OneWay}" IsHitTestVisible="{x:Bind ActionsVisible, Mode=OneWay}" ToolTipService.ToolTip="移除" AutomationProperties.Name="移除待播"><FontIcon Glyph="&#xE738;" FontSize="14"/></Button>
+            <local:SongActionButton Padding="0" Click="OnQueueRemove" Style="{StaticResource MiniSongActionStyle}" Opacity="{x:Bind ActionsOpacity, Mode=OneWay}" IsHitTestVisible="{x:Bind ActionsVisible, Mode=OneWay}" ToolTipService.ToolTip="移除" AutomationProperties.Name="移除待播"><FontIcon Glyph="&#xE738;" FontSize="12"/></local:SongActionButton>
             <ContentControl x:Name="QueueDragHandle" Width="24" Height="32" PointerPressed="OnQueueHandlePointerPressed" KeyDown="OnQueueHandleKeyDown" Style="{StaticResource QueueDragHandleStyle}" ToolTipService.ToolTip="拖动排序" AutomationProperties.Name="调整待播顺序"/>
           </StackPanel>
         </Grid>
@@ -318,7 +320,7 @@
       <NavigationView.MenuItems>
         <NavigationViewItem x:Name="HomeItem" Content="首页" Tag="首页" Icon="Home"/>
         <NavigationViewItem Content="收藏" Tag="收藏">
-          <NavigationViewItem.Icon><FontIcon Glyph="&#xEB51;"/></NavigationViewItem.Icon>
+          <NavigationViewItem.Icon><FontIcon x:Name="FavoriteNavigationIcon" Glyph="&#xE734;" FontSize="20"/></NavigationViewItem.Icon>
         </NavigationViewItem>
         <NavigationViewItem Content="曲库" Tag="曲库" Icon="Library"/>
         <NavigationViewItem Content="创作" Tag="创作" Icon="Edit" Visibility="Collapsed"/>
@@ -501,14 +503,18 @@
             </StackPanel>
           </ScrollViewer>
         </Grid>
-        <Grid x:Name="LibraryPage" Visibility="Collapsed">
+        <Grid x:Name="LibraryPage" SizeChanged="OnCatalogSizeChanged" Visibility="Collapsed">
           <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-          <Grid x:Name="LibraryHeader" Height="48" Padding="16,0" Background="Transparent">
-            <TextBlock x:Name="LibraryTitleBold" Text="曲库" Style="{StaticResource CompactTitleStyle}"/>
+          <Grid x:Name="LibraryHeader" Grid.RowSpan="3" VerticalAlignment="Top" Background="Transparent" IsHitTestVisible="False">
+            <Border x:Name="LibraryCompactFill" Height="48" VerticalAlignment="Top" Opacity="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"/>
+            <Canvas x:Name="LibraryTitleMotion" Margin="16,0,0,0">
+              <TextBlock x:Name="LibraryTitleBold" Text="Library" FontSize="68" FontWeight="Bold" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+            </Canvas>
           </Grid>
-          <Grid x:Name="LibraryColumns" Grid.Row="1" Padding="18,0,16,0" Style="{StaticResource SongTableHeaderStyle}" Visibility="Collapsed"/>
-          <ListView x:Name="LibrarySongs" Grid.Row="2" Margin="16,0" Padding="0,0,0,12" ItemsSource="{Binding Results}" SelectionMode="None" ScrollViewer.IsScrollInertiaEnabled="True" ScrollViewer.IsDeferredScrollingEnabled="False" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" IsItemClickEnabled="True" ItemClick="OnOpenSong" Loaded="OnOverviewLoaded" ContainerContentChanging="OnOverviewContainerChanging" ItemContainerStyle="{StaticResource SongRowStyle}" ItemTemplate="{StaticResource SongRowTemplate}">
-              <ListView.ItemContainerTransitions><TransitionCollection/></ListView.ItemContainerTransitions>
+          <Grid x:Name="LibraryColumns" Grid.Row="1" Canvas.ZIndex="1" Margin="6,0" Style="{StaticResource SongTableHeaderStyle}" Visibility="Collapsed"/>
+          <ListView x:Name="LibrarySongs" Grid.Row="2" Margin="6,0" Padding="0,0,0,12" ItemsSource="{Binding Results}" SelectionMode="None" ScrollViewer.IsScrollInertiaEnabled="True" ScrollViewer.IsDeferredScrollingEnabled="False" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" IsItemClickEnabled="True" ItemClick="OnOpenSong" Loaded="OnOverviewLoaded" ContainerContentChanging="OnOverviewContainerChanging" ItemContainerStyle="{StaticResource SongRowStyle}" ItemTemplate="{StaticResource SongRowTemplate}">
+            <ListView.Header><Grid x:Name="LibraryHeaderSpace"/></ListView.Header>
+            <ListView.ItemContainerTransitions><TransitionCollection/></ListView.ItemContainerTransitions>
           </ListView>
           <StackPanel x:Name="LibraryActions" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="16,0" Orientation="Horizontal" Spacing="4" Visibility="Collapsed">
             <Button x:Name="AddFolderButton" Click="OnAddFolder" IsEnabled="{Binding CanManage}" Style="{StaticResource ToolbarIconStyle}" ToolTipService.ToolTip="添加目录" AutomationProperties.Name="添加歌曲文件夹">
@@ -564,18 +570,22 @@
               <primitives:ScrollBar x:Name="LibraryScrollBar" Margin="1,0" Orientation="Vertical" IndicatorMode="None" IsTabStop="False" AutomationProperties.Name="曲库滚动条"/>
             </Grid>
         </Grid>
-        <Grid x:Name="FavoritesPage" Visibility="Collapsed">
+        <Grid x:Name="FavoritesPage" SizeChanged="OnCatalogSizeChanged" Visibility="Collapsed">
           <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-          <Grid x:Name="FavoriteHeader" Height="48" Padding="16,0" Background="Transparent">
-            <TextBlock x:Name="FavoriteTitleBold" Text="收藏" Style="{StaticResource CompactTitleStyle}"/>
+          <Grid x:Name="FavoriteHeader" Grid.RowSpan="3" VerticalAlignment="Top" Background="Transparent" IsHitTestVisible="False">
+            <Border x:Name="FavoriteCompactFill" Height="48" VerticalAlignment="Top" Opacity="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"/>
+            <Canvas x:Name="FavoriteTitleMotion" Margin="16,0,0,0">
+              <TextBlock x:Name="FavoriteTitleBold" Text="Favourites" FontSize="68" FontWeight="Bold" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+            </Canvas>
           </Grid>
-          <Grid x:Name="FavoriteColumns" Grid.Row="1" Padding="18,0,16,0" Style="{StaticResource SongTableHeaderStyle}" Visibility="Collapsed"/>
-          <ListView x:Name="FavoriteSongs" Grid.Row="2" Margin="16,0" Padding="0,0,0,12" ItemsSource="{Binding FavoriteResults}" SelectionMode="None" ScrollViewer.IsScrollInertiaEnabled="True" ScrollViewer.IsDeferredScrollingEnabled="False" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" IsItemClickEnabled="True" ItemClick="OnOpenSong" Loaded="OnOverviewLoaded" ContainerContentChanging="OnOverviewContainerChanging" ItemContainerStyle="{StaticResource SongRowStyle}" ItemTemplate="{StaticResource SongRowTemplate}">
+          <Grid x:Name="FavoriteColumns" Grid.Row="1" Canvas.ZIndex="1" Margin="6,0" Style="{StaticResource SongTableHeaderStyle}" Visibility="Collapsed"/>
+          <ListView x:Name="FavoriteSongs" Grid.Row="2" Margin="6,0" Padding="0,0,0,12" ItemsSource="{Binding FavoriteResults}" SelectionMode="None" ScrollViewer.IsScrollInertiaEnabled="True" ScrollViewer.IsDeferredScrollingEnabled="False" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" IsItemClickEnabled="True" ItemClick="OnOpenSong" Loaded="OnOverviewLoaded" ContainerContentChanging="OnOverviewContainerChanging" ItemContainerStyle="{StaticResource SongRowStyle}" ItemTemplate="{StaticResource SongRowTemplate}">
+            <ListView.Header><Grid x:Name="FavoriteHeaderSpace"/></ListView.Header>
             <ListView.ItemContainerTransitions><TransitionCollection/></ListView.ItemContainerTransitions>
           </ListView>
           <ScrollViewer x:Name="FavoriteEmptyState" Grid.Row="2" Padding="16,0" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" Visibility="{Binding HasNoFavorites, Converter={StaticResource BoolVisibility}}">
             <StackPanel MaxWidth="320" Spacing="8" Margin="0,12" HorizontalAlignment="Left">
-              <FontIcon Glyph="&#xEB51;" FontSize="36" Margin="0,0,0,8" HorizontalAlignment="Left" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+              <FontIcon Glyph="&#xE734;" FontSize="36" Margin="0,0,0,8" HorizontalAlignment="Left" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
               <TextBlock Text="{Binding FavoriteEmptyMessage}" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Left"/>
               <TextBlock Text="{Binding FavoriteEmptyHint}" FontSize="14" TextWrapping="Wrap" TextAlignment="Left" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             </StackPanel>
@@ -847,6 +857,13 @@
                     </StackPanel>
                     <ToggleSwitch x:Name="HideUnavailableSwitch" Grid.Column="2" MinWidth="0" VerticalAlignment="Center" OnContent="" OffContent="" IsOn="{Binding HideUnavailable, Mode=TwoWay}" Toggled="OnLibraryPreferenceChanged" AutomationProperties.Name="隐藏不可用歌曲"/>
                   </Grid>
+                </Border>
+                <Border CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Padding="18,12">
+                  <StackPanel Spacing="8">
+                    <Grid><TextBlock Text="显示作曲家" VerticalAlignment="Center"/><ToggleSwitch x:Name="ShowComposerSwitch" HorizontalAlignment="Right" MinWidth="0" OnContent="" OffContent="" AutomationProperties.Name="显示作曲家"/></Grid>
+                    <Grid><TextBlock Text="显示年份" VerticalAlignment="Center"/><ToggleSwitch x:Name="ShowYearSwitch" HorizontalAlignment="Right" MinWidth="0" OnContent="" OffContent="" AutomationProperties.Name="显示年份"/></Grid>
+                    <Button x:Name="ResetColumnWidths" Content="恢复默认列宽" HorizontalAlignment="Right"/>
+                  </StackPanel>
                 </Border>
               </StackPanel>
               <StackPanel Spacing="4">

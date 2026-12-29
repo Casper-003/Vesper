@@ -24,7 +24,7 @@
     </Style>
   </UserControl.Resources>
   <Grid x:Name="EntityPage" SizeChanged="OnPageSizeChanged">
-    <ListView x:Name="EntitySongs" Margin="16,48,16,0" Padding="0,0,0,12" SelectionMode="None"
+    <ListView x:Name="EntitySongs" Margin="6,48,6,0" Padding="0,0,0,12" SelectionMode="None"
         IsItemClickEnabled="True" ItemClick="OnSongClick" ItemContainerStyle="{StaticResource EntitySongContainerStyle}"
         ScrollViewer.IsScrollInertiaEnabled="True" ScrollViewer.IsDeferredScrollingEnabled="False"
         ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -61,14 +61,9 @@
                   Background="{ThemeResource SubtleFillColorSecondaryBrush}" Opacity="0" IsHitTestVisible="False"/>
               <Border x:Name="EntitySongPressPill" Grid.ColumnSpan="2" CornerRadius="8"
                   Background="{ThemeResource SubtleFillColorTertiaryBrush}" Opacity="0" IsHitTestVisible="False"/>
-              <TextBlock Text="{x:Bind Number, Mode=OneWay}" Visibility="{x:Bind NumberVisibility, Mode=OneWay}"
-                  Width="44" FontSize="12" TextAlignment="Center" VerticalAlignment="Center"
-                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
               <ContentControl Grid.Column="1" Content="{x:Bind Song, Mode=OneWay}"
                   ContentTemplate="{x:Bind SongTemplate, Mode=OneWay}" HorizontalContentAlignment="Stretch"
                   VerticalContentAlignment="Center" IsTabStop="False"/>
-              <Border x:Name="EntitySongDivider" Grid.ColumnSpan="2" Height="1" VerticalAlignment="Bottom"
-                  Background="{ThemeResource DividerStrokeColorDefaultBrush}" IsHitTestVisible="False"/>
             </Grid>
           </Grid>
         </DataTemplate>

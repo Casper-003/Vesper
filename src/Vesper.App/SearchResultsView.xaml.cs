@@ -52,7 +52,7 @@ public sealed partial class SearchResultsView : UserControl
     {
         this.host = host;
         InitializeComponent();
-        _ = new SongColumns(Songs, SongHeading);
+        _ = new SongColumns(host, Songs, SongHeading);
         EdgeScrollBinding.Bind(Songs, SearchDivider);
         Unloaded += (_, _) =>
         {
@@ -277,7 +277,12 @@ public sealed partial class SearchResultsView : UserControl
             string label = version.VersionName.Length > 0 ? version.VersionName : row.Title;
             var open = new Button { Content = label, HorizontalAlignment = HorizontalAlignment.Stretch, Style = (Style)Resources["SearchVersionButtonStyle"] };
             open.Click += (_, _) => { versionsFlyout?.Hide(); host.OpenSearchSong(version.SongId); };
-            var add = new Button { Content = new FontIcon { Glyph = "\uE710", FontSize = 16 }, IsEnabled = version.IsAvailable, Tag = version };
+            var add = new SongActionButton
+            {
+                Content = new FontIcon { Glyph = "\uE710", FontSize = 12 },
+                Style = (Style)Application.Current.Resources["MiniSongActionStyle"],
+                IsEnabled = version.IsAvailable, Tag = version
+            };
             ToolTipService.SetToolTip(add, "加入待播");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(add, "加入待播 · " + label);
             add.Click += async (_, _) => { operations++; try { await host.QueueSearchVersionAsync(version); } finally { EndOperation(); } };

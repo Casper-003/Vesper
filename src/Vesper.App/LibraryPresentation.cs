@@ -36,6 +36,7 @@ public sealed class LibrarySongItem(Song song) : INotifyPropertyChanged
         set { if (artist == value) return; artist = value; Notify(); }
     }
     public string ArtistDetail => Effective.Artist;
+    public IReadOnlyList<MusicArtistCredit> Credits => Effective.ArtistCredits;
     public string Album => Effective.Album;
     public string AlbumDisplay => string.IsNullOrWhiteSpace(Album) ? "—" : Album.Trim();
     public string DurationText
@@ -163,6 +164,7 @@ public sealed class LibrarySongItem(Song song) : INotifyPropertyChanged
         if (previousArtwork != ArtworkIdentity) InvalidateArtwork();
         if (old.Lyrics != Effective.Lyrics) displayLyrics = LyricsDisplay.Clean(Effective.Lyrics);
         Changed(old.Title, Title, nameof(Title));
+        if (!old.ArtistCredits.SequenceEqual(Credits)) Notify(nameof(Credits));
         Changed(old.Artist, ArtistDetail, nameof(ArtistDetail));
         Changed(old.Artist.Length > 0 ? old.Artist : artist, Artist, nameof(Artist));
         Changed(old.Album, Album, nameof(Album)); Changed(old.Publisher, Publisher, nameof(Publisher));
@@ -202,8 +204,8 @@ public sealed class LibrarySongItem(Song song) : INotifyPropertyChanged
         get => favorite;
         set { if (favorite == value) return; favorite = value; Notify(); Notify(nameof(FavoriteGlyph)); Notify(nameof(FavoriteHint)); }
     }
-    public string FavoriteGlyph => IsFavorite ? "\uEB52" : "\uEB51";
-    public string FavoriteHint => IsFavorite ? "取消收藏" : "收藏";
+    public string FavoriteGlyph => IsFavorite ? "\uE735" : "\uE734";
+    public string FavoriteHint => IsFavorite ? "取消星标" : "添加星标";
     public void Update(Song song, bool isFavorite, bool available)
     {
         string previousArtwork = ArtworkIdentity;

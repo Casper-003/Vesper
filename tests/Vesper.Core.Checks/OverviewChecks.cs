@@ -7,6 +7,23 @@ internal static class OverviewChecks
 {
     public static async Task RunAsync(string root, Action<bool, string> check)
     {
+        var preferences = new SongColumnPreferences(ShowYear: true);
+        SongColumnLayout Table(double width, SongTableKind kind = SongTableKind.Catalog) => new(preferences, kind, width);
+        check(Table(960).Visible.SequenceEqual([0, 1, 2, 3, 4, 5]) && Table(600).Visible.SequenceEqual([0, 1, 2, 3, 5])
+            && Table(520).Visible.SequenceEqual([0, 1, 2, 5]) && Table(415).Visible.SequenceEqual([0, 1, 5]),
+            "窄屏依次隐藏年份、作曲家和专辑");
+        check(Table(960, SongTableKind.Artist).Widths[1] == 0 && Table(960, SongTableKind.Album).Widths[2] == 0,
+            "实体页隐藏重复列");
+        var wide = Table(960);
+        var adjusted = wide.Drag(1, 33);
+        var json = System.Text.Json.JsonSerializer.Serialize(new ShellPreferences(SongColumns: adjusted));
+        var restored = System.Text.Json.JsonSerializer.Deserialize<ShellPreferences>(json)!.SongColumns!;
+        var resized = new SongColumnLayout(restored, SongTableKind.Catalog, 960);
+        check(Math.Abs(resized.Widths[1] - wide.Widths[1] - 33) < .001 && Math.Abs(resized.Widths[2] - wide.Widths[2] + 33) < .001
+            && Math.Abs(resized.Widths[0] - wide.Widths[0]) < .001 && Math.Abs(resized.Widths.Sum() - 960) < .001,
+            "拖动只调整相邻两列，保存后比例保持且铺满");
+        check(restored.ResetWidths() == preferences && new SongColumnLayout(wide.Drag(0, -9999), SongTableKind.Catalog, 960).Widths[0] >= 149.999
+            && Math.Abs(Table(185).Widths.Sum() - 185) < .001, "最小列宽保护、极窄不溢出、恢复默认保留选项");
         var sample = new LibrarySongItem(new Song("sample", "标题", []));
         check(sample.DurationText == "—" && sample.AlbumDisplay == "—", "缺失时长和专辑显示占位符");
         var changed = new HashSet<string?>();

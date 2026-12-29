@@ -67,7 +67,11 @@ public sealed partial class MainWindow
             ((TextBlock)view.FindName(name)).Inlines.OfType<Hyperlink>().ToArray();
         static void Invoke(SongDetailsView view, string name, int index = 0)
         {
-            var peer = new TextBlockAutomationPeer((TextBlock)view.FindName(name));
+            InvokeTextLink((TextBlock)view.FindName(name), index);
+        }
+        static void InvokeTextLink(TextBlock cell, int index)
+        {
+            var peer = new TextBlockAutomationPeer(cell);
             var link = peer.GetChildren()?.Where(child => child.GetAutomationControlType() == AutomationControlType.Hyperlink).ElementAt(index)
                 ?? throw new InvalidOperationException("Native text field has no hyperlink accessibility child.");
             var provider = link.GetPattern(PatternInterface.Invoke) as IInvokeProvider
@@ -111,6 +115,24 @@ public sealed partial class MainWindow
         Check(state.Songs.All(song => viewModel.GetLookupInput(song.Id) is { } input && !input.ShouldLookup(DateTimeOffset.UtcNow)),
             "The synthetic details fixture would trigger a provider.");
 
+        LibrarySongs.Width = 900; // Ensure every default link column is realized even on a narrow test desktop.
+        NavigateShell(new ShellNavigationRequest("曲库", this));
+        await Settle();
+        var linkedSong = viewModel.FindSong(songId)!;
+        var linkedContainer = (ListViewItem)LibrarySongs.ContainerFromItem(linkedSong);
+        var linkedRow = (SongRowSurface)linkedContainer.ContentTemplateRoot;
+        TextBlock Cell(int column) => linkedRow.Children.OfType<TextBlock>().Single(cell => Grid.GetColumn(cell) == column);
+        Check(Cell(3).Inlines.OfType<Hyperlink>().Count() == 2 && Cell(4).Inlines.OfType<Hyperlink>().Count() == 1
+            && Cell(5).Inlines.OfType<Hyperlink>().Count() == 1, "Each row credit must have its own native hyperlink.");
+        var composer = viewModel.GetCatalogSnapshot().GetSongArtists(songId, "composer").Single();
+        InvokeTextLink(Cell(5), 0);
+        await Settle();
+        Check(Current() == "艺人:" + composer.Id && pageContent[Current()] is EntityDetailsView person
+            && person.SongList.Items.OfType<EntitySongRow>().Single().Song.Song.Id == songId,
+            "Inline composer link must open the person with their composition.");
+        LibrarySongs.ClearValue(FrameworkElement.WidthProperty);
+        GoShellBack();
+        await Settle();
         OpenEntitySong(songId); await Settle();
         string detailsKey = "歌曲详情:" + songId;
         var detailsView = (SongDetailsView)pageContent[detailsKey];
@@ -332,6 +354,8 @@ public sealed partial class MainWindow
                 double scale = Root.XamlRoot.RasterizationScale;
                 AppWindow.Resize(new Windows.Graphics.SizeInt32((int)Math.Ceiling(1320 * scale), (int)Math.Ceiling(800 * scale)));
                 NavigateShell(RequestFor("首页")); await Settle();
+                // On some desktops the resize is delivered after the navigation animation.
+                for (int turn = 0; turn < 150 && HomeSections.ActualWidth < 780; turn++) await Settle(1);
                 Check(HomeSections.ActualWidth >= 780, $"Home docking requires a two-column viewport, got {HomeSections.ActualWidth:F1}.");
                 Check(Math.Abs(AppTitleBar.ActualHeight - 32) <= 0.5, $"Expected 32px standard title bar height, got {AppTitleBar.ActualHeight:F2}.");
                 if (HomeSections.GetStageScreenBounds(Root) is { Height: > 0 } stageBounds)

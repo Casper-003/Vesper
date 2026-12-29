@@ -14,8 +14,8 @@ internal static class FavoriteChecks
         string path = Path.Combine(root, "favorite-state.json");
         using var model = new MainViewModel(path, timeProvider: new FixedClock());
         await model.InitializeAsync();
-        check(model.HasNoFavorites && model.FavoriteEmptyHint.Contains("心形"),
-            "收藏为空时明确说明从曲库点击心形收藏");
+        check(model.HasNoFavorites && model.FavoriteEmptyHint.Contains("星标"),
+            "收藏为空时明确说明从曲库点击星标收藏");
         await model.AddDirectoryAsync(folder);
         LibrarySongItem a = model.Results.Single(item => item.Title == "A");
         LibrarySongItem b = model.Results.Single(item => item.Title == "B");
@@ -81,7 +81,7 @@ internal static class FavoriteChecks
         LibraryState persisted = await model.Store.LoadAsync();
         check(!a.IsFavorite && !model.FavoriteResults.Contains(a) && !persisted.Favorites.Contains(a.Song.Id)
             && !persisted.FavoriteAddedAt.ContainsKey(a.Song.Id),
-            "连续快速点击收藏后，列表、心形和最终保存状态一致");
+            "连续快速点击收藏后，列表、星标和最终保存状态一致");
 
         string temporary = path + ".tmp";
         Directory.CreateDirectory(temporary);

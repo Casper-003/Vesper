@@ -178,7 +178,7 @@ public sealed partial class MainViewModel
             var cache = scanCache.GetValueOrDefault(path);
             return path.ToUpperInvariant() + "\t" + cache?.Length + "\t" + cache?.ModifiedUtcTicks;
         }));
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("tags-v2\n" + identity)));
     }
 
     public Task<bool> SaveBackgroundLocalMetadataAsync(string id, string expectedSourceKey,
@@ -205,6 +205,7 @@ public sealed partial class MainViewModel
 
     private void QueueBackgroundSearchRefresh()
     {
+        catalogRevision = -1; // Inline links can be activated before the batched search refresh.
         backgroundSearchRefreshRequested = true;
         if (backgroundSearchRefreshing) return;
         backgroundSearchRefreshing = true;

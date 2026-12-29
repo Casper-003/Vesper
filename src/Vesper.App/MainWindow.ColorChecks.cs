@@ -123,9 +123,9 @@ public sealed partial class MainWindow
                 {
                     if (key != "曲库") await Navigate(key);
                     Check(header.Background is SolidColorBrush { Color.A: 0 } && OverviewBackdrop.Visibility == Visibility.Collapsed
-                        && overviewBackdropList is null && header.ActualHeight == 48,
+                        && overviewBackdropList is null && header.ActualHeight == (key == "创作" ? 48 : Math.Round(page.ActualHeight * .26)),
                         theme + ": " + key + " must not retain the neutral hero or a shared backdrop.");
-                    Check(title.Text == key && title.FontWeight.Weight == 700
+                    Check(title.Text == (key == "曲库" ? "Library" : key == "收藏" ? "Favourites" : key) && title.FontWeight.Weight == 700
                         && (dark ? (Foreground(title) & 255) >= 220 : (Foreground(title) & 255) < 90),
                         theme + ": " + key + " title uses the primary theme foreground.");
                     var capture = await Capture();

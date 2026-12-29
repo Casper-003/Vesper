@@ -171,8 +171,14 @@ public sealed partial class MainWindow
                 "Disc 1, Disc 2 and unknown-disc labels begin their corresponding song sections without fake playable header rows.");
             Check(entity.FindName("EntityColumns") is Grid { Visibility: Visibility.Visible } columnHeader
                 && columnHeader.Children.OfType<TextBlock>().Where(label => label.Visibility == Visibility.Visible)
-                    .Select(label => label.Text).SequenceEqual(["#", "歌曲", "艺人", "时长"]),
+                    .Select(label => label.Text).SequenceEqual(entity.SongList.ActualWidth >= 622
+                        ? new[] { "#", "歌曲", "艺人", "作曲家", "时长" } : ["#", "歌曲", "艺人", "时长"]),
                 "The album header starts with #, shows artist and duration, and omits the repeated album.");
+            Root.UpdateLayout();
+            if (entity.SongList.ContainerFromIndex(0) is ListViewItem first && first.ContentTemplateRoot is Grid root
+                && FindChild<SongRowSurface>(root) is { } songRow && songRow.FindName("RowNumber") is TextBlock position)
+                Check(position.Text == "2", "The number beside the star must use the first real track number.");
+            else failures.Add("Album track label was not realized.");
             await WaitFor(() => entity.HeroTitle.ActualHeight > 0 && entity.HeroSubtitle.ActualHeight > 0,
                 "Album hero text did not complete native layout.");
             var subtitle = (TextBlock)entity.HeroSubtitle;

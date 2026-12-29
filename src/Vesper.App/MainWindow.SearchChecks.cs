@@ -213,7 +213,7 @@ public sealed partial class MainWindow
                 ? firstContainer.TransformToVisual(songs).TransformPoint(default).Y : double.NaN;
             Check(firstIndex > 0 && double.IsFinite(offset), "A scrolled result anchor is realized before leaving search.");
             Check(Part<Border>("SearchDivider").Opacity == 1 && FindChild<ScrollViewer>(songs)?.VerticalScrollBarVisibility == ScrollBarVisibility.Hidden
-                && Part<Grid>("SongHeading").ColumnDefinitions[3].Width.IsStar == (songs.ActualWidth >= 760),
+                && Part<Grid>("SongHeading").ColumnDefinitions[4].Width.IsStar == (songs.ActualWidth >= 626),
                 "Search uses an edge scrollbar, a scrolled divider and responsive song columns.");
             SearchResults.CapturePosition();
             ContentFrame.Navigate(typeof(ShellPage), new ShellNavigationRequest("首页", this));

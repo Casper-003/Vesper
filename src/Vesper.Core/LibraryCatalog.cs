@@ -202,12 +202,12 @@ public sealed class LibraryCatalog
         }
     }
 
-    public IReadOnlyList<CatalogArtist> GetSongArtists(string songId)
+    public IReadOnlyList<CatalogArtist> GetSongArtists(string songId, string role = "performer")
     {
         lock (gate)
         {
             EnsureIndexes();
-            return (SongAssociations.GetValueOrDefault(songId)?.Credits ?? []).Where(credit => credit.Role == "performer")
+            return (SongAssociations.GetValueOrDefault(songId)?.Credits ?? []).Where(credit => credit.Role == role)
                 .Select(credit => artistById.GetValueOrDefault(credit.ArtistId)).OfType<CatalogArtist>().DistinctBy(artist => artist.Id).ToArray();
         }
     }
@@ -226,7 +226,7 @@ public sealed class LibraryCatalog
 
     public IReadOnlyList<string> GetArtistSongIds(string artistId)
     {
-        lock (gate) return SongAssociations.Where(pair => pair.Value.Credits.Any(credit => credit.ArtistId == artistId && credit.Role == "performer"))
+        lock (gate) return SongAssociations.Where(pair => pair.Value.Credits.Any(credit => credit.ArtistId == artistId && credit.Role is "performer" or "composer"))
             .Select(pair => pair.Key).ToArray();
     }
 

@@ -375,6 +375,11 @@ public sealed partial class MainWindow
         var scroll = FindChild<ScrollViewer>(list);
         if (!list.IsLoaded || scroll is null) return;
         ConfigureOverviewScrollbar(list, scroll);
+        if (list == LibrarySongs || list == FavoriteSongs)
+        {
+            ConfigureCatalogHeader(list, scroll);
+            return;
+        }
         if (!entityOverviews.TryGetValue(list, out var entity)) return;
         Grid page = entity.PageGrid;
         if (page.ActualHeight <= 0 || page.ActualWidth <= 0) return;

@@ -349,6 +349,8 @@ public sealed partial class MainWindow
             || actions.Children.OfType<Button>().FirstOrDefault() is not { } remove)
         { failures.Add("No real remove button found for click regression."); return; }
         row.ShowActions(true); Root.UpdateLayout();
+        if (remove.Width != 26 || remove.Height != 26 || remove.Content is not FontIcon { FontSize: 12 })
+            failures.Add("The queue minus and song plus must share 26px buttons and 12px icons.");
         int before = viewModel.Queue.Pending.Count;
         var peer = new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(remove);
         var provider = peer.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)

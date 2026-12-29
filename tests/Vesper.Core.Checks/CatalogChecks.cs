@@ -151,8 +151,24 @@ internal static class CatalogChecks
             && multi.Catalog.GetSongCredits("collaboration").Count == 3,
             "结构化合作演唱分别关联艺人，作曲角色保留但不混入演唱搜索实体");
         string composerId = multi.Catalog.Artists.Single(artist => artist.Name == "作曲家").Id;
-        check(multi.Catalog.GetArtistSongIds(composerId).Count == 0 && multi.Catalog.GetArtistAlbums(composerId).Count == 0,
-            "演唱艺人页的歌曲及专辑查询不会把单纯作曲署名当作演唱关联");
+        check(multi.Catalog.GetArtistSongIds(composerId).Single() == "collaboration" && multi.Catalog.GetArtistAlbums(composerId).Count == 1,
+            "作曲家页可查看作曲歌曲及专辑");
+        var composerOnly = new SongDetails(Local: new(Artist: "主唱"), Online: new()
+            { ArtistCredits = [new("作者", "composer")] }).Effective("曲目");
+        check(composerOnly.ArtistCredits.Any(c => c is { Role: "composer", Name: "作者" })
+            && composerOnly.ArtistCredits.Single(c => c.Role == "performer").Name == "主唱",
+            "仅含作曲署名的联网补充不丢失本地演唱者或作曲家");
+        var tags = MusicArtistCredit.FromTags("艺人 / 嘉宾", "作曲家；AC/DC / 作曲家");
+        multi.Details["collaboration"] = new(Local: new("合作曲", "艺人 / 嘉宾", "合辑") { ArtistCredits = tags },
+            Online: new("合作曲", "艺人 / 嘉宾", "合辑") { ArtistCredits = [new("作曲家", "composer"), new("艺人", "composer")] });
+        multi.Catalog.Reconcile(multi);
+        check(multi.Catalog.GetSongArtists("collaboration", "composer").Select(a => a.Name).SequenceEqual(["作曲家", "AC/DC", "艺人"])
+            && multi.Catalog.GetArtistSongIds(multi.Catalog.GetSongArtists("disc-one").Single().Id).Count == 3,
+            "本地和在线作曲家去重，人物页合并演唱及作曲且不重复同一首歌");
+        multi.Details["disc-two"] = new(Local: new("碟二", "艺人", "双碟")
+            { DiscNumber = 2, TrackNumber = 2, ArtistCredits = MusicArtistCredit.FromTags("艺人", "作曲家") });
+        multi.Catalog.Reconcile(multi);
+        check(multi.Catalog.Snapshot().GetArtistSongIds(composerId).Count == 2, "增量标签刷新保留作曲家身份并更新目录快照");
         multi.Catalog.AddAlbumTrack(doubleAlbum, "collaboration", 2, 7);
         multi.Catalog.Reconcile(multi);
         check(multi.Catalog.GetAlbumTracks(doubleAlbum).Any(track => track.SongId == "collaboration" && track.TrackNumber == 7)

@@ -160,16 +160,16 @@ public sealed partial class MainWindow
                 var caption = list == LibrarySongs ? LibraryTitleBold : FavoriteTitleBold;
                 Check(OverviewBackdrop.Visibility == Visibility.Collapsed && overviewBackdropList is null
                     && overviewBackdropMotion is null && !overviewMotions.ContainsKey(list), label + ": compact page retained a hero.");
-                Check(parts.Hero.ActualHeight == 48 && Math.Abs(parts.Hero.ActualWidth - parts.Page.ActualWidth) <= .5
-                    && caption.Text == source && caption.FontWeight.Weight == 700 && caption.FontSize == 21
+                Check(parts.Hero.ActualHeight == Math.Round(parts.Page.ActualHeight * .26) && Math.Abs(parts.Hero.ActualWidth - parts.Page.ActualWidth) <= .5
+                    && caption.Text == (source == "曲库" ? "Library" : "Favourites") && caption.FontWeight.Weight == 700 && caption.FontSize is >= 64 and <= 72
                     && Math.Abs(caption.TransformToVisual(parts.Page).TransformPoint(default).X - 16) <= .5,
                     label + ": header anchor, typography or caption changed.");
                 Check(columns.Visibility == Visibility.Visible && columns.ActualHeight == 30
-                    && columns.TransformToVisual(parts.Page).TransformPoint(default).Y == 48
+                    && Math.Abs(columns.TransformToVisual(parts.Page).TransformPoint(default).Y - visibleHeight) <= 1
                     && list.TransformToVisual(parts.Page).TransformPoint(default).Y == 78
                     && columns.BorderThickness.Bottom == 1,
                     label + ": sticky columns moved during navigation or scrolling.");
-                Check(columns.ColumnDefinitions[3].Width.IsStar == (list.ActualWidth >= 760),
+                Check(columns.ColumnDefinitions[4].Width.IsStar == (list.ActualWidth >= 626),
                     label + ": wrong column breakpoint.");
             }
             else Check(OverviewBackdrop.Visibility == Visibility.Visible && ReferenceEquals(overviewBackdropList, list)
@@ -205,9 +205,9 @@ public sealed partial class MainWindow
                 $"{label}: backdrop leaked accent into the list margin at (8,{belowY:F1}).");
             Check(Difference(sourceBelow, plainBelow) <= 3 && Difference(patchBelow, plainBelow) <= 3,
                 label + ": source hero and backdrop do not end at the same scrolled header boundary.");
-            Check(Difference(normalTop, sourceTop) <= 3 && Difference(normalTop, patchTop) <= 5,
+            Check(Difference(normalTop, sourceTop) <= 3 && (catalog && compact || Difference(normalTop, patchTop) <= 5),
                 label + ": the upper accent patch no longer matches the painted source hero.");
-            Check(catalog ? Difference(normalTop, plainTop) <= 3 : Difference(patchTop, plainTop) >= 8,
+            Check(catalog ? (compact ? Difference(normalTop, plainTop) > 0 : Difference(normalTop, plainTop) <= 3) : Difference(patchTop, plainTop) >= 8,
                 label + ": the painted header background does not match its page type.");
             double titleLeftInset = catalog ? 12 : 24;
             if (entityFixtures.TryGetValue(source, out var fixture))
@@ -333,9 +333,9 @@ public sealed partial class MainWindow
                     if (isAlbum && !compact && entity.SongList.ContainerFromIndex(0) is ListViewItem firstItem
                         && firstItem.ContentTemplateRoot is Grid itemRoot
                         && itemRoot.FindName("EntitySongRowHost") is Grid rowHost
-                        && rowHost.FindName("EntitySongDivider") is Border rowDivider
                         && rowHost.FindName("EntitySongHoverPill") is Border hoverPill
-                        && FindChild<SongRowSurface>(rowHost) is { } albumSurface)
+                        && FindChild<SongRowSurface>(rowHost) is { } albumSurface
+                        && albumSurface.FindName("SongDivider") is Border rowDivider)
                     {
                         var discBorder = itemRoot.Children.OfType<Border>().First();
                         Check(discBorder.Visibility == Visibility.Visible
@@ -343,10 +343,10 @@ public sealed partial class MainWindow
                             && Grid.GetRow(discBorder) == 0 && Grid.GetRow(rowHost) == 1
                             && FindChild<Microsoft.UI.Xaml.Controls.Primitives.ListViewItemPresenter>(firstItem) is null
                             && FindChild<ContentPresenter>(firstItem)?.CornerRadius.TopLeft == 8
-                            && Math.Abs(rowDivider.ActualWidth - rowHost.ActualWidth) <= .5
+                            && Math.Abs(rowDivider.ActualWidth - rowHost.ActualWidth + 90) <= 1
                             && Math.Abs(hoverPill.ActualWidth - rowHost.ActualWidth) <= .5
                             && albumSurface.BorderThickness.Bottom == 0,
-                            key + ": multi-disc heading must sit outside the hover pill and row divider must span full width under #.");
+                            key + ": multi-disc heading must sit outside the hover pill and divider must start at the artwork.");
                         if (rowHost.FindName("EntitySongPressPill") is Border pressPill)
                         {
                             hoverPill.Opacity = 1;

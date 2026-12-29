@@ -68,6 +68,7 @@ public sealed partial class MainWindow : Window
         if (Environment.GetEnvironmentVariable("VESPER_PERF_TRACE_PATH") is { Length: > 0 } tracePath)
             responsivenessTrace = new(DispatcherQueue, tracePath, GetOverviewDiagnostics);
         PageArea.DataContext = viewModel;
+        InitializeColumns(preferences);
         InitializeLibraryPresentation();
         InitializeQueuePresentation(preferences);
         InitializeSearchPresentation();
@@ -484,7 +485,7 @@ public sealed partial class MainWindow : Window
                 PreferOnlineArtworkOverLocal: preferOnlineArtworkOverLocal,
                 AutoCheckUpdates: autoCheckUpdates,
                 IgnoredUpdateVersion: ignoredUpdateVersion,
-                AppTheme: CurrentAppThemeMode)));
+                AppTheme: CurrentAppThemeMode, SongColumns: ColumnPreferences)));
             File.Move(temporary, preferencesPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

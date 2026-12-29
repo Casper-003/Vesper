@@ -188,23 +188,43 @@ public sealed partial class MainWindow
             await Task.Delay(180); Root.UpdateLayout(); ConfigureOverview(FavoriteSongs);
             await Task.Delay(120);
             if (Math.Abs(FavoriteHeader.ActualWidth - FavoritesPage.ActualWidth) > .5
-                || FavoriteHeader.ActualHeight != 48 || FavoriteTitleBold.Text != "收藏"
-                || FavoriteTitleBold.FontSize != 21 || FavoriteTitleBold.FontWeight.Weight != 700
+                || FavoriteHeader.ActualHeight != Math.Round(FavoritesPage.ActualHeight * .26) || FavoriteTitleBold.Text != "Favourites"
+                || FavoriteTitleBold.FontSize is < 64 or > 72 || FavoriteTitleBold.FontWeight.Weight != 700
                 || FavoriteColumns.Visibility != Visibility.Visible || FavoriteColumns.ActualHeight != 30
-                || Math.Abs(FavoriteSongs.ActualWidth - FavoritesPage.ActualWidth + 32) > 1)
-                failures.Add("Favorites must keep its compact header, full-width columns and rows at large sizes.");
+                || Math.Abs(FavoriteSongs.ActualWidth - FavoritesPage.ActualWidth + 12) > 1)
+                failures.Add("Favorites must keep its expanded header, full-width columns and rows at large sizes.");
             var favoriteViewer = FindChild<ScrollViewer>(FavoriteSongs)!;
-            foreach (double width in new[] { 759d, 760d, 900d })
+            ShowYearSwitch.IsOn = true;
+            foreach (double width in new[] { 625d, 626d, 711d, 712d, 765d, 766d, 900d })
             {
                 FavoriteSongs.Width = width;
                 Root.UpdateLayout();
                 await Task.Delay(60);
-                bool showAlbum = FavoriteSongs.ActualWidth >= 760;
-                if (FavoriteColumns.ColumnDefinitions[3].Width.IsStar != showAlbum
+                bool Matches(Grid grid) => grid.ColumnDefinitions[4].Width.IsStar == (width >= 626)
+                    && grid.ColumnDefinitions[5].Width.IsStar == (width >= 712)
+                    && grid.ColumnDefinitions[6].Width.IsStar == (width >= 766);
+                if (!Matches(FavoriteColumns)
                     || FavoriteSongs.ContainerFromIndex(0) is not ListViewItem { ContentTemplateRoot: SongRowSurface firstRow }
-                    || firstRow.ColumnDefinitions[3].Width.IsStar != showAlbum)
-                    failures.Add($"Header and song columns must change together at the 760 DIP breakpoint ({width}).");
+                    || !Matches(firstRow))
+                    failures.Add($"Header and song columns must change together at width {width}.");
             }
+            ShowComposerSwitch.IsOn = false;
+            Root.UpdateLayout();
+            await Task.Delay(60);
+            if (FavoriteColumns.ColumnDefinitions[5].Width.IsStar || !ColumnPreferences.ShowYear || ColumnPreferences.ShowComposer)
+                failures.Add($"Composer and year switches must take effect independently: {ColumnPreferences}, visible={FavoriteColumns.ColumnDefinitions[5].Width.IsStar}, loaded={FavoriteSongs.IsLoaded}.");
+            var custom = new Vesper.Core.SongColumnLayout(ColumnPreferences, Vesper.Core.SongTableKind.Catalog, 774).Drag(0, 24);
+            ChangeColumns(custom, true);
+            double customWidth = FavoriteColumns.ColumnDefinitions[2].Width.Value;
+            var reset = new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(ResetColumnWidths)
+                .GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke) as Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider;
+            reset?.Invoke();
+            await Task.Delay(80);
+            if (ColumnPreferences.Weights is not null || !ColumnPreferences.ShowYear || ColumnPreferences.ShowComposer
+                || Math.Abs(FavoriteColumns.ColumnDefinitions[2].Width.Value - customWidth) < 20)
+                failures.Add("Reset must restore only widths and refresh the visible table.");
+            ShowComposerSwitch.IsOn = true;
+            ShowYearSwitch.IsOn = false;
             FavoriteSongs.ClearValue(FrameworkElement.WidthProperty);
             Root.UpdateLayout();
             FavoriteSongs.UpdateLayout();
@@ -214,7 +234,7 @@ public sealed partial class MainWindow
                 : container.ActualHeight + container.Margin.Top + container.Margin.Bottom).ToArray();
             double rowsHeight = measuredRowHeights.Sum();
             double requiredContentHeight = rowsHeight
-                + FavoriteSongs.Padding.Top + FavoriteSongs.Padding.Bottom;
+                + FavoriteHeaderSpace.Height + FavoriteSongs.Padding.Top + FavoriteSongs.Padding.Bottom;
             double initialSevenRowsRequiredHeight = requiredContentHeight;
             bool fitsViewport = rowsMeasured && requiredContentHeight <= favoriteViewer.ViewportHeight + .5;
             int actualRows = 7;
@@ -226,7 +246,7 @@ public sealed partial class MainWindow
                 // Pick the largest meaningful short list solely from measured row,
                 // header and viewport geometry. Extent/scrollability play no role in
                 // choosing this count, so blank scrolling cannot turn itself green.
-                double fixedContentHeight = FavoriteSongs.Padding.Top + FavoriteSongs.Padding.Bottom;
+                double fixedContentHeight = FavoriteHeaderSpace.Height + FavoriteSongs.Padding.Top + FavoriteSongs.Padding.Bottom;
                 while (actualRows >= 3 && fixedContentHeight + measuredRowHeights.Take(actualRows).Sum() > favoriteViewer.ViewportHeight + .5)
                     actualRows--;
                 if (actualRows >= 3)
@@ -243,7 +263,7 @@ public sealed partial class MainWindow
                     rowsHeight = resizedContainers.Where(container => container is not null)
                         .Sum(container => container!.ActualHeight + container.Margin.Top + container.Margin.Bottom);
                     requiredContentHeight = rowsHeight
-                        + FavoriteSongs.Padding.Top + FavoriteSongs.Padding.Bottom;
+                        + FavoriteHeaderSpace.Height + FavoriteSongs.Padding.Top + FavoriteSongs.Padding.Bottom;
                     fitsViewport = rowsMeasured && requiredContentHeight <= favoriteViewer.ViewportHeight + .5;
                 }
                 else
@@ -286,8 +306,8 @@ public sealed partial class MainWindow
             else shortLists++;
             viewModel.Results.Clear();
             Root.UpdateLayout();
-            if (LibraryColumns.Visibility != Visibility.Collapsed || LibraryHeader.ActualHeight != 48)
-                failures.Add("Empty library must release the sticky header row and preserve the compact title.");
+            if (LibraryColumns.Visibility != Visibility.Collapsed || LibraryHeader.ActualHeight != Math.Round(LibraryPage.ActualHeight * .26))
+                failures.Add("Empty library must release the sticky header row and preserve the expanded title.");
         }
         finally
         {

@@ -12,7 +12,13 @@ public sealed record SongMetadata(string Title = "", string Artist = "", string 
 }
 
 public sealed record MusicExternalId(string Provider, string Kind, string Value);
-public sealed record MusicArtistCredit(string Name, string Role = "performer", IReadOnlyList<MusicExternalId>? ExternalIds = null);
+public sealed record MusicArtistCredit(string Name, string Role = "performer", IReadOnlyList<MusicExternalId>? ExternalIds = null)
+{
+    public static MusicArtistCredit[] FromTags(string artist, string composer) =>
+        ArtistNameSplitter.Split(artist).Select(name => new MusicArtistCredit(name))
+            .Concat(ArtistNameSplitter.Split(composer).Select(name => new MusicArtistCredit(name, "composer")))
+            .ToArray();
+}
 
 public sealed record SongCorrections(string Title, string Artist, string Album, DateTimeOffset ModifiedAt);
 
@@ -86,18 +92,26 @@ public sealed record SongDetails(SongMetadata? Local = null, SongMetadata? Onlin
                 .Where(id => !ids.Any(old => old.Provider == id.Provider && old.Kind == id.Kind && old.Value != id.Value));
             ids = ids.Concat(accepted).Distinct().ToArray();
         }
-        var creditSource = !artistEdited && Same(result.Artist, local.Artist) && local.ArtistCredits.Count > 0 ? local
+        var creditSource = !artistEdited && Same(result.Artist, local.Artist) && local.ArtistCredits.Any(credit => credit.Role == "performer") ? local
             : !artistEdited && Same(result.Artist, online.Artist) ? online : null;
-        var credits = (creditSource?.ArtistCredits ?? []).Where(credit => !string.IsNullOrWhiteSpace(credit.Name)).ToList();
-        if (!artistEdited && Same(result.Artist, online.Artist))
+        // Composer tags belong to the recording even if online performer spelling wins.
+        var credits = (creditSource?.ArtistCredits ?? []).Where(credit => credit.Role != "composer")
+            .Concat(local.ArtistCredits.Where(credit => credit.Role == "composer"))
+            .Where(credit => !string.IsNullOrWhiteSpace(credit.Name)).ToList();
+        bool sameArtist = Same(result.Artist, online.Artist);
+        if (!artistEdited && (sameArtist || string.IsNullOrWhiteSpace(online.Artist)))
         {
-            foreach (var credit in online.ArtistCredits.Where(credit => credit.Role != "performer"))
+            // A composer-only enrichment may carry no performer field.
+            var supplemental = online.ArtistCredits.Where(credit => !string.IsNullOrWhiteSpace(credit.Name)
+                && (sameArtist ? credit.Role != "performer" : credit.Role == "composer"));
+            foreach (var credit in supplemental)
                 if (!credits.Any(old => Same(old.Name, credit.Name) && old.Role == credit.Role
                     && !(old.ExternalIds ?? []).Any(prior => (credit.ExternalIds ?? []).Any(next =>
                         prior.Provider == next.Provider && prior.Kind == next.Kind && prior.Value != next.Value)))) credits.Add(credit);
             for (int i = 0; i < credits.Count; i++)
             {
                 var credit = credits[i];
+                if (!sameArtist && credit.Role != "composer") continue;
                 var matching = online.ArtistCredits.Where(other => Same(other.Name, credit.Name) && other.Role == credit.Role).ToArray();
                 if (matching.Length != 1) continue;
                 var prior = credit.ExternalIds ?? [];

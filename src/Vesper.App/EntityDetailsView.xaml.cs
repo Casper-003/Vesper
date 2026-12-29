@@ -169,7 +169,7 @@ public sealed partial class EntityDetailsView : UserControl
         this.host = host;
         this.isAlbum = isAlbum;
         InitializeComponent();
-        _ = new SongColumns(EntitySongs, EntityColumns, isAlbum ? SongTableKind.Album : SongTableKind.Artist);
+        _ = new SongColumns(host, EntitySongs, EntityColumns, isAlbum ? SongTableKind.Album : SongTableKind.Artist);
         host.UpdateEntityHeroColors(this, null);
         EntityCoverPlaceholder.Glyph = isAlbum ? "\uE93C" : "\uE716";
         EntityCoverFrame.CornerRadius = new CornerRadius(isAlbum ? 4 : 36);
@@ -231,8 +231,7 @@ public sealed partial class EntityDetailsView : UserControl
             || !ReferenceEquals(bannerFeatheredSource, bannerFeathered);
         IReadOnlyList<AlbumTrackLabel> trackLabels = isAlbum
             ? AlbumTrackLayout.Build(songs.Select(song => new AlbumTrackPosition(song.DiscNumber, song.TrackNumber)).ToArray()) : [];
-        string RowNumber(int index) => !isAlbum ? "" : songs[index].TrackNumber is > 0 ? trackLabels[index].Number
-            : songs[index].Number.Length > 0 ? songs[index].Number : "—";
+        string RowNumber(int index) => isAlbum ? trackLabels[index].Number : (index + 1).ToString();
         bool layoutChanged = heroChanged || EntityHeroTitle.Text != title || EntitySubtitle.Text != subtitle
             || !rows.Select(row => row.Song.Song.Id).SequenceEqual(songs.Select(row => row.Song.Song.Id))
             || isAlbum && !rows.Select(row => (row.Number, row.DiscHeading)).SequenceEqual(
