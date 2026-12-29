@@ -70,6 +70,8 @@ public sealed partial class MainWindow : Window
         PageArea.DataContext = viewModel;
         InitializeColumns(preferences);
         InitializeLibraryPresentation();
+        viewModel.Results.CollectionChanged += OnCatalogCollectionChangedForAmbient;
+        viewModel.FavoriteResults.CollectionChanged += OnCatalogCollectionChangedForAmbient;
         InitializeQueuePresentation(preferences);
         InitializeSearchPresentation();
         viewModel.HideUnavailable = preferences.HideUnavailable;
@@ -140,7 +142,7 @@ public sealed partial class MainWindow : Window
             SavePreferences();
         });
         systemUi.ColorValuesChanged += OnSystemColorsChanged;
-        Closed += (_, _) => { closed = true; activeThemedBackdrop = null; DisposeWindowChromeBridge(); DisposeTrayIcon(); DisposeWindowIcons(); ResetBrowserCardTransition(); responsivenessTrace?.Dispose(); systemUi.ColorValuesChanged -= OnSystemColorsChanged; CloseSearchPresentation(); CloseQueuePresentation(); CloseOverviewScrollbars(); CloseLibraryPresentation(); };
+        Closed += (_, _) => { closed = true; activeThemedBackdrop = null; viewModel.Results.CollectionChanged -= OnCatalogCollectionChangedForAmbient; viewModel.FavoriteResults.CollectionChanged -= OnCatalogCollectionChangedForAmbient; CloseCatalogAmbientPresentation(); DisposeWindowChromeBridge(); DisposeTrayIcon(); DisposeWindowIcons(); ResetBrowserCardTransition(); responsivenessTrace?.Dispose(); systemUi.ColorValuesChanged -= OnSystemColorsChanged; CloseSearchPresentation(); CloseQueuePresentation(); CloseOverviewScrollbars(); CloseLibraryPresentation(); };
         Activated += (_, args) =>
         {
             if (closed) return;
@@ -152,6 +154,9 @@ public sealed partial class MainWindow : Window
         };
         NavigateShell(new ShellNavigationRequest("首页", this));
     }
+
+    private void OnCatalogCollectionChangedForAmbient(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) =>
+        ScheduleCatalogAmbientRefresh();
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {

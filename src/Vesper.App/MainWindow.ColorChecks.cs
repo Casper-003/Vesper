@@ -90,7 +90,7 @@ public sealed partial class MainWindow
                 || viewModel.Library.Songs.Count != 0 || viewModel.Library.Directories.Count != 0)
                 throw new InvalidOperationException("Color checks require a fresh isolated mode.");
             var fixtureSongs = Enumerable.Range(0, 72).Select(index =>
-                new LibrarySongItem(new Song("color-" + index, "Color fixture track " + index.ToString("D2"), []))
+                new LibrarySongItem(new Song("color-" + index, "Color fixture track " + index.ToString("D2"), ["fixture://" + index]))
                 { MetadataLoaded = true }).ToArray();
             foreach (var song in fixtureSongs) { viewModel.Results.Add(song); viewModel.FavoriteResults.Add(song); }
             const string albumKey = "__color-album", artistKey = "__color-artist";
@@ -105,37 +105,108 @@ public sealed partial class MainWindow
             {
                 string theme = dark ? "Dark" : "Light";
                 Root.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
+                songCoverSwatches.Clear();
+                RefreshCatalogAmbientPalettes(force: true);
                 ApplyOverviewTheme(dark);
                 var neutral = HeroPalette.Create(dark);
+                var defaultAmbient = HeroPalette.CreateCatalogAmbient(dark);
                 await Navigate("曲库");
                 Check(BrowserCardChrome.Visibility == Visibility.Visible && BrowserCardChrome.Background is SolidColorBrush
                     && PageArea.Background is SolidColorBrush body && body.Color.A == 0,
                     theme + ": transparent page body preserves the canvas chrome.");
-                var neutralCapture = await Capture();
-                int[] neutralTop = Pixel(neutralCapture, LibraryPage, new Point(8, 20));
-                if (dark) await SavePreview("colors-dark-library", neutralCapture);
-                foreach (var (key, page, header, title) in new[]
+                var defaultCapture = await Capture();
+                int[] defaultTop = Pixel(defaultCapture, LibraryPage, new Point(8, 20));
+                int[] defaultBody = Pixel(defaultCapture, LibraryPage, new Point(8, 120));
+                if (dark) await SavePreview("colors-dark-library", defaultCapture);
+                Check(Difference(defaultTop, defaultBody) >= 6
+                    && Difference(defaultTop, CompositeOverRoot(defaultAmbient.Top, defaultAmbient.TopAlpha, dark)) <= 5,
+                    theme + ": empty-swatch library uses the subtle default twilight ambient wash.");
+
+                await Navigate("创作");
+                Check(CreationHeader.Background is SolidColorBrush { Color.A: 0 } && OverviewBackdrop.Visibility == Visibility.Collapsed
+                    && overviewBackdropList is null && Math.Abs(CreationHeader.ActualHeight - 48) <= 1,
+                    theme + ": creation page keeps a plain transparent compact header without backdrop.");
+
+                foreach (var (key, page, header, title, expectedBrush) in new[]
                 {
-                    ("曲库", LibraryPage, LibraryHeader, LibraryTitleBold),
-                    ("收藏", FavoritesPage, FavoriteHeader, FavoriteTitleBold),
-                    ("创作", CreationPage, CreationHeader, CreationTitleBold)
+                    ("曲库", LibraryPage, LibraryHeader, LibraryTitleBold, LibraryAmbientBrush),
+                    ("收藏", FavoritesPage, FavoriteHeader, FavoriteTitleBold, FavoriteAmbientBrush)
                 })
                 {
-                    if (key != "曲库") await Navigate(key);
-                    Check(header.Background is SolidColorBrush { Color.A: 0 } && OverviewBackdrop.Visibility == Visibility.Collapsed
-                        && overviewBackdropList is null
-                        && Math.Abs(header.ActualHeight - (key == "创作" ? 48 : Math.Max(100, Math.Round(page.ActualHeight * .26)))) <= 1,
-                        theme + ": " + key + " must not retain the neutral hero or a shared backdrop.");
-                    Check(title.Text == (key == "曲库" ? "Library" : key == "收藏" ? "Favourites" : key) && title.FontWeight.Weight == 700
+                    await Navigate(key);
+                    Check(header.Background is SolidColorBrush { Color.A: 0 } && OverviewBackdrop.Visibility == Visibility.Visible
+                        && ReferenceEquals(OverviewBackdrop.Background, expectedBrush)
+                        && Math.Abs(header.ActualHeight - Math.Max(100, Math.Round(page.ActualHeight * .26))) <= 1,
+                        theme + ": " + key + " shares its ambient gradient with the navigation backdrop.");
+                    Check(title.Text == (key == "曲库" ? "Library" : "Favourites") && title.FontWeight.Weight == 700
                         && (dark ? (Foreground(title) & 255) >= 220 : (Foreground(title) & 255) < 90),
                         theme + ": " + key + " title uses the primary theme foreground.");
                     var capture = await Capture();
                     var topPixel = Pixel(capture, page, new Point(8, 20));
                     var bodyPixel = Pixel(capture, page, new Point(8, 120));
-                    Check(Difference(topPixel, bodyPixel) <= 3 && Difference(topPixel, neutralTop) <= 3,
-                        theme + ": " + key + " should paint the same canvas at the header and margin.");
-                    diagnostics.Add(new { Theme = theme, Label = key, Rgb = topPixel });
+                    Check(Difference(topPixel, bodyPixel) >= 6,
+                        theme + ": " + key + " header shows a gentle ambient tint distinct from the plain canvas.");
+                    diagnostics.Add(new { Theme = theme, Label = key + "Default", Rgb = topPixel });
                 }
+
+                // Inject cool library swatches and warm favorites swatches to verify independent synthesis and fallback.
+                foreach (var song in fixtureSongs.Take(12)) songCoverSwatches[song.Song.Id] = cool;
+                viewModel.FavoriteResults.Clear();
+                foreach (var song in fixtureSongs.Skip(12).Take(8))
+                {
+                    songCoverSwatches[song.Song.Id] = warm;
+                    viewModel.FavoriteResults.Add(song);
+                }
+                RefreshCatalogAmbientPalettes(force: true);
+                var expectedLibAmbient = HeroPalette.CreateCatalogAmbient(dark, CoverPalette.SynthesizeCatalogSwatches([cool, cool]));
+                var expectedFavAmbient = HeroPalette.CreateCatalogAmbient(dark, CoverPalette.SynthesizeCatalogSwatches([warm, warm]));
+                await Navigate("曲库");
+                var libColoredCapture = await Capture();
+                int[] libColoredTop = Pixel(libColoredCapture, LibraryPage, new Point(8, 2));
+                Check(Difference(libColoredTop, CompositeOverRoot(expectedLibAmbient.Top, expectedLibAmbient.TopAlpha, dark)) <= 5
+                    && Difference(libColoredTop, Pixel(defaultCapture, LibraryPage, new Point(8, 2))) >= 5,
+                    theme + ": library header shifts to a muted cool tint matching its songs.");
+                if (!dark) await SavePreview("colors-light-library-cool", libColoredCapture);
+                await Navigate("收藏");
+                var favColoredCapture = await Capture();
+                int[] favColoredTop = Pixel(favColoredCapture, FavoritesPage, new Point(8, 2));
+                Check(Difference(favColoredTop, CompositeOverRoot(expectedFavAmbient.Top, expectedFavAmbient.TopAlpha, dark)) <= 5
+                    && Difference(favColoredTop, libColoredTop) >= 8,
+                    theme + ": favorites header independently synthesizes its own warm muted tint.");
+                if (!dark) await SavePreview("colors-light-favorites-warm", favColoredCapture);
+                diagnostics.Add(new { Theme = theme, Label = "LibraryCool", Rgb = libColoredTop });
+                diagnostics.Add(new { Theme = theme, Label = "FavoritesWarm", Rgb = favColoredTop });
+
+                // Favorites with no known swatches fall back to the library's ambient palette.
+                foreach (var song in fixtureSongs.Skip(12).Take(8)) songCoverSwatches.Remove(song.Song.Id);
+                RefreshCatalogAmbientPalettes(force: true);
+                Check(Stops(FavoriteAmbientBrush).SequenceEqual(Stops(LibraryAmbientBrush)),
+                    theme + ": favorites without cover swatches inherit the library ambient palette.");
+
+                // Scroll clipping check on Library ambient wash.
+                await Navigate("曲库");
+                var libScroll = FindChild<ScrollViewer>(LibrarySongs)!;
+                var libBrushBeforeScroll = LibraryAmbientBrush;
+                var libStopsBeforeScroll = Stops(LibraryAmbientBrush);
+                libScroll.ChangeView(null, Math.Min(libScroll.ScrollableHeight, LibraryHeader.Height + 60), null, true);
+                await Settle(20);
+                var libNormal = await Capture();
+                LibraryHeader.Opacity = 0;
+                var libBackdropOnly = await Capture();
+                OverviewBackdrop.Visibility = Visibility.Collapsed;
+                var libBodyOnly = await Capture();
+                OverviewBackdrop.Visibility = Visibility.Visible; LibraryHeader.Opacity = 1;
+                Check(ReferenceEquals(LibraryAmbientBrush, libBrushBeforeScroll) && Stops(LibraryAmbientBrush).SequenceEqual(libStopsBeforeScroll)
+                    && Difference(Pixel(libNormal, LibraryPage, new Point(8, 20)), Pixel(libBackdropOnly, LibraryPage, new Point(8, 20))) <= 4
+                    && Difference(Pixel(libNormal, LibraryPage, new Point(8, 72)), Pixel(libBodyOnly, LibraryPage, new Point(8, 72))) <= 3,
+                    theme + ": collapsed library ambient wash stays clipped to 48px with zero leak below.");
+                libScroll.ChangeView(null, 0, null, true);
+                await Settle(8);
+                viewModel.FavoriteResults.Clear();
+                foreach (var song in fixtureSongs) viewModel.FavoriteResults.Add(song);
+                songCoverSwatches.Clear();
+                RefreshCatalogAmbientPalettes(force: true);
+                int[] neutralTop = defaultTop;
 
                 var accent = appliedAccent;
                 album.ApplyHeroPalette(dark, cool);

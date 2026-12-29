@@ -233,7 +233,7 @@ public sealed partial class MainWindow
                 if (Current())
                 {
                     RememberArtworkSwatch(image, color);
-                    song.CoverColor = color; song.Cover = image;
+                    RecordSongCoverSwatch(song, color); song.Cover = image;
                     QueueVisibleArtworkForSong(song.Song.Id);
                 }
             }

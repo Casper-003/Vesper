@@ -71,9 +71,9 @@ public sealed partial class MainWindow
             viewer.ChangeView(null, Math.Min(viewer.ScrollableHeight, 340), null, true);
             await Task.Delay(100);
             Check(viewer.VerticalOffset > 100, "the compact-header fixture must actually scroll.");
-            Check(OverviewBackdrop.Visibility == Visibility.Collapsed && overviewBackdropList is null
-                && overviewBackdropMotion is null && !overviewMotions.ContainsKey(LibrarySongs),
-                "the compact header must not attach a hero motion or backdrop.");
+            Check(OverviewBackdrop.Visibility == Visibility.Visible && ReferenceEquals(overviewBackdropList, LibrarySongs)
+                && catalogMotions.ContainsKey(LibrarySongs) && !overviewMotions.ContainsKey(LibrarySongs),
+                "the catalog header must bind its ambient wash backdrop without attaching an entity hero motion.");
             var anchor = title.TransformToVisual(LibraryPage).TransformPoint(default);
             double columnY = columns.TransformToVisual(LibraryPage).TransformPoint(default).Y;
             Check(LibraryHeader.Height == Math.Round(LibraryPage.ActualHeight * .26)
@@ -109,9 +109,10 @@ public sealed partial class MainWindow
             while (queueSidebarAnimating && libraryWait.ElapsedMilliseconds < 1500) await Task.Delay(16);
             Root.UpdateLayout();
             Check(ReferenceEquals(columns, LibraryColumns) && ReferenceEquals(LibraryTitleBold, title)
-                && !overviewMotions.ContainsKey(LibrarySongs) && OverviewBackdrop.Visibility == Visibility.Collapsed
+                && !overviewMotions.ContainsKey(LibrarySongs) && OverviewBackdrop.Visibility == Visibility.Visible
+                && ReferenceEquals(overviewBackdropList, LibrarySongs)
                 && queueSidebarVisible && !queuePanelOpen,
-                "returning from Create must preserve the original header/title objects and ordinary sidebar.");
+                "returning from Create must preserve the original header/title objects, ambient backdrop and ordinary sidebar.");
         }
         finally
         {

@@ -107,6 +107,7 @@ public sealed partial class MainWindow
         if (closed) return;
         OnOverviewScrollbarIdle();
         viewModel.SetPresentationScrolling(false);
+        FlushPendingCatalogAmbientRefresh();
         SweepViewportArtwork(explicitList);
     }
 
@@ -120,6 +121,7 @@ public sealed partial class MainWindow
         if (closed) return;
         if (!IsAnyOverviewScrollbarDragging()) OnOverviewScrollbarIdle();
         viewModel.SetPresentationScrolling(false);
+        FlushPendingCatalogAmbientRefresh();
         SweepViewportArtwork();
     }
 

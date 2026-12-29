@@ -46,6 +46,8 @@ internal static class OverviewChecks
             && CoverPalette.DominantArgb([]) == 0xFF48545C,
             "单色封面及空图片使用稳定回退色");
 
+        CheckCatalogAmbientPalette(check);
+
         string folder = Path.Combine(root, "overview-media");
         Directory.CreateDirectory(folder);
         for (int i = 0; i < 240; i++)
@@ -92,6 +94,92 @@ internal static class OverviewChecks
             "合并刷新后采用最终标题排序，资料回填仍使用原行对象");
 
         CheckMinimalCollectionChanges(check);
+    }
+
+    private static void CheckCatalogAmbientPalette(Action<bool, string> check)
+    {
+        static (double H, double S, double L) ToHsl(uint argb)
+        {
+            double r = ((argb >> 16) & 0xFF) / 255d, g = ((argb >> 8) & 0xFF) / 255d, b = (argb & 0xFF) / 255d;
+            double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b));
+            double l = (max + min) / 2d, d = max - min;
+            if (d < 1e-6) return (0, 0, l);
+            double s = l > 0.5 ? d / (2d - max - min) : d / (max + min);
+            double h = max == r ? ((g - b) / d + (g < b ? 6d : 0d)) * 60d
+                : max == g ? ((b - r) / d + 2d) * 60d
+                : ((r - g) / d + 4d) * 60d;
+            return (h, s, l);
+        }
+        static uint FromHsl(double h, double s, double l)
+        {
+            h = ((h % 360d) + 360d) % 360d;
+            double c = (1d - Math.Abs(2d * l - 1d)) * s;
+            double x = c * (1d - Math.Abs((h / 60d) % 2d - 1d));
+            double m = l - c / 2d;
+            (double r, double g, double b) = h switch
+            {
+                < 60d => (c, x, 0d), < 120d => (x, c, 0d), < 180d => (0d, c, x),
+                < 240d => (0d, x, c), < 300d => (x, 0d, c), _ => (c, 0d, x)
+            };
+            static byte Byte(double v) => (byte)Math.Clamp((int)Math.Round(v * 255d), 0, 255);
+            return 0xFF000000u | (uint)Byte(r + m) << 16 | (uint)Byte(g + m) << 8 | Byte(b + m);
+        }
+        static double ArcDistance(double a, double b)
+        {
+            double diff = Math.Abs(((a - b + 540d) % 360d) - 180d);
+            return diff;
+        }
+        static double Luminance(uint argb)
+        {
+            static double Linear(byte v)
+            {
+                double s = v / 255d;
+                return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+            }
+            return 0.2126 * Linear((byte)(argb >> 16)) + 0.7152 * Linear((byte)(argb >> 8)) + 0.0722 * Linear((byte)argb);
+        }
+        static double Contrast(uint a, uint b)
+        {
+            double l1 = Luminance(a), l2 = Luminance(b);
+            return (Math.Max(l1, l2) + 0.05) / (Math.Min(l1, l2) + 0.05);
+        }
+
+        var empty = CoverPalette.SynthesizeCatalogSwatches([]);
+        var grays = CoverPalette.SynthesizeCatalogSwatches([0xFF000000, 0xFF404040, 0xFF888888, 0xFFFFFFFF, 0x40FF0000]);
+        check(empty.Primary is null && empty.Secondary is null && grays.Primary is null && grays.Secondary is null,
+            "空曲库或黑白灰及低透明样本回退为空配色");
+
+        uint blue = FromHsl(215, 0.85, 0.50);
+        uint red = FromHsl(5, 0.90, 0.50);
+        var blueDominant = CoverPalette.SynthesizeCatalogSwatches([blue, blue, blue, blue, blue, red]);
+        check(blueDominant.Primary is { } bp && ArcDistance(ToHsl(bp).H, 215) < 12
+            && blueDominant.Secondary is { } bs && ArcDistance(ToHsl(bp).H, ToHsl(bs).H) is >= 19 and <= 50,
+            "多数蓝封面加少量红封面不被拉成泥灰且次色相保持和谐邻近区间");
+
+        var wrapped = CoverPalette.SynthesizeCatalogSwatches([FromHsl(355, 0.85, 0.50), FromHsl(5, 0.85, 0.50)]);
+        check(wrapped.Primary is { } wp && ArcDistance(ToHsl(wp).H, 0) < 8,
+            "跨越 0 度的红紫样本正确沿圆弧收敛到 0 度附近");
+
+        bool readable = true;
+        bool lowSat = true;
+        bool bottomTransparent = true;
+        for (int step = 0; step <= 360; step += 30)
+        {
+            CatalogSwatchPair input = step == 360 ? default : new(FromHsl(step, 1.0, 0.50), FromHsl((step + 35) % 360, 1.0, 0.50));
+            foreach (bool dark in new[] { true, false })
+            {
+                var ambient = HeroPalette.CreateCatalogAmbient(dark, input);
+                bottomTransparent &= ambient.BottomAlpha == 0;
+                double sat = ToHsl(ambient.Top).S;
+                double chroma = (Math.Max((ambient.Top >> 16) & 0xFF, Math.Max((ambient.Top >> 8) & 0xFF, ambient.Top & 0xFF))
+                    - Math.Min((ambient.Top >> 16) & 0xFF, Math.Min((ambient.Top >> 8) & 0xFF, ambient.Top & 0xFF))) / 255d;
+                lowSat &= chroma <= 0.14 && sat <= (dark ? 0.26 : 0.36);
+                double contrast = Contrast(ambient.Top, dark ? 0xFFFFFFFFu : 0xFF1A1A1Au);
+                readable &= contrast >= 7.0;
+            }
+        }
+        check(bottomTransparent && lowSat && readable,
+            "曲库柔和渐变在全色环与默认回退下保持低饱和、底边全透明且满足 WCAG AAA 7:1 对比度");
     }
 
     private static void CheckMinimalCollectionChanges(Action<bool, string> check)

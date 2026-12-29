@@ -505,8 +505,17 @@
         </Grid>
         <Grid x:Name="LibraryPage" SizeChanged="OnCatalogSizeChanged" Visibility="Collapsed">
           <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-          <Grid x:Name="LibraryHeader" Grid.RowSpan="3" VerticalAlignment="Top" Background="Transparent" IsHitTestVisible="False">
-            <Border x:Name="LibraryCompactFill" Height="48" VerticalAlignment="Top" Opacity="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"/>
+          <Grid x:Name="LibraryHeader" Grid.RowSpan="3" Height="200" VerticalAlignment="Top" Background="Transparent" IsHitTestVisible="False">
+            <Border x:Name="LibraryAmbientWash" VerticalAlignment="Stretch" IsHitTestVisible="False">
+              <Border.Background>
+                <LinearGradientBrush x:Name="LibraryAmbientBrush" StartPoint="0,0" EndPoint="0,1">
+                  <GradientStop Color="#FF30323B" Offset="0"/>
+                  <GradientStop Color="#8C2C2E35" Offset="0.58"/>
+                  <GradientStop Color="#0028282C" Offset="1"/>
+                </LinearGradientBrush>
+              </Border.Background>
+            </Border>
+            <Border x:Name="LibraryCompactFill" Height="48" VerticalAlignment="Top" Opacity="0" Background="Transparent" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"/>
             <Canvas x:Name="LibraryTitleMotion" Margin="16,0,0,0">
               <TextBlock x:Name="LibraryTitleBold" Text="Library" FontSize="68" FontWeight="Bold" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
             </Canvas>
@@ -572,8 +581,17 @@
         </Grid>
         <Grid x:Name="FavoritesPage" SizeChanged="OnCatalogSizeChanged" Visibility="Collapsed">
           <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-          <Grid x:Name="FavoriteHeader" Grid.RowSpan="3" VerticalAlignment="Top" Background="Transparent" IsHitTestVisible="False">
-            <Border x:Name="FavoriteCompactFill" Height="48" VerticalAlignment="Top" Opacity="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"/>
+          <Grid x:Name="FavoriteHeader" Grid.RowSpan="3" Height="200" VerticalAlignment="Top" Background="Transparent" IsHitTestVisible="False">
+            <Border x:Name="FavoriteAmbientWash" VerticalAlignment="Stretch" IsHitTestVisible="False">
+              <Border.Background>
+                <LinearGradientBrush x:Name="FavoriteAmbientBrush" StartPoint="0,0" EndPoint="0,1">
+                  <GradientStop Color="#FF30323B" Offset="0"/>
+                  <GradientStop Color="#8C2C2E35" Offset="0.58"/>
+                  <GradientStop Color="#0028282C" Offset="1"/>
+                </LinearGradientBrush>
+              </Border.Background>
+            </Border>
+            <Border x:Name="FavoriteCompactFill" Height="48" VerticalAlignment="Top" Opacity="0" Background="Transparent" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"/>
             <Canvas x:Name="FavoriteTitleMotion" Margin="16,0,0,0">
               <TextBlock x:Name="FavoriteTitleBold" Text="Favourites" FontSize="68" FontWeight="Bold" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
             </Canvas>

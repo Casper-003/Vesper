@@ -158,8 +158,10 @@ public sealed partial class MainWindow
             {
                 var columns = list == LibrarySongs ? LibraryColumns : FavoriteColumns;
                 var caption = list == LibrarySongs ? LibraryTitleBold : FavoriteTitleBold;
-                Check(OverviewBackdrop.Visibility == Visibility.Collapsed && overviewBackdropList is null
-                    && overviewBackdropMotion is null && !overviewMotions.ContainsKey(list), label + ": compact page retained a hero.");
+                Check(OverviewBackdrop.Visibility == Visibility.Visible && ReferenceEquals(overviewBackdropList, list)
+                    && catalogMotions.ContainsKey(list) && !overviewMotions.ContainsKey(list)
+                    && Math.Abs(OverviewBackdrop.ActualHeight - parts.Hero.ActualHeight) <= 1,
+                    label + ": catalog page must share its ambient wash backdrop without entity motion.");
                 Check(Math.Abs(parts.Hero.ActualHeight - Math.Max(100, Math.Round(parts.Page.ActualHeight * .26))) <= 1 && Math.Abs(parts.Hero.ActualWidth - parts.Page.ActualWidth) <= .5
                     && caption.Text == (source == "曲库" ? "Library" : "Favourites") && caption.FontWeight.Weight == 700 && caption.FontSize is >= 64 and <= 72
                     && Math.Abs(caption.TransformToVisual(parts.Page).TransformPoint(default).X - 16) <= .5,
@@ -185,7 +187,7 @@ public sealed partial class MainWindow
                 normal = await Capture();
                 OverviewBackdrop.Visibility = Visibility.Collapsed;
                 withoutBackdrop = await Capture();
-                if (!catalog) OverviewBackdrop.Visibility = Visibility.Visible;
+                OverviewBackdrop.Visibility = Visibility.Visible;
                 parts.Hero.Opacity = 0;
                 backdropOnly = await Capture();
                 OverviewBackdrop.Visibility = Visibility.Collapsed;
@@ -205,9 +207,9 @@ public sealed partial class MainWindow
                 $"{label}: backdrop leaked accent into the list margin at (8,{belowY:F1}).");
             Check(Difference(sourceBelow, plainBelow) <= 3 && Difference(patchBelow, plainBelow) <= 3,
                 label + ": source hero and backdrop do not end at the same scrolled header boundary.");
-            Check(Difference(normalTop, sourceTop) <= 3 && (catalog && compact || Difference(normalTop, patchTop) <= 5),
+            Check(Difference(normalTop, sourceTop) <= 3 && Difference(normalTop, patchTop) <= 5,
                 label + ": the upper accent patch no longer matches the painted source hero.");
-            Check(catalog ? (compact ? Difference(normalTop, plainTop) > 0 : Difference(normalTop, plainTop) <= 3) : Difference(patchTop, plainTop) >= 8,
+            Check(Difference(patchTop, plainTop) >= 8,
                 label + ": the painted header background does not match its page type.");
             double titleLeftInset = catalog ? 12 : 24;
             if (entityFixtures.TryGetValue(source, out var fixture))
@@ -270,7 +272,7 @@ public sealed partial class MainWindow
                     {
                         Navigate(destination); await Settle(4);
                         var destinationList = ListFor(destination);
-                        Check(destinationList is null || !entityOverviews.ContainsKey(destinationList) ? OverviewBackdrop.Visibility == Visibility.Collapsed
+                        Check(destinationList is null || (destinationList != LibrarySongs && destinationList != FavoriteSongs && !entityOverviews.ContainsKey(destinationList)) ? OverviewBackdrop.Visibility == Visibility.Collapsed
                             : OverviewBackdrop.Visibility == Visibility.Visible && ReferenceEquals(overviewBackdropList, destinationList),
                             source + " → " + destination + ": shared backdrop kept the departed source.");
                         Navigate(source); await Settle();
