@@ -6,22 +6,21 @@
     <local:BooleanToVisibilityConverter x:Key="BoolVisibility"/>
     <Style x:Key="SearchVersionButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}"/>
   </UserControl.Resources>
-  <Grid RowSpacing="12" Padding="28,24,28,0">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-    <TextBlock Text="搜索" Style="{StaticResource TitleTextBlockStyle}"/>
-    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="10" Margin="0,4,0,0">
+  <Grid>
+    <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <TextBlock Text="搜索" Style="{StaticResource CompactTitleStyle}" Margin="16,0"/>
+    <Border x:Name="SearchDivider" Style="{StaticResource ScrollDividerStyle}"/>
+    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="10" x:Name="StatusArea" Margin="16,4,16,8">
       <TextBlock x:Name="SearchState" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
       <Button x:Name="RetryButton" Content="重试" Visibility="Collapsed" Click="OnRetry"/>
     </StackPanel>
-    <ListView x:Name="Songs" Grid.Row="2" Padding="0,0,0,12" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnSongClick"
+    <ListView x:Name="Songs" Grid.Row="2" Margin="6,0" Padding="0,0,0,12" ItemContainerStyle="{StaticResource SongRowStyle}" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnSongClick"
         ContainerContentChanging="OnSongContainerChanging"
         ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-        ScrollViewer.VerticalScrollBarVisibility="Auto" SizeChanged="OnResultsSizeChanged">
-      <ListView.ItemContainerStyle>
-        <Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="0"/><Setter Property="Margin" Value="0,2"/></Style>
-      </ListView.ItemContainerStyle>
+        ScrollViewer.VerticalScrollBarVisibility="Hidden" SizeChanged="OnResultsSizeChanged">
+      <ListView.ItemContainerTransitions><TransitionCollection/></ListView.ItemContainerTransitions>
       <ListView.Header>
-        <StackPanel Spacing="20" Margin="0,0,0,12">
+        <StackPanel Spacing="12">
           <Grid x:Name="EntityCards" ColumnSpacing="20" RowSpacing="12" Visibility="Collapsed">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -48,32 +47,38 @@
               <Button x:Name="AlbumOpenButton" Grid.ColumnSpan="2" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Click="OnAlbumClick" Style="{StaticResource SubtleButtonStyle}" AutomationProperties.Name="查看专辑" ToolTipService.ToolTip="{Binding Text, ElementName=AlbumName}"/>
             </Grid>
           </Grid>
-          <TextBlock x:Name="SongHeading" Text="歌曲" FontSize="18" Visibility="Collapsed"/>
+          <Grid x:Name="SongHeading" Style="{StaticResource SongTableHeaderStyle}" Visibility="Collapsed"/>
         </StackPanel>
       </ListView.Header>
       <ListView.ItemTemplate>
         <DataTemplate>
-          <Grid Padding="10,8" ColumnSpacing="12" MinHeight="72" Opacity="{Binding Opacity}">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <Border Width="48" Height="48" CornerRadius="4" Background="{ThemeResource ControlAltFillColorSecondaryBrush}">
+          <local:SongRowSurface Height="56" Padding="12,0"
+              Opacity="{Binding Opacity}">
+            <Border Grid.Column="2" Width="40" Height="40" HorizontalAlignment="Left" CornerRadius="4" Background="{ThemeResource ControlFillColorSecondaryBrush}">
               <Grid>
-                <FontIcon Glyph="&#xE93C;" FontSize="20" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                    Visibility="{Binding Song.HasNoListCover, Converter={StaticResource BoolVisibility}, FallbackValue=Visible}"/>
-                <Image Source="{Binding Song.ListCover}" Stretch="UniformToFill"
-                    Visibility="{Binding Song.HasListCover, Converter={StaticResource BoolVisibility}, FallbackValue=Collapsed}"/>
+                <FontIcon Glyph="&#xE93C;" FontSize="20" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Visibility="{Binding Song.HasNoListCover, Converter={StaticResource BoolVisibility}}"/>
+                <Image Source="{Binding Song.ListCover}" Stretch="UniformToFill" Visibility="{Binding Song.HasListCover, Converter={StaticResource BoolVisibility}}"/>
               </Grid>
             </Border>
-            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-              <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Title}"/>
-              <TextBlock Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>
-              <TextBlock Text="{Binding MatchLabel}" Visibility="{Binding MatchVisibility}" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>
-            </StackPanel>
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-              <Button Click="OnFavorite" DataContext="{Binding}" Visibility="{Binding DirectVisibility}" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="{Binding Song.FavoriteHint}" AutomationProperties.Name="{Binding Song.FavoriteHint}"><FontIcon Glyph="{Binding Song.FavoriteGlyph}" FontSize="16"/></Button>
-              <Button Click="OnQueue" DataContext="{Binding}" Visibility="{Binding DirectVisibility}" IsEnabled="{Binding IsAvailable}" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="加入待播" AutomationProperties.Name="加入待播"><FontIcon Glyph="&#xE710;" FontSize="16"/></Button>
-              <Button Click="OnVersions" DataContext="{Binding}" Visibility="{Binding GroupVisibility}" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="选择演唱版本" AutomationProperties.Name="选择演唱版本"><FontIcon Glyph="&#xE70D;" FontSize="16"/></Button>
-            </StackPanel>
-          </Grid>
+            <Grid Grid.Column="2" Margin="50,0,12,0" HorizontalAlignment="Left" VerticalAlignment="Center">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock Text="{Binding Title}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Title}"/>
+              <Border Grid.Column="1" Margin="6,0,0,0" Padding="4,1" CornerRadius="4" Background="{ThemeResource SubtleFillColorSecondaryBrush}" Visibility="{Binding Song.HasBadge, Converter={StaticResource BoolVisibility}}">
+                <TextBlock Text="{Binding Song.Badge}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+              </Border>
+              <TextBlock Grid.Column="2" Margin="6,0,0,0" MaxWidth="92" VerticalAlignment="Center" Text="{Binding MatchLabel}" ToolTipService.ToolTip="{Binding MatchLabel}" Visibility="{Binding MatchVisibility}" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>
+            </Grid>
+            <local:SongActionButton x:Name="StarButton" Click="OnFavorite" DataContext="{Binding}" Style="{StaticResource MiniSongActionStyle}" ToolTipService.ToolTip="{Binding Song.FavoriteHint}" AutomationProperties.Name="{Binding Song.FavoriteHint}"><FontIcon Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="{Binding Song.FavoriteGlyph}" FontSize="12"/></local:SongActionButton>
+            <TextBlock x:Name="RowNumber" Grid.Column="1" TextAlignment="Center" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <TextBlock Grid.Column="3" Margin="0,0,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <TextBlock Grid.Column="4" Margin="0,0,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <TextBlock Grid.Column="5" Margin="0,0,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <TextBlock Grid.Column="6" Text="{Binding Song.Year}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <TextBlock Grid.Column="7" Text="{Binding Song.DurationText, FallbackValue='—', TargetNullValue='—'}" Typography.NumeralAlignment="Tabular" TextAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <local:SongActionButton Grid.Column="8" HorizontalAlignment="Right" Click="OnQueue" DataContext="{Binding}" Visibility="{Binding DirectVisibility}" IsEnabled="{Binding IsAvailable}" Style="{StaticResource MiniSongActionStyle}" ToolTipService.ToolTip="加入待播" AutomationProperties.Name="加入待播"><FontIcon Glyph="&#xE710;" FontSize="12"/></local:SongActionButton>
+            <local:SongActionButton Grid.Column="8" HorizontalAlignment="Right" Click="OnVersions" DataContext="{Binding}" Visibility="{Binding GroupVisibility}" Style="{StaticResource MiniSongActionStyle}" ToolTipService.ToolTip="选择演唱版本" AutomationProperties.Name="选择演唱版本"><FontIcon Glyph="&#xE710;" FontSize="12"/></local:SongActionButton>
+            <Border x:Name="SongDivider" Grid.Column="2" Grid.ColumnSpan="7" Height="1" VerticalAlignment="Bottom" Background="{ThemeResource DividerStrokeColorDefaultBrush}" IsHitTestVisible="False"/>
+          </local:SongRowSurface>
         </DataTemplate>
       </ListView.ItemTemplate>
       <ListView.Footer><Button x:Name="MoreSongs" Content="加载更多歌曲" Visibility="Collapsed" Click="OnMore" HorizontalAlignment="Center" Margin="0,12"/></ListView.Footer>

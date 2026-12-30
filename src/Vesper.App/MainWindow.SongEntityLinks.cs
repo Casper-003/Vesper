@@ -26,6 +26,23 @@ public sealed partial class MainWindow
             album is not null && HasKnownSongEntityName(album.Name, true) ? new(album.Id, album.Name, album.Aliases) : null);
     }
 
+    internal void OpenColumnLink(LibrarySongItem row, MusicArtistCredit? credit, string name)
+    {
+        var song = viewModel.FindSong(row.Song.Id);
+        if (song is null || !HasKnownSongEntityName(name, credit is null)) return;
+        var catalog = viewModel.GetCatalogSnapshot();
+        if (credit is null)
+        {
+            if (song.AlbumDisplay == name && catalog.GetSongAlbum(song.Song.Id) is { } album) OpenAlbum(album.Id);
+            return;
+        }
+        var candidates = catalog.GetSongArtists(song.Song.Id, credit.Role);
+        var target = candidates.FirstOrDefault(person => person.ExternalIds.Intersect(credit.ExternalIds ?? []).Any())
+            ?? candidates.FirstOrDefault(person => person.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
+                || person.Aliases.Contains(name, StringComparer.OrdinalIgnoreCase));
+        if (target is not null) OpenArtist(target.Id);
+    }
+
     internal void OpenSongArtist(string songId, string artistId)
     {
         // Re-read the current song association at activation time. A result from
@@ -38,7 +55,7 @@ public sealed partial class MainWindow
         if (GetSongEntityLinks(songId).Album?.Id == albumId) OpenAlbum(albumId);
     }
 
-    private static bool HasKnownSongEntityName(string value, bool album)
+    internal static bool HasKnownSongEntityName(string value, bool album)
     {
         string text = value.Trim();
         if (text.Length == 0 || text.Equals("unknown", StringComparison.OrdinalIgnoreCase)) return false;

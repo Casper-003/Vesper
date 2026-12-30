@@ -72,7 +72,7 @@ public sealed partial class MainWindow
         ContentFrame.Navigated += OnPreparedNavigation;
         try
         {
-            if (storePath is null || Environment.GetEnvironmentVariable("VESPER_PAGE_CHECK_PATH") is not { Length: > 0 })
+            if (storePath is null || !Program.HasEnv("VESPER_PAGE_CHECK_PATH"))
                 throw new InvalidOperationException("Page checks require an isolated store and their report environment.");
             var cover = new Uri("https://cdn-images.dzcdn.net/vesper-page-check-cover.png");
             var alternative = new Uri("https://cdn-images.dzcdn.net/vesper-page-check-alternative.png");
@@ -169,10 +169,16 @@ public sealed partial class MainWindow
                 "The album keeps its four real song rows and displays actual track positions rather than local row indices.");
             Check(rows.Select(row => row.DiscHeading).SequenceEqual(["Disc 1", "Disc 2", "", "未标注盘号"]),
                 "Disc 1, Disc 2 and unknown-disc labels begin their corresponding song sections without fake playable header rows.");
-            Check(entity.FindName("AlbumColumnHeader") is Grid { Visibility: Visibility.Visible } columnHeader
-                && FindChild<TextBlock>(columnHeader)?.Text == "#"
-                && entity.FindName("EntitySongHeading") is TextBlock { Visibility: Visibility.Collapsed },
-                "The album's native column header begins with #, while the artist-style heading stays hidden.");
+            Check(entity.FindName("EntityColumns") is Grid { Visibility: Visibility.Visible } columnHeader
+                && columnHeader.Children.OfType<TextBlock>().Where(label => label.Visibility == Visibility.Visible)
+                    .Select(label => label.Text).SequenceEqual(entity.SongList.ActualWidth >= 622
+                        ? new[] { "#", "歌曲", "艺人", "作曲家", "时长" } : ["#", "歌曲", "艺人", "时长"]),
+                "The album header starts with #, shows artist and duration, and omits the repeated album.");
+            Root.UpdateLayout();
+            if (entity.SongList.ContainerFromIndex(0) is ListViewItem first && first.ContentTemplateRoot is Grid root
+                && FindChild<SongRowSurface>(root) is { } songRow && songRow.FindName("RowNumber") is TextBlock position)
+                Check(position.Text == "2", "The number beside the star must use the first real track number.");
+            else failures.Add("Album track label was not realized.");
             await WaitFor(() => entity.HeroTitle.ActualHeight > 0 && entity.HeroSubtitle.ActualHeight > 0,
                 "Album hero text did not complete native layout.");
             var subtitle = (TextBlock)entity.HeroSubtitle;

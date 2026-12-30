@@ -16,14 +16,13 @@ public sealed partial class MainWindow
     // user's library, including when initialization fails before its first query.
     private static string? SearchCheckStorePath()
     {
-        string? report = Environment.GetEnvironmentVariable("VESPER_SEARCH_CHECK_PATH")
-            ?? Environment.GetEnvironmentVariable("VESPER_NAVIGATION_CHECK_PATH")
-            ?? Environment.GetEnvironmentVariable("VESPER_ARTWORK_CHECK_PATH")
-            ?? Environment.GetEnvironmentVariable("VESPER_PAGE_CHECK_PATH")
-            ?? Environment.GetEnvironmentVariable("VESPER_COLOR_CHECK_PATH");
+        string? report = Program.FirstNonEmptyEnv(
+            "VESPER_SEARCH_CHECK_PATH",
+            "VESPER_NAVIGATION_CHECK_PATH",
+            "VESPER_ARTWORK_CHECK_PATH",
+            "VESPER_PAGE_CHECK_PATH",
+            "VESPER_COLOR_CHECK_PATH");
         if (report is null) return null;
-        if (string.IsNullOrWhiteSpace(report))
-            throw new InvalidOperationException("VESPER_SEARCH_CHECK_PATH requires a report filename.");
         string directory = Path.GetDirectoryName(Path.GetFullPath(report))!;
         return Path.Combine(directory, $"search-runtime-isolated-{Environment.ProcessId}", "library.json");
     }
@@ -120,15 +119,40 @@ public sealed partial class MainWindow
 
             string initialPage = PageKey();
             int initialHistory = ContentFrame.BackStack.Count;
-            GlobalSearchBox.Focus(FocusState.Programmatic);
             await Settle(2);
-            Check(PageKey() == initialPage && ContentFrame.BackStack.Count == initialHistory,
-                "Focusing the empty sidebar search retains the current page and history.");
+            Check(PageKey() == initialPage && ContentFrame.BackStack.Count == initialHistory
+                && string.IsNullOrEmpty(GlobalSearchBox.Text), "An empty query alone leaves navigation unchanged.");
+            if (searchTextBox is null) throw new InvalidOperationException("No native search input.");
+            FocusState observed = FocusState.Unfocused;
+            void TraceFocus(object sender, RoutedEventArgs args) => observed = searchTextBox.FocusState;
+            GlobalSearchBox.GotFocus += TraceFocus;
+            try { GlobalSearchBox.Focus(FocusState.Programmatic); await Settle(2); }
+            finally { GlobalSearchBox.GotFocus -= TraceFocus; }
+            diagnostics.Add(new { Label = "EmptyFocus", initialPage, initialHistory, Page = PageKey(),
+                History = ContentFrame.BackStack.Count, Input = observed.ToString() });
+            // AutoSuggestBox may forward Focus(Programmatic) to the inner text box as Pointer.
+            if (observed == FocusState.Programmatic)
+                Check(PageKey() == initialPage && ContentFrame.BackStack.Count == initialHistory,
+                    "Programmatic input focus must retain the current page and history.");
+            else
+                Check(observed is FocusState.Pointer or FocusState.Keyboard && PageKey() == "搜索"
+                    && ContentFrame.BackStack.Count == initialHistory + 1,
+                    "Pointer or keyboard focus immediately opens the empty search page once.");
+            HomeItem.Focus(FocusState.Programmatic);
+            searchTextBox.Focus(FocusState.Keyboard);
+            await Settle(2);
+            Check(PageKey() == "搜索" && ContentFrame.BackStack.Count == initialHistory + 1,
+                "Keyboard focus opens search without duplicating history.");
+            HomeItem.Focus(FocusState.Programmatic);
+            searchTextBox.Focus(FocusState.Keyboard);
+            await Settle(2);
+            Check(PageKey() == "搜索" && ContentFrame.BackStack.Count == initialHistory + 1,
+                "Refocusing the search input must not add another search entry.");
 
             SetQuery("Needle");
             await WaitForQuery("Needle");
             Check(ContentFrame.BackStack.Count == initialHistory + 1 && SearchResults.LoadedSongCount == 1,
-                "The first nonempty debounced query navigates once and binds its song result.");
+                "The first debounced query binds its result without a second navigation.");
             Check(Part<FrameworkElement>("ArtistCard").Visibility == Visibility.Visible
                 && Part<FrameworkElement>("AlbumCard").Visibility == Visibility.Visible
                 && Part<TextBlock>("ArtistName").Text == "Needle Artist"
@@ -187,6 +211,9 @@ public sealed partial class MainWindow
             double offset = songs.ContainerFromIndex(firstIndex) is FrameworkElement firstContainer
                 ? firstContainer.TransformToVisual(songs).TransformPoint(default).Y : double.NaN;
             Check(firstIndex > 0 && double.IsFinite(offset), "A scrolled result anchor is realized before leaving search.");
+            Check(Part<Border>("SearchDivider").Opacity == 1 && FindChild<ScrollViewer>(songs)?.VerticalScrollBarVisibility == ScrollBarVisibility.Hidden
+                && Part<Grid>("SongHeading").ColumnDefinitions[4].Width.IsStar == (songs.ActualWidth >= 626),
+                "Search uses an edge scrollbar, a scrolled divider and responsive song columns.");
             SearchResults.CapturePosition();
             ContentFrame.Navigate(typeof(ShellPage), new ShellNavigationRequest("首页", this));
             await WaitFor(() => PageKey() == "首页", "Home navigation failed during restoration check.");

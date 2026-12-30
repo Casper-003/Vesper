@@ -24,12 +24,12 @@
       <Grid VerticalAlignment="Center">
         <Grid.RenderTransform><TranslateTransform x:Name="CoverActionsOffset" Y="204"/></Grid.RenderTransform>
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <Button Width="40" Height="36" Padding="0" Style="{StaticResource SubtleButtonStyle}" CornerRadius="{ThemeResource ControlCornerRadius}" Click="OnFavorite" ToolTipService.ToolTip="{Binding FavoriteHint}" AutomationProperties.Name="{Binding FavoriteHint}"><FontIcon Glyph="{Binding FavoriteGlyph}" FontSize="16"/></Button>
-        <Button Grid.Column="2" Width="40" Height="36" Padding="0" Style="{StaticResource SubtleButtonStyle}" CornerRadius="{ThemeResource ControlCornerRadius}" Click="OnQueue" IsEnabled="{Binding IsAvailable}" ToolTipService.ToolTip="加入待播" AutomationProperties.Name="加入待播"><FontIcon Glyph="&#xE710;" FontSize="16"/></Button>
+        <local:SongActionButton Width="40" Height="36" Padding="0" Style="{StaticResource SubtleButtonStyle}" CornerRadius="{ThemeResource ControlCornerRadius}" Click="OnFavorite" ToolTipService.ToolTip="{Binding FavoriteHint}" AutomationProperties.Name="{Binding FavoriteHint}"><FontIcon Glyph="{Binding FavoriteGlyph}" FontSize="16"/></local:SongActionButton>
+        <local:SongActionButton Grid.Column="2" Width="40" Height="36" Padding="0" Style="{StaticResource SubtleButtonStyle}" CornerRadius="{ThemeResource ControlCornerRadius}" Click="OnQueue" IsEnabled="{Binding IsAvailable}" ToolTipService.ToolTip="加入待播" AutomationProperties.Name="加入待播"><FontIcon Glyph="&#xE710;" FontSize="16"/></local:SongActionButton>
       </Grid>
       <TextBlock Text="{Binding UnavailableLabel}" VerticalAlignment="Bottom" Margin="0,0,0,16" TextWrapping="Wrap" Visibility="{Binding IsUnavailable, Converter={StaticResource BoolVisibility}}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
     </Grid>
-    <ScrollViewer x:Name="DetailsScroll" Grid.Column="1" Margin="24,0,0,0" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <ScrollViewer x:Name="DetailsScroll" Grid.Column="1" Margin="24,0,0,0" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden">
       <StackPanel Spacing="24" Padding="0,0,12,24">
         <Grid ColumnSpacing="8">
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

@@ -31,6 +31,7 @@ public sealed partial class SongDetailsView : UserControl
     {
         this.host = host; this.songId = songId;
         InitializeComponent();
+        EdgeScrollBinding.Bind(DetailsScroll, margin: new Thickness(0, 0, -28, 0));
         PreviewControls.Content = previewTransport;
         ActualThemeChanged += (_, _) => PreviewTransport.ApplyGlass(PreviewPlay, ActualTheme);
         PreviewTransport.ApplyGlass(PreviewPlay, ActualTheme);

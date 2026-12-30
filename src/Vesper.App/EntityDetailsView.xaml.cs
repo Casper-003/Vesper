@@ -78,6 +78,8 @@ public sealed partial class EntityDetailsView : UserControl
     private long restorationGeneration;
     private readonly HashSet<uint> activePointers = [];
     private readonly HashSet<VirtualKey> activeKeys = [];
+    private Grid? pressedEntitySongRow;
+    private Grid? hoveredEntitySongRow;
     private PendingDetails? pendingDetails;
     private bool interactionFlushQueued;
     private long interactionGeneration;
@@ -167,6 +169,7 @@ public sealed partial class EntityDetailsView : UserControl
         this.host = host;
         this.isAlbum = isAlbum;
         InitializeComponent();
+        _ = new SongColumns(host, EntitySongs, EntityColumns, isAlbum ? SongTableKind.Album : SongTableKind.Artist);
         host.UpdateEntityHeroColors(this, null);
         EntityCoverPlaceholder.Glyph = isAlbum ? "\uE93C" : "\uE716";
         EntityCoverFrame.CornerRadius = new CornerRadius(isAlbum ? 4 : 36);
@@ -176,9 +179,9 @@ public sealed partial class EntityDetailsView : UserControl
         RelatedAlbums.Loaded += (_, _) => ResizeRelatedAlbumCards();
         RelatedAlbums.SizeChanged += (_, _) => ResizeRelatedAlbumCards();
         AddHandler(PointerPressedEvent, new PointerEventHandler(OnInteractionPointerPressed), true);
-        AddHandler(PointerReleasedEvent, new PointerEventHandler(OnInteractionPointerReleased), true);
-        AddHandler(PointerCanceledEvent, new PointerEventHandler(OnInteractionPointerReleased), true);
-        AddHandler(PointerCaptureLostEvent, new PointerEventHandler(OnInteractionPointerReleased), true);
+        AddHandler(PointerReleasedEvent, new PointerEventHandler((s, e) => OnInteractionPointerEnded(e, released: true)), true);
+        AddHandler(PointerCanceledEvent, new PointerEventHandler((s, e) => OnInteractionPointerEnded(e, released: false)), true);
+        AddHandler(PointerCaptureLostEvent, new PointerEventHandler((s, e) => OnInteractionPointerEnded(e, released: false)), true);
         AddHandler(KeyDownEvent, new KeyEventHandler(OnInteractionKeyDown), true);
         AddHandler(KeyUpEvent, new KeyEventHandler(OnInteractionKeyUp), true);
         LostFocus += (_, _) => { activeKeys.Clear(); QueuePendingDetails(); };
@@ -190,6 +193,7 @@ public sealed partial class EntityDetailsView : UserControl
             restorationGeneration++;
             interactionGeneration++;
             activePointers.Clear(); activeKeys.Clear();
+            ClearEntitySongRowVisuals();
             pendingDetails = null;
             interactionFlushQueued = false;
         };
@@ -227,8 +231,7 @@ public sealed partial class EntityDetailsView : UserControl
             || !ReferenceEquals(bannerFeatheredSource, bannerFeathered);
         IReadOnlyList<AlbumTrackLabel> trackLabels = isAlbum
             ? AlbumTrackLayout.Build(songs.Select(song => new AlbumTrackPosition(song.DiscNumber, song.TrackNumber)).ToArray()) : [];
-        string RowNumber(int index) => !isAlbum ? "" : songs[index].TrackNumber is > 0 ? trackLabels[index].Number
-            : songs[index].Number.Length > 0 ? songs[index].Number : "—";
+        string RowNumber(int index) => isAlbum ? trackLabels[index].Number : (index + 1).ToString();
         bool layoutChanged = heroChanged || EntityHeroTitle.Text != title || EntitySubtitle.Text != subtitle
             || !rows.Select(row => row.Song.Song.Id).SequenceEqual(songs.Select(row => row.Song.Song.Id))
             || isAlbum && !rows.Select(row => (row.Number, row.DiscHeading)).SequenceEqual(
@@ -307,8 +310,7 @@ public sealed partial class EntityDetailsView : UserControl
             }
         Reconcile(albums, orderedAlbums);
         RelatedAlbumsSection.Visibility = albums.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        EntitySongHeading.Visibility = rows.Count > 0 && !isAlbum ? Visibility.Visible : Visibility.Collapsed;
-        AlbumColumnHeader.Visibility = rows.Count > 0 && isAlbum ? Visibility.Visible : Visibility.Collapsed;
+        EntityColumns.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         EntityEmptyState.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         restorePending |= layoutChanged && hasPosition;
         if (IsLoaded)
@@ -386,13 +388,85 @@ public sealed partial class EntityDetailsView : UserControl
         restorePending = false;
     }
 
-    private void OnInteractionPointerReleased(object sender, PointerRoutedEventArgs args)
+    private void OnInteractionPointerEnded(PointerRoutedEventArgs args, bool released)
     {
         activePointers.Remove(args.Pointer.PointerId);
+        if (pressedEntitySongRow is { } pressed)
+        {
+            bool overPressed = false;
+            if (released && pressed.IsLoaded)
+            {
+                var point = args.GetCurrentPoint(pressed).Position;
+                overPressed = point.X >= 0 && point.Y >= 0
+                    && point.X <= pressed.ActualWidth && point.Y <= pressed.ActualHeight;
+            }
+            SetEntitySongRowVisual(pressed, overPressed ? 1 : 0, 0);
+            hoveredEntitySongRow = overPressed ? pressed : null;
+            pressedEntitySongRow = null;
+        }
         QueuePendingDetails();
     }
 
     private void OnDiscHeadingPointer(object sender, PointerRoutedEventArgs args) => args.Handled = true;
+
+    private static void SetEntitySongRowVisual(object sender, double hoverOpacity, double pressOpacity)
+    {
+        if (sender is not Grid row) return;
+        if (row.FindName("EntitySongHoverPill") is Border hover) hover.Opacity = hoverOpacity;
+        if (row.FindName("EntitySongPressPill") is Border press) press.Opacity = pressOpacity;
+    }
+
+    private void ClearEntitySongRowVisuals()
+    {
+        if (pressedEntitySongRow is { } pressed) SetEntitySongRowVisual(pressed, 0, 0);
+        if (hoveredEntitySongRow is { } hovered && !ReferenceEquals(hovered, pressedEntitySongRow))
+            SetEntitySongRowVisual(hovered, 0, 0);
+        pressedEntitySongRow = null;
+        hoveredEntitySongRow = null;
+    }
+
+    private void ResetEntitySongRow(object sender)
+    {
+        if (sender is not Grid row) return;
+        if (ReferenceEquals(pressedEntitySongRow, row)) pressedEntitySongRow = null;
+        if (ReferenceEquals(hoveredEntitySongRow, row)) hoveredEntitySongRow = null;
+        SetEntitySongRowVisual(row, 0, 0);
+    }
+
+    private void OnEntitySongRowEntered(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is not Grid row) return;
+        if (hoveredEntitySongRow is { } prev && !ReferenceEquals(prev, row) && !ReferenceEquals(prev, pressedEntitySongRow))
+            SetEntitySongRowVisual(prev, 0, 0);
+        hoveredEntitySongRow = row;
+        SetEntitySongRowVisual(row, 1, 0);
+    }
+
+    private void OnEntitySongRowExited(object sender, PointerRoutedEventArgs args) => ResetEntitySongRow(sender);
+
+    private void OnEntitySongRowPressed(object sender, PointerRoutedEventArgs args)
+    {
+        if (args.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse
+            && !args.GetCurrentPoint(null).Properties.IsLeftButtonPressed)
+            return;
+        if (sender is not Grid row) return;
+        if (pressedEntitySongRow is { } prev && !ReferenceEquals(prev, row))
+            SetEntitySongRowVisual(prev, 0, 0);
+        pressedEntitySongRow = row;
+        hoveredEntitySongRow = row;
+        SetEntitySongRowVisual(row, 0, 1);
+    }
+
+    private void OnEntitySongRowReleased(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is not Grid row) return;
+        if (ReferenceEquals(pressedEntitySongRow, row)) pressedEntitySongRow = null;
+        hoveredEntitySongRow = row;
+        SetEntitySongRowVisual(row, 1, 0);
+    }
+
+    private void OnEntitySongRowDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args) => ResetEntitySongRow(sender);
+    private void OnEntitySongRowUnloaded(object sender, RoutedEventArgs args) => ResetEntitySongRow(sender);
 
     private void OnInteractionKeyDown(object sender, KeyRoutedEventArgs args)
     {

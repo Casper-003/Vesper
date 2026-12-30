@@ -10,17 +10,19 @@ public sealed partial class MainWindow
 {
     private ListView? overviewBackdropList;
     private InsetClip? overviewBackdropClip;
-    private OverviewMotion? overviewBackdropMotion;
+    private object? overviewBackdropMotion;
+
+    private FrameworkElement GetOverviewHeroLayer(ListView list) =>
+        list == LibrarySongs ? LibraryHeader
+        : list == FavoriteSongs ? FavoriteHeader
+        : entityOverviews[list].HeroLayer;
 
     private void PrepareOverviewBackground(string key, string? songId)
     {
-        overviewBackdropList = songId is not null ? null : key switch
-        {
-            "曲库" => LibrarySongs,
-            "收藏" => FavoriteSongs,
-            "创作" => CreationOverview,
-            _ => pageContent.GetValueOrDefault(key) is EntityDetailsView entity ? entity.SongList : null
-        };
+        overviewBackdropList = songId is not null ? null
+            : key == "曲库" ? LibrarySongs
+            : key == "收藏" ? FavoriteSongs
+            : pageContent.GetValueOrDefault(key) is EntityDetailsView entity ? entity.SongList : null;
         OverviewBackdrop.Visibility = overviewBackdropList is null ? Visibility.Collapsed : Visibility.Visible;
         if (overviewBackdropList is { } list)
         {
@@ -29,7 +31,7 @@ public sealed partial class MainWindow
             // only fills the gap it uncovers, using the same height and scroll clip.
             OverviewBackdrop.SetBinding(FrameworkElement.HeightProperty, new Binding
             {
-                Source = GetOverviewParts(list).Hero,
+                Source = GetOverviewHeroLayer(list),
                 Path = new PropertyPath(nameof(FrameworkElement.Height)),
                 Mode = BindingMode.OneWay
             });
@@ -51,24 +53,42 @@ public sealed partial class MainWindow
         var clip = overviewBackdropClip ??= visual.Compositor.CreateInsetClip();
         bool reattached = !ReferenceEquals(visual.Clip, clip);
         if (reattached) visual.Clip = clip;
-        if (!overviewMotions.TryGetValue(list, out var motion))
+        ScrollViewer viewer;
+        CompositionPropertySet scroll;
+        CompositionPropertySet metrics;
+        object motionKey;
+        if (overviewMotions.TryGetValue(list, out var entityMotion))
+        {
+            viewer = entityMotion.Viewer;
+            scroll = entityMotion.Scroll;
+            metrics = entityMotion.Metrics;
+            motionKey = entityMotion;
+        }
+        else if (catalogMotions.TryGetValue(list, out var catalogMotion))
+        {
+            viewer = catalogMotion.Viewer;
+            scroll = catalogMotion.Scroll;
+            metrics = catalogMotion.Metrics;
+            motionKey = catalogMotion;
+        }
+        else
         {
             clip.StopAnimation(nameof(InsetClip.BottomInset));
             clip.BottomInset = 0;
             overviewBackdropMotion = null;
             return;
         }
-        if (!reattached && ReferenceEquals(motion, overviewBackdropMotion)) return;
+        if (!reattached && ReferenceEquals(motionKey, overviewBackdropMotion)) return;
         clip.StopAnimation(nameof(InsetClip.BottomInset));
-        overviewBackdropMotion = motion;
-        clip.BottomInset = (float)Math.Clamp(motion.Viewer.VerticalOffset, 0,
-            Math.Max(0, GetOverviewParts(list).Hero.Height - 48));
+        overviewBackdropMotion = motionKey;
+        clip.BottomInset = (float)Math.Clamp(viewer.VerticalOffset, 0,
+            Math.Max(0, GetOverviewHeroLayer(list).Height - 48));
         // Both layers read the current scroll source directly. Chaining an
         // animated Visual.Clip through another expression can retain a stale
         // clip value when a cached page leaves and re-enters the Frame.
         var bottom = visual.Compositor.CreateExpressionAnimation("Clamp(-scroll.Translation.Y, 0, Max(0, metrics.Height - 48))");
-        bottom.SetReferenceParameter("scroll", motion.Scroll);
-        bottom.SetReferenceParameter("metrics", motion.Metrics);
+        bottom.SetReferenceParameter("scroll", scroll);
+        bottom.SetReferenceParameter("metrics", metrics);
         clip.StartAnimation(nameof(InsetClip.BottomInset), bottom);
     }
 }

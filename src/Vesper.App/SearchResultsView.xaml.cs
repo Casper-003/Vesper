@@ -52,6 +52,14 @@ public sealed partial class SearchResultsView : UserControl
     {
         this.host = host;
         InitializeComponent();
+        _ = new SongColumns(host, Songs, SongHeading);
+        EdgeScrollBinding.Bind(Songs, SearchDivider);
+        Unloaded += (_, _) =>
+        {
+            if (IsLoaded) return;
+            if (attachedScrollViewer is not null) attachedScrollViewer.ViewChanged -= OnSongsScrollChanged;
+            attachedScrollViewer = null;
+        };
         Songs.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => pointerActive = true), true);
         void ReleasePointer(object sender, PointerRoutedEventArgs args)
         { pointerActive = false; if (!IsInteracting) InteractionEnded?.Invoke(); }
@@ -67,6 +75,7 @@ public sealed partial class SearchResultsView : UserControl
 
     public void ShowStatus(string message, bool retry = false)
     {
+        StatusArea.Visibility = message.Length > 0 || retry ? Visibility.Visible : Visibility.Collapsed;
         SearchState.Text = message;
         RetryButton.Visibility = retry ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -178,8 +187,12 @@ public sealed partial class SearchResultsView : UserControl
 
     private void OnSongsScrollChanged(object? sender, ScrollViewerViewChangedEventArgs e) => host.OnSearchScrollChanged(sender, e);
 
-    private void OnSongContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args) =>
+    private void OnSongContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (!args.InRecycleQueue && args.ItemContainer.ContentTemplateRoot is SongRowSurface surface && sender.Tag is SongColumns layout)
+            layout.Configure(surface);
         host.OnSearchSongContainerChanging(sender, args);
+    }
 
     private void OnMore(object sender, RoutedEventArgs e)
     {
@@ -264,7 +277,12 @@ public sealed partial class SearchResultsView : UserControl
             string label = version.VersionName.Length > 0 ? version.VersionName : row.Title;
             var open = new Button { Content = label, HorizontalAlignment = HorizontalAlignment.Stretch, Style = (Style)Resources["SearchVersionButtonStyle"] };
             open.Click += (_, _) => { versionsFlyout?.Hide(); host.OpenSearchSong(version.SongId); };
-            var add = new Button { Content = new FontIcon { Glyph = "\uE710", FontSize = 16 }, IsEnabled = version.IsAvailable, Tag = version };
+            var add = new SongActionButton
+            {
+                Content = new FontIcon { Glyph = "\uE710", FontSize = 12 },
+                Style = (Style)Application.Current.Resources["MiniSongActionStyle"],
+                IsEnabled = version.IsAvailable, Tag = version
+            };
             ToolTipService.SetToolTip(add, "加入待播");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(add, "加入待播 · " + label);
             add.Click += async (_, _) => { operations++; try { await host.QueueSearchVersionAsync(version); } finally { EndOperation(); } };

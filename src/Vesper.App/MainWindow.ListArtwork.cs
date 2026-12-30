@@ -670,6 +670,8 @@ public sealed partial class MainWindow
         sharedThumbnailLru.Remove(node);
         sharedThumbnailLru.AddLast(node);
         node.Value.Holders.Add(song);
+        if (thumbnailSwatchCache.TryGetValue(key, out uint cachedSwatch))
+            RecordSongCoverSwatch(song, cachedSwatch);
         if (!ReferenceEquals(song.Thumbnail, node.Value.Image))
         {
             ClearCoverOpacityForSong(song);
@@ -1087,6 +1089,14 @@ public sealed partial class MainWindow
 
             RememberSharedThumbnail(op.SourceKey, image, validTargets.Select(target => target.Song));
             listCoverRetries.Remove(op.SourceKey);
+            if (thumbnailSwatchCache.TryGetValue(op.SourceKey, out uint existingSwatch))
+            {
+                foreach (var target in validTargets) RecordSongCoverSwatch(target.Song, existingSwatch);
+            }
+            else if (!overviewFastScrolling)
+            {
+                _ = SampleAndRecordThumbnailSwatchAsync(op.SourceKey, bytes, validTargets.Select(target => target.Song).ToArray(), metadataCancellation.Token);
+            }
 
             HashSet<string>? wokenAlbums = null;
             foreach (var target in validTargets)
@@ -1173,6 +1183,10 @@ public sealed partial class MainWindow
                 await image.SetSourceAsync(stream).AsTask(metadataCancellation.Token);
                 if (closed || song.ListCover is not null || song.ArtworkIdentity != expectedIdentity) return;
                 RememberSharedThumbnail(localKey, image, [song]);
+                if (thumbnailSwatchCache.TryGetValue(localKey, out uint existingLocalSwatch))
+                    RecordSongCoverSwatch(song, existingLocalSwatch);
+                else if (!overviewFastScrolling)
+                    _ = SampleAndRecordThumbnailSwatchAsync(localKey, bytes, [song], metadataCancellation.Token);
                 bool visibleRow = IsSongVisible(song);
                 song.Thumbnail = image;
                 if (visibleRow) AnimateAsyncCoverArrival(song);
@@ -1519,6 +1533,10 @@ public sealed partial class MainWindow
                     await image.SetSourceAsync(stream).AsTask(token);
                     if (closed || token.IsCancellationRequested) break;
                     RememberSharedThumbnail(sourceKey, image, [song]);
+                    if (thumbnailSwatchCache.TryGetValue(sourceKey, out uint existingWarmSwatch))
+                        RecordSongCoverSwatch(song, existingWarmSwatch);
+                    else
+                        _ = SampleAndRecordThumbnailSwatchAsync(sourceKey, bytes, [song], token);
                     if (song.ListCover is null) song.Thumbnail = image;
                 }
                 finally { if (entered) localThumbDecodeSlots.Release(); }
@@ -1526,6 +1544,7 @@ public sealed partial class MainWindow
             catch (OperationCanceledException) { break; }
             catch (Exception) { }
         }
+        _ = StartCatalogSwatchDiskWarmupAsync();
     }
 
     private Task<byte[]?> ReadStartupWarmupCoverBytesOffUiAsync(

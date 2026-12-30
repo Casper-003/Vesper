@@ -6,9 +6,25 @@
     HorizontalContentAlignment="Stretch"
     VerticalAlignment="Stretch"
     VerticalContentAlignment="Stretch">
-  <ScrollViewer
+  <Grid>
+    <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <Grid Padding="16,0">
+      <TextBlock Text="AI 伴奏模型管理" Style="{StaticResource CompactTitleStyle}"/>
+        <Button
+            x:Name="OpenModelsFolderButton"
+            HorizontalAlignment="Right" Width="36" Height="36" Padding="0"
+            Style="{StaticResource SubtleButtonStyle}"
+            VerticalAlignment="Center"
+            Click="OnOpenModelsFolderClicked"
+            ToolTipService.ToolTip="在资源管理器中打开模型目录"
+            AutomationProperties.Name="打开模型目录">
+          <FontIcon Glyph="&#xE8B7;" FontSize="16"/>
+        </Button>
+    </Grid>
+    <Border x:Name="ModelDivider" Style="{StaticResource ScrollDividerStyle}"/>
+  <ScrollViewer Grid.Row="1"
       x:Name="ModelManagerScroll"
-      VerticalScrollBarVisibility="Auto"
+      VerticalScrollBarVisibility="Hidden"
       HorizontalScrollMode="Disabled"
       HorizontalScrollBarVisibility="Disabled"
       HorizontalContentAlignment="Stretch"
@@ -20,34 +36,11 @@
           Spacing="16"
           HorizontalAlignment="Center">
 
-      <!-- 页头 -->
-      <Grid ColumnSpacing="16">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="*"/>
-          <ColumnDefinition Width="Auto"/>
-        </Grid.ColumnDefinitions>
-        <StackPanel Grid.Column="0" Spacing="4">
-          <TextBlock Text="AI 伴奏模型管理" Style="{StaticResource TitleTextBlockStyle}"/>
-          <TextBlock
+      <TextBlock
               Text="所有内置 ONNX 权重均自动执行 SHA-256 校验，可同时保留多个模型并随时切换默认模型。"
               FontSize="13"
               TextWrapping="Wrap"
               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-        </StackPanel>
-        <Button
-            x:Name="OpenModelsFolderButton"
-            Grid.Column="1"
-            Style="{StaticResource SubtleButtonStyle}"
-            VerticalAlignment="Top"
-            Click="OnOpenModelsFolderClicked"
-            ToolTipService.ToolTip="在资源管理器中打开模型目录"
-            AutomationProperties.Name="打开模型目录">
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <FontIcon Glyph="&#xE8B7;" FontSize="14"/>
-            <TextBlock Text="打开模型目录"/>
-          </StackPanel>
-        </Button>
-      </Grid>
 
       <!-- 概览摘要卡片 -->
       <Border
@@ -98,4 +91,5 @@
       </StackPanel>
     </Grid>
   </ScrollViewer>
+  </Grid>
 </UserControl>

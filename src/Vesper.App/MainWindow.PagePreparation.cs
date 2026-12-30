@@ -10,7 +10,7 @@ public sealed partial class MainWindow
 
     private static bool IsIsolatedUiCheck() => new[] { "VESPER_ARTWORK_CHECK_PATH", "VESPER_NAVIGATION_CHECK_PATH",
         "VESPER_SEARCH_CHECK_PATH", "VESPER_QUEUE_CHECK_PATH", "VESPER_RUNTIME_CHECK_PATH", "VESPER_COLOR_CHECK_PATH", "VESPER_CHROME_CHECK_PATH" }
-        .Any(name => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name)));
+        .Any(Program.HasEnv);
 
     private void BeginStartupLoadingHint()
     {

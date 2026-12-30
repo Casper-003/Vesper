@@ -38,6 +38,7 @@ public sealed partial class ModelManagerView : UserControl
     {
         this.host = host;
         InitializeComponent();
+        EdgeScrollBinding.Bind(ModelManagerScroll, ModelDivider);
         BuildModelCards();
         RefreshAll();
         ActualThemeChanged += (_, _) =>

@@ -27,7 +27,8 @@ internal static class EnrichmentModelChecks
                 if (Interlocked.Increment(ref reads) == 2) reading.TrySetResult();
                 await release.Task.WaitAsync(token);
                 return new(song.Sources[0], song.Title == "LocalSong"
-                    ? new(song.Title, "标签艺人", "标签专辑", Lyrics: "已嵌入歌词") : new(song.Title), "1080p");
+                    ? new(song.Title, "标签艺人", "标签专辑", Lyrics: "已嵌入歌词")
+                    { ArtistCredits = MusicArtistCredit.FromTags("标签艺人", "本地作曲甲；本地作曲乙") } : new(song.Title), "1080p");
             }
             Task<SongLookupResult> Lookup(SongLookupInput input, CancellationToken token)
             {
@@ -66,6 +67,10 @@ internal static class EnrichmentModelChecks
             await ui.Run(model.InitializeAsync);
             await controller.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(15));
             await ui.Run(model.EnsureSearchIndexAsync);
+            var cachedSong = model.Results.Single(song => song.Title == "LocalSong");
+            check(model.GetCatalogSnapshot().GetSongArtists(cachedSong.Song.Id, "composer").Select(person => person.Name)
+                    .SequenceEqual(["本地作曲甲", "本地作曲乙"]) && cachedSong.Credits.Count(credit => credit.Role == "composer") == 2,
+                "重启后目录与可见行均可直接复用多作曲家标签缓存");
             check(reads == 2 && requests == 1 && model.SearchIndex!.Search("标签艺人", 2002).Artists.Items.Single().Id == artistId
                 && model.SearchIndex.Search("联网专辑", 2003).Albums.Items.Single().Id == albumId
                 && model.Results.All(song => song.Resolution == "1080p"),

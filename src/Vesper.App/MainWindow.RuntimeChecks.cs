@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Foundation;
@@ -15,8 +16,8 @@ public sealed partial class MainWindow
     // Isolated control regression mode. It never initializes the user's library or opens media.
     private async Task RunOverviewRuntimeChecksAsync()
     {
-        string? outputPath = Environment.GetEnvironmentVariable("VESPER_RUNTIME_CHECK_PATH");
-        if (string.IsNullOrWhiteSpace(outputPath)) return;
+        string? outputPath = Program.GetNonEmptyEnv("VESPER_RUNTIME_CHECK_PATH");
+        if (outputPath is null) return;
         bool previousCanSave = canSave;
         canSave = false;
         var clock = Stopwatch.StartNew();
@@ -35,12 +36,15 @@ public sealed partial class MainWindow
             LibrarySongs.IsHitTestVisible = false;
             await Task.Delay(350);
             Root.UpdateLayout();
-            ConfigureOverview(LibrarySongs);
+            if (!overviewScrollbars.ContainsKey(LibrarySongs))
+                failures.Add("Initial Library route must keep its overview scrollbar attached without manual ConfigureOverview.");
             await Task.Delay(80);
             var scroll = FindChild<ScrollViewer>(LibrarySongs) ?? throw new InvalidOperationException("List ScrollViewer was not created.");
             if (scroll.ViewportHeight <= 0 || LibrarySongs.ActualHeight <= 0)
                 throw new InvalidOperationException("List has no finite viewport.");
 
+            if (FavoriteNavigationIcon.FontSize != 20 || FavoriteNavigationIcon.Glyph != "\uE734")
+                failures.Add("Navigation must use the standard 20px Fluent favorite star.");
             double[] fractions = [0, .01, .15, .95, .4, .8, .25, .65, .05, 1, .3, .9, .1, .7, .55, .2, .97, .38, .05, .88, .02, .78, .33, .99];
             for (int step = 0; step < fractions.Length; step++)
             {
@@ -66,13 +70,18 @@ public sealed partial class MainWindow
                     var position = surface.TransformToVisual(LibrarySongs).TransformPoint(default);
                     if (position.Y < 1 || position.Y + surface.ActualHeight >= LibrarySongs.ActualHeight - 1) continue;
                     visible.Add((index, surface, position));
-                    if (surface.RowIndex != index)
-                        failures.Add($"step {step}: stale row parity/index {surface.RowIndex}, expected {index}");
+                    if (surface.ActualHeight != 56 || Math.Abs(surface.ActualWidth - LibrarySongs.ActualWidth) > 1
+                        || surface.ColumnDefinitions.Count != 9 || surface.ColumnDefinitions[4].Width.IsStar != (LibrarySongs.ActualWidth >= 626)
+                        || surface.FindName("RowNumber") is not TextBlock number || number.Text != (index + 1).ToString()
+                        || Math.Abs(surface.ColumnDefinitions[2].ActualWidth - LibraryColumns.ColumnDefinitions[2].ActualWidth) > 1)
+                        failures.Add($"step {step}: recycled row {index} no longer matches the full-width sticky columns.");
                     if (!ReferenceEquals(surface.DataContext, viewModel.Results[index]))
                         failures.Add($"step {step}: stale row context at {index}");
-                    var expected = RuntimeRowBrush(index, surface.IsHovered);
-                    if (!ReferenceEquals(surface.Background, expected))
-                        failures.Add($"step {step}: wrong content background at {index}");
+                    if (surface.Background is not null || surface.FindName("SongDivider") is not Border
+                            { Height: 1, Background: SolidColorBrush { Color.A: > 0 } } divider
+                        || Math.Abs(divider.ActualWidth - surface.ActualWidth + 90) > 1
+                        || container.Background is not SolidColorBrush { Color.A: 0 })
+                        failures.Add($"step {step}: wrong row fill or divider at {index}");
                 }
                 var indices = visible.Select(row => row.Index).Order().ToArray();
                 if (indices.Length == 0) failures.Add($"step {step}: no fully visible rows");
@@ -93,14 +102,16 @@ public sealed partial class MainWindow
                     foreach (var row in visible)
                     {
                         int x = (int)((row.Position.X + row.Surface.ActualWidth * .7) * sx);
-                        int y = (int)((row.Position.Y + row.Surface.ActualHeight * .5) * sy);
-                        if (x < 0 || x >= bitmap.PixelWidth || y < 0 || y >= bitmap.PixelHeight) continue;
-                        int offset = (y * bitmap.PixelWidth + x) * 4;
-                        var color = ((SolidColorBrush)RuntimeRowBrush(row.Index, row.Surface.IsHovered)).Color;
+                        int y = (int)Math.Round((row.Position.Y + row.Surface.ActualHeight) * sy);
+                        if (x < 0 || x >= bitmap.PixelWidth || y < 6 || y >= bitmap.PixelHeight - 1) continue;
+                        int Alpha(int line) => pixels[(line * bitmap.PixelWidth + x) * 4 + 3];
+                        int fill = Alpha(y - 5);
+                        // Round both edges of the one-DIP stroke into the captured pixel grid.
+                        int first = Math.Max(0, (int)Math.Floor((row.Position.Y + row.Surface.ActualHeight - 1) * sy));
+                        int divider = Enumerable.Range(first, y - first + 1).Max(Alpha);
                         paintedPixelChecks++;
-                        if (Math.Abs(pixels[offset] - color.B) > 3 || Math.Abs(pixels[offset + 1] - color.G) > 3
-                            || Math.Abs(pixels[offset + 2] - color.R) > 3 || pixels[offset + 3] < 250)
-                            failures.Add($"step {step}: rendered background mismatch at {row.Index}: BGRA {pixels[offset]},{pixels[offset + 1]},{pixels[offset + 2]},{pixels[offset + 3]}, expected {color.B},{color.G},{color.R},255");
+                        if (fill > 3 || divider <= fill)
+                            failures.Add($"step {step}: row {row.Index} should paint only a divider at the lower edge, alpha {fill}/{divider}.");
                     }
                 }
                 samples.Add(new(step, Math.Round(scroll.VerticalOffset, 1), containers.Length, indices.Length,
@@ -114,51 +125,58 @@ public sealed partial class MainWindow
             {
                 var pair = lastPanel.Children.OfType<ListViewItem>()
                     .Where(item => LibrarySongs.IndexFromContainer(item) >= 0)
-                    .Select(item => item.ContentTemplateRoot).OfType<SongRowSurface>().Take(2).ToArray();
+                    .Take(2).ToArray();
                 if (pair.Length != 2) failures.Add("Not enough realized row surfaces for hover/recycle regression.");
                 else
                 {
-                    foreach (var surface in pair)
+                    if (pair[0].ContentTemplateRoot is SongRowSurface row && row.DataContext is LibrarySongItem model
+                        && row.FindName("StarButton") is SongActionButton star)
                     {
-                        int index = surface.RowIndex;
-                        surface.SetHovered(true);
-                        if (!surface.IsHovered || !surface.HasVisibleHoverLayer || !ReferenceEquals(surface.ActiveBrush, RuntimeRowBrush(index, true))
-                            || !ReferenceEquals(surface.Background, RuntimeRowBrush(index, false))
-                            || !Equals(surface.HoverLayerColor, ((SolidColorBrush)RuntimeRowBrush(index, true)).Color))
-                            failures.Add("Hover must toggle the composition layer without mutating the XAML stripe.");
-                        surface.Prepare(index + 1, RuntimeRowBrush(index + 1, false), RuntimeRowBrush(index + 1, true));
-                        if (surface.IsHovered || surface.HasVisibleHoverLayer || !ReferenceEquals(surface.Background, RuntimeRowBrush(index + 1, false)))
-                            failures.Add("A recycled hovered row retained its old highlight/background.");
-                        surface.Prepare(index, RuntimeRowBrush(index, false), RuntimeRowBrush(index, true));
-                        hoverChecks += 2;
+                        if (star.Opacity != 0 || model.FavoriteGlyph != "\uE734") failures.Add("An idle unstarred row must hide its empty star.");
+                        model.IsFavorite = true;
+                        if (star.Opacity <= 0 || model.FavoriteGlyph != "\uE735") failures.Add("A favorite must keep its filled star.");
+                        model.IsFavorite = false;
+                        foreach (var button in row.Children.OfType<SongActionButton>())
+                        {
+                            button.SetPressed(true);
+                            if (button.Scale.X >= 1 || button.Width != 26 || button.Height != 26 || button.Content is not FontIcon { FontSize: 12 })
+                                failures.Add("Mini actions must shrink on press and have equal dimensions.");
+                            button.SetPressed(false);
+                            if (button.Scale.X != 1) failures.Add("Mini action did not return to its normal size.");
+                        }
                     }
-                    pair[0].SetHovered(true); pair[1].SetHovered(true); pair[0].SetHovered(false);
-                    if (pair[0].IsHovered || !pair[1].IsHovered || pair[0].HasVisibleHoverLayer || !pair[1].HasVisibleHoverLayer)
-                        failures.Add("Entering a new row must immediately clear the previous owner; late exit must not clear the new row.");
-                    hoverChecks++;
-                    var palette = (SolidColorBrush)RuntimeRowBrush(pair[1].RowIndex, true);
-                    var savedColor = palette.Color;
-                    palette.Color = Windows.UI.Color.FromArgb(255, 81, 82, 83); pair[1].RefreshHoverPalette();
-                    if (!Equals(pair[1].HoverLayerColor, palette.Color)) failures.Add("Composition hover color did not follow palette refresh.");
-                    palette.Color = savedColor; pair[1].RefreshHoverPalette(); hoverChecks++;
-                    ApplyOverviewTheme(true);
-                    var even = ((SolidColorBrush)Root.Resources["OverviewEvenBrush"]).Color;
-                    var evenHover = ((SolidColorBrush)Root.Resources["OverviewEvenHoverBrush"]).Color;
-                    var odd = ((SolidColorBrush)Root.Resources["OverviewOddBrush"]).Color;
-                    var oddHover = ((SolidColorBrush)Root.Resources["OverviewOddHoverBrush"]).Color;
-                    if (evenHover.R <= even.R || oddHover.R >= odd.R) failures.Add("Dark palette hover must brighten light rows and darken dark rows.");
-                    ApplyOverviewTheme(false);
-                    even = ((SolidColorBrush)Root.Resources["OverviewEvenBrush"]).Color;
-                    evenHover = ((SolidColorBrush)Root.Resources["OverviewEvenHoverBrush"]).Color;
-                    odd = ((SolidColorBrush)Root.Resources["OverviewOddBrush"]).Color;
-                    oddHover = ((SolidColorBrush)Root.Resources["OverviewOddHoverBrush"]).Color;
-                    if (evenHover.R <= even.R || oddHover.R >= odd.R) failures.Add("Light palette hover must brighten light rows and darken dark rows.");
-                    hoverChecks += 2;
+                    else failures.Add("Missing native star button.");
+                    var savedTheme = Root.RequestedTheme;
+                    Windows.UI.Color? previousHover = null;
+                    foreach (var theme in new[] { ElementTheme.Dark, ElementTheme.Light })
+                    {
+                        Root.RequestedTheme = theme;
+                        await Task.Delay(100);
+                        Windows.UI.Color? hover = null;
+                        foreach (var item in pair)
+                        {
+                            var presenter = FindChild<ListViewItemPresenter>(item);
+                            if (presenter?.PointerOverBackground is not SolidColorBrush over
+                                || presenter.PressedBackground is not SolidColorBrush pressed
+                                || presenter.CornerRadius.TopLeft != 8 || over.Color.A == 0 || pressed.Color.A == 0
+                                || pressed.Color == over.Color || hover is not null && hover != over.Color
+                                || item.ContentTemplateRoot is not SongRowSurface { Background: null })
+                                failures.Add($"{theme}: native hover and press must be distinct and identical across adjacent rows.");
+                            else hover = over.Color;
+                            hoverChecks += 2;
+                        }
+                        if (hover == previousHover) failures.Add("Native hover did not follow the theme change.");
+                        previousHover = hover;
+                    }
+                    Root.RequestedTheme = savedTheme;
                     var hoverClock = Stopwatch.StartNew();
                     for (int i = 0; i < 1000; i++)
-                    { pair[i % 2].SetHovered(true); pair[(i + 1) % 2].SetHovered(false); }
+                    {
+                        VisualStateManager.GoToState(pair[i % 2], "PointerOver", false);
+                        VisualStateManager.GoToState(pair[(i + 1) % 2], "Normal", false);
+                    }
                     hoverLoopMilliseconds = hoverClock.Elapsed.TotalMilliseconds;
-                    foreach (var surface in pair) surface.SetHovered(false);
+                    foreach (var item in pair) VisualStateManager.GoToState(item, "Normal", false);
                 }
             }
             layoutFeedback = await CheckOverviewFeedbackAsync(failures);
@@ -177,7 +195,7 @@ public sealed partial class MainWindow
                     HoverAndRecycleChecks = hoverChecks, ThousandHoverStateChangesMilliseconds = Math.Round(hoverLoopMilliseconds, 3),
                     LayoutFeedback = layoutFeedback, OverviewBackground = overviewBackground, SearchEntry = searchEntry,
                     ElapsedMilliseconds = Math.Round(clock.Elapsed.TotalMilliseconds, 1), Samples = samples, Failures = failures,
-                    Limitations = "Isolated synthetic controls; programmatic ChangeView/layout and direct hover-state calls, not physical pointer timing, media IO, display capture or visual acceptance. RenderTargetBitmap checks row stripes and overview background patches using a test-only opaque Mica substitute; composition hover checks verify layer state/color, not rendered hover pixels."
+                    Limitations = "Isolated synthetic controls; programmatic ChangeView/layout and direct hover-state calls, not physical pointer timing, media IO, display capture or visual acceptance. RenderTargetBitmap checks transparent rows, divider pixels and compact headers using a test-only opaque Mica substitute; native presenter checks verify hover/press brushes, not rendered hover pixels."
                 };
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
                 await File.WriteAllTextAsync(outputPath, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
@@ -189,9 +207,6 @@ public sealed partial class MainWindow
             }
         }
     }
-    private Brush RuntimeRowBrush(int index, bool hovered) => (Brush)Root.Resources[
-        hovered ? index % 2 == 0 ? "OverviewEvenHoverBrush" : "OverviewOddHoverBrush"
-            : index % 2 == 0 ? "OverviewEvenBrush" : "OverviewOddBrush"];
     private sealed record OverviewRuntimeSample(int Step, double Offset, int RealizedContainers, int VisibleRows,
         int FirstIndex, int LastIndex, double SynchronousLayoutMilliseconds, double TotalStepMilliseconds);
 }

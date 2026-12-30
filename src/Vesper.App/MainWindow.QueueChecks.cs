@@ -95,7 +95,7 @@ public sealed partial class MainWindow
                     if (!QueueRailPreviewShown || QueueToggleChevron.Opacity != 1 || QueueIdleHint.Opacity != 0
                         || QueueCardHost.Visibility != Visibility.Visible || Math.Abs(QueueCardHost.ActualWidth - QueueRailHost.Width) > .5
                         || Math.Abs(QueueCardHost.Opacity - .5) > .05
-                        || Math.Abs(collapsedArrow.Y - QueueShell.ActualHeight / 2) > .5)
+                        || Math.Abs(collapsedArrow.Y - QueueShell.ActualHeight / 2) > 1 / Root.XamlRoot.RasterizationScale + .01)
                         failures.Add($"Hovering a collapsed strip must fade out idle hints, fade in the behind content and vertically centered '<' chevron (preview={QueueRailPreviewShown}, chevron={QueueToggleChevron.Opacity:F2}, idle={QueueIdleHint.Opacity:F2}, hostVis={QueueCardHost.Visibility}, hostW={QueueCardHost.ActualWidth:F2}/{QueueRailHost.Width:F2}, hostOp={QueueCardHost.Opacity:F2}, arrowY={collapsedArrow.Y:F2}/{QueueShell.ActualHeight / 2:F2}).");
                     OnQueueRailExited(QueueOpenButton, null!);
                 }
@@ -115,8 +115,9 @@ public sealed partial class MainWindow
                     failures.Add($"cycle {cycle}: right panels did not open together in linked mode.");
                 contentChecks.Add(await CheckQueueVisibleContentAsync(failures, cycle, cycle is 0 or 4,
                     cycle == 0 ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outputPath))!, "queue-visible-content.png") : null));
-                if (SingingShell.Margin.Left != 4 || QueueShell.Margin.Left != 4 || QueueShell.Margin.Right != 0 || QueueShell.Margin.Top != 0 || QueueShell.Margin.Bottom != 0)
-                    failures.Add("Right sidebar card spacing differs from the shared four-unit edge.");
+                double seam = Core.ShellMetrics.Seam(Root.XamlRoot.RasterizationScale);
+                if (Math.Abs(SingingShell.Margin.Left - seam) > .01 || Math.Abs(QueueShell.Margin.Left - seam) > .01 || QueueShell.Margin.Right != 0 || QueueShell.Margin.Top != 0 || QueueShell.Margin.Bottom != 0)
+                    failures.Add("Right sidebar card spacing differs from the DPI-adjusted shell seam.");
                 Point singingOrigin = SingingShell.TransformToVisual(BrowserCards).TransformPoint(default);
                 Point queueOrigin = QueueShell.TransformToVisual(BrowserCards).TransformPoint(default);
                 Point browserOrigin = BrowserCardHost.TransformToVisual(BrowserCards).TransformPoint(default);
@@ -124,10 +125,10 @@ public sealed partial class MainWindow
                 double singingRootRight = SingingShell.TransformToVisual(Root)
                     .TransformBounds(new Rect(0, 0, SingingShell.ActualWidth, SingingShell.ActualHeight)).Right;
                 if (Math.Abs(singingOrigin.Y - browserOrigin.Y) > .5
-                    || Math.Abs(verticalGap - 4) > .6
-                    || Math.Abs(SingingShell.ActualHeight + 4 + QueueShell.ActualHeight - BrowserCardHost.ActualHeight) > .6
-                    || Math.Abs(singingOrigin.X - browserOrigin.X - BrowserCardHost.ActualWidth - 4) > .5
-                    || Math.Abs(queueOrigin.X - browserOrigin.X - BrowserCardHost.ActualWidth - 4) > .5
+                    || Math.Abs(verticalGap - seam) > .6
+                    || Math.Abs(SingingShell.ActualHeight + seam + QueueShell.ActualHeight - BrowserCardHost.ActualHeight) > .6
+                    || Math.Abs(singingOrigin.X - browserOrigin.X - BrowserCardHost.ActualWidth - seam) > .5
+                    || Math.Abs(queueOrigin.X - browserOrigin.X - BrowserCardHost.ActualWidth - seam) > .5
                     || Math.Abs(BrowserCards.ActualWidth - (singingOrigin.X + SingingShell.ActualWidth)) > .6
                     || Math.Abs(Root.ActualWidth - singingRootRight) > .6)
                     failures.Add($"The visible singing, queue and browser edges are not aligned: sy={singingOrigin.Y:F2}, by={browserOrigin.Y:F2}, vgap={verticalGap:F2}, sx={singingOrigin.X:F2}, bx={browserOrigin.X:F2}, bw={BrowserCardHost.ActualWidth:F2}, sw={SingingShell.ActualWidth:F2}, cardsW={BrowserCards.ActualWidth:F2}, right={singingRootRight:F2}/{Root.ActualWidth:F2}.");
@@ -157,20 +158,82 @@ public sealed partial class MainWindow
                     || LibraryScrollRail.Width != 16 || FavoriteScrollRail.Width != 16)
                     failures.Add("Expanded cards must have centered queue heading, normal 12-unit side padding, singing preview stage and separate scrollbar space.");
                 if (QueueSongs.ItemsPanelRoot is not ItemsStackPanel panel) throw new InvalidOperationException("Queue list did not realize its virtualizing panel.");
+                int activeRows = 0;
                 foreach (var container in panel.Children.OfType<ListViewItem>())
                 {
+                    int index = QueueSongs.IndexFromContainer(container);
+                    if (index < 0)
+                    {
+                        // Recycle pools can retain a template and an unset value. They must
+                        // never be returned as the active container for a pending item.
+                        if (container.Content is QueueSongItem stale && ReferenceEquals(QueueSongs.ContainerFromItem(stale), container))
+                            failures.Add("A recycled queue container is still mapped to an active item.");
+                        continue;
+                    }
+                    activeRows++;
                     if (container.ContentTemplateRoot is not FrameworkElement row || row.FindName("QueueTitleViewport") is not Grid host
-                        || host.Children.OfType<TextBlock>().FirstOrDefault() is not { } title) continue;
+                        || host.Children.OfType<TextBlock>().FirstOrDefault() is not { } title)
+                    {
+                        failures.Add($"Active queue container {index} has no native title.");
+                        continue;
+                    }
                     if (row.FindName("QueueDragHandle") is not ContentControl { IsTabStop: true }) failures.Add("Drag handle must remain focusable.");
                     if (row is not SongRowSurface surface || row.DataContext is not QueueSongItem model
-                        || surface.RowIndex != model.Position - 1 || !ReferenceEquals(surface.HoverGroup, queueHoverGroup))
-                        failures.Add("A reused queue row lost its stripe index or separate hover group.");
+                        || !ReferenceEquals(model, container.Content) || !ReferenceEquals(model, queueRows[index])
+                        || model.Position != index + 1 || surface.BorderThickness.Bottom != 1
+                        || FindChild<Microsoft.UI.Xaml.Controls.Primitives.ListViewItemPresenter>(container) is not { CornerRadius.TopLeft: 8 })
+                        failures.Add($"Queue row {QueueSongs.IndexFromContainer(container)}: data={(row.DataContext as QueueSongItem)?.Position}, content={(container.Content as QueueSongItem)?.Position}, divider={(row as SongRowSurface)?.BorderThickness.Bottom}, presenter={FindChild<Microsoft.UI.Xaml.Controls.Primitives.ListViewItemPresenter>(container)?.CornerRadius.TopLeft}.");
                     ResetQueueTitle(host); ResetQueueTitle(host); idleTitleResets += 2;
                     title.Text = string.Concat(Enumerable.Repeat("超长队列标题复现 ", 14));
                     title.UpdateLayout();
                     StartQueueTitleMarquee(host);
                     if (!queueScrollingTitles.Contains(title)) failures.Add($"cycle {cycle}: long title animation was not started.");
                     ResetQueueTitle(host); ResetQueueTitle(host); marqueeResets++;
+                }
+                if (activeRows == 0) failures.Add("No active queue row was checked.");
+                if (cycle == 0)
+                {
+                    var queueParent = (Grid)VisualTreeHelper.GetParent(QueueSongs);
+                    var queueRail = queueParent.Children.OfType<Grid>().FirstOrDefault(grid => ReferenceEquals(grid.Tag, QueueSongs) && Math.Abs(grid.Width - 16) < .1);
+                    var queueBar = queueRail?.Children.OfType<Microsoft.UI.Xaml.Controls.Primitives.ScrollBar>().FirstOrDefault();
+                    var queueViewer = FindChild<ScrollViewer>(QueueSongs);
+                    if (queueViewer is null || queueRail is null || queueBar is null)
+                    {
+                        failures.Add($"QueueSongs must bind a 16px EdgeScrollBinding rail after expanding (viewer={queueViewer is not null}, rail={queueRail is not null}, bar={queueBar is not null}).");
+                    }
+                    else
+                    {
+                        var addedIds = new List<string>();
+                        for (int extra = 0; queueViewer.ScrollableHeight <= 1 && extra < 16; extra++)
+                        {
+                            string extraId = $"queue-scroll-probe-{extra}";
+                            viewModel.Queue.Add(new(extraId, $"滚动检查 {extra}", [probe]));
+                            addedIds.Add(extraId);
+                            Root.UpdateLayout();
+                        }
+                        await Task.Delay(60); Root.UpdateLayout();
+                        double railRight = queueRail.TransformToVisual(queueParent).TransformPoint(new Point(queueRail.ActualWidth, 0)).X;
+                        if (queueViewer.ScrollableHeight <= 1 || queueRail.Visibility != Visibility.Visible
+                            || Math.Abs(railRight - queueParent.ActualWidth) > .5)
+                            failures.Add($"QueueSongs overflow rail must be visible and right-aligned (scrollable={queueViewer.ScrollableHeight:F1}, vis={queueRail.Visibility}, railRight={railRight:F1}/{queueParent.ActualWidth:F1}).");
+                        else
+                        {
+                            double scrollTarget = Math.Min(120, queueViewer.ScrollableHeight);
+                            queueViewer.ChangeView(null, scrollTarget, null, true);
+                            await Task.Delay(160); Root.UpdateLayout();
+                            if (Math.Abs(queueBar.Value - queueViewer.VerticalOffset) >= 1
+                                || queueBar.IndicatorMode != Microsoft.UI.Xaml.Controls.Primitives.ScrollingIndicatorMode.MouseIndicator)
+                                failures.Add($"QueueSongs edge scrollbar did not sync on scroll (offset={queueViewer.VerticalOffset:F1}, bar={queueBar.Value:F1}, indicator={queueBar.IndicatorMode}).");
+                            queueViewer.ChangeView(null, 0, null, true);
+                            await Task.Delay(40); Root.UpdateLayout();
+                        }
+                        foreach (string extraId in addedIds)
+                        {
+                            var match = viewModel.Queue.Pending.FirstOrDefault(item => item.SongId == extraId);
+                            if (match is not null) viewModel.Queue.RemovePending(match.Id);
+                        }
+                        await Task.Delay(40); Root.UpdateLayout();
+                    }
                 }
                 if (cycle < 3) dragPreviewChecks += await CheckQueueDragPreviewAsync(failures, cycle);
                 browserLayouts = 0;
@@ -286,6 +349,8 @@ public sealed partial class MainWindow
             || actions.Children.OfType<Button>().FirstOrDefault() is not { } remove)
         { failures.Add("No real remove button found for click regression."); return; }
         row.ShowActions(true); Root.UpdateLayout();
+        if (remove.Width != 26 || remove.Height != 26 || remove.Content is not FontIcon { FontSize: 12 })
+            failures.Add("The queue minus and song plus must share 26px buttons and 12px icons.");
         int before = viewModel.Queue.Pending.Count;
         var peer = new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(remove);
         var provider = peer.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)

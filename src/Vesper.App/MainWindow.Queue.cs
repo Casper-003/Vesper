@@ -39,7 +39,7 @@ public sealed partial class MainWindow
         InitializeRightPanelFades();
         QueueSongs.ItemsSource = queueRows;
         QueueSongs.ContainerContentChanging += OnQueueContainerChanging;
-        HomeSections.ConfigureQueue(queueRows, (DataTemplate)Root.Resources["QueueRowTemplate"], (Style)Root.Resources["SongRowStyle"]);
+        HomeSections.ConfigureQueue(queueRows, (DataTemplate)Root.Resources["QueueRowTemplate"], (Style)Application.Current.Resources["SongRowStyle"]);
         HomeSections.QueueList.ContainerContentChanging += OnQueueContainerChanging;
         HomeSections.QueueList.PointerMoved += OnQueueDragPointerMoved;
         HomeSections.QueueList.PointerReleased += OnQueueDragPointerReleased;
@@ -75,7 +75,6 @@ public sealed partial class MainWindow
                 recycled.ShowActions(false); recycled.SetFocused(false);
                 if (row is SongRowSurface surface)
                 {
-                    surface.SetHovered(false);
                     surface.ClearAccompanimentVisual();
                 }
             }

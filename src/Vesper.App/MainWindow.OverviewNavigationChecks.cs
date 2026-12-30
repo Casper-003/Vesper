@@ -14,8 +14,8 @@ public sealed partial class MainWindow
     // library, open song details, invoke providers, or inspect animation base values.
     private async Task<object> CheckOverviewNavigationAsync(List<string> failures)
     {
-        if (Environment.GetEnvironmentVariable("VESPER_NAVIGATION_CHECK_PATH") is not { Length: > 0 }
-            && Environment.GetEnvironmentVariable("VESPER_RUNTIME_CHECK_PATH") is not { Length: > 0 })
+        if (!Program.HasEnv("VESPER_NAVIGATION_CHECK_PATH")
+            && !Program.HasEnv("VESPER_RUNTIME_CHECK_PATH"))
             throw new InvalidOperationException("Overview navigation checks require isolated runtime mode.");
         if (viewModel.Library.Songs.Count != 0 || viewModel.Library.Directories.Count != 0 || searchText.Length != 0)
             throw new InvalidOperationException("Overview navigation checks require a fresh, uninitialized library and search session.");
@@ -70,7 +70,6 @@ public sealed partial class MainWindow
         ListView? ListFor(string key) => key switch
         {
             "曲库" => LibrarySongs, "收藏" => FavoriteSongs,
-            "创作" => CreationOverview,
             _ => entityFixtures.GetValueOrDefault(key)?.SongList
         };
 
@@ -139,7 +138,10 @@ public sealed partial class MainWindow
             OverviewNavigationTitlePixels? expectedTitle = null, bool strictOffset = true)
         {
             var list = ListFor(source) ?? throw new InvalidOperationException("The source has no overview list.");
-            var parts = GetOverviewParts(list);
+            bool catalog = list == LibrarySongs || list == FavoriteSongs;
+            var parts = list == LibrarySongs ? (Page: LibraryPage, Hero: LibraryHeader)
+                : list == FavoriteSongs ? (Page: FavoritesPage, Hero: FavoriteHeader)
+                : (Page: entityOverviews[list].PageGrid, Hero: entityOverviews[list].HeroLayer);
             var viewer = FindChild<ScrollViewer>(list) ?? throw new InvalidOperationException("The overview ScrollViewer was not realized.");
             double offset = viewer.VerticalOffset;
             double visibleHeight = Math.Clamp(parts.Hero.Height - offset, 48, parts.Hero.Height);
@@ -152,7 +154,28 @@ public sealed partial class MainWindow
                 label + ": fixture lacks a finite, meaningfully scrollable viewport.");
             Check(offset > 1 && (!strictOffset || Math.Abs(offset - expectedOffset) <= 1),
                 $"{label}: source scroll position changed ({offset:F2} vs {expectedOffset:F2}).");
-            Check(OverviewBackdrop.Visibility == Visibility.Visible && ReferenceEquals(overviewBackdropList, list)
+            if (catalog)
+            {
+                var columns = list == LibrarySongs ? LibraryColumns : FavoriteColumns;
+                var caption = list == LibrarySongs ? LibraryTitleBold : FavoriteTitleBold;
+                Check(OverviewBackdrop.Visibility == Visibility.Visible && ReferenceEquals(overviewBackdropList, list)
+                    && catalogMotions.ContainsKey(list) && !overviewMotions.ContainsKey(list)
+                    && Math.Abs(OverviewBackdrop.ActualHeight - parts.Hero.ActualHeight) <= 1,
+                    label + ": catalog page must share its ambient wash backdrop without entity motion.");
+                Check(Math.Abs(parts.Hero.ActualHeight - Math.Max(100, Math.Round(parts.Page.ActualHeight * .26))) <= 1 && Math.Abs(parts.Hero.ActualWidth - parts.Page.ActualWidth) <= .5
+                    && caption.Text == (source == "曲库" ? "Library" : "Favourites") && caption.FontWeight.Weight == 700 && caption.FontSize is >= 64 and <= 72
+                    && Math.Abs(caption.TransformToVisual(parts.Page).TransformPoint(default).X - 16) <= .5,
+                    label + ": header anchor, typography or caption changed.");
+                Check(columns.Visibility == Visibility.Visible && columns.ActualHeight == 30
+                    && Math.Abs(columns.TransformToVisual(parts.Page).TransformPoint(default).Y - visibleHeight) <= 1
+                    && list.TransformToVisual(parts.Page).TransformPoint(default).Y == 78
+                    && columns.BorderThickness.Bottom == 1,
+                    label + ": sticky columns moved during navigation or scrolling.");
+                Check(columns.ColumnDefinitions[4].Width.IsStar == (list.ActualWidth >= 626),
+                    label + ": wrong column breakpoint.");
+            }
+            else Check(OverviewBackdrop.Visibility == Visibility.Visible && ReferenceEquals(overviewBackdropList, list)
+                && Math.Abs(parts.Hero.Height - Math.Round(parts.Page.ActualHeight * .382)) < .5
                 && Math.Abs(OverviewBackdrop.ActualHeight - parts.Hero.ActualHeight) <= 1,
                 label + ": shared backdrop is not bound to the returned source header.");
 
@@ -187,8 +210,8 @@ public sealed partial class MainWindow
             Check(Difference(normalTop, sourceTop) <= 3 && Difference(normalTop, patchTop) <= 5,
                 label + ": the upper accent patch no longer matches the painted source hero.");
             Check(Difference(patchTop, plainTop) >= 8,
-                label + ": the retained upper accent patch produced no distinguishable painted pixels.");
-            double titleLeftInset = 24;
+                label + ": the painted header background does not match its page type.");
+            double titleLeftInset = catalog ? 12 : 24;
             if (entityFixtures.TryGetValue(source, out var fixture))
             {
                 double progress = Math.Clamp(offset / Math.Max(1, parts.Hero.Height - 48), 0, 1);
@@ -232,20 +255,24 @@ public sealed partial class MainWindow
                 {
                     Navigate(source); await Settle();
                     var list = ListFor(source)!;
-                    ConfigureOverview(list); await Settle(2);
-                    var parts = GetOverviewParts(list);
+                    string mode = compact ? "deep" : "shallow";
+                    Check(overviewScrollbars.TryGetValue(list, out var attachedScroll),
+                        source + "/" + mode + ": normal navigation detached the overview scrollbar before scrolling.");
                     var viewer = FindChild<ScrollViewer>(list)!;
-                    double target = compact ? parts.Hero.Height - 48 + 96 : (parts.Hero.Height - 48) * .45;
+                    double target = compact ? 384 : 36;
                     viewer.ChangeView(null, Math.Min(viewer.ScrollableHeight, target), null, true);
                     await Settle(4);
                     double expectedOffset = viewer.VerticalOffset;
-                    string mode = compact ? "compact" : "partial";
+                    if (attachedScroll is not null && viewer.ScrollableHeight > .5)
+                        Check(Math.Abs(attachedScroll.Bar.Value - viewer.VerticalOffset) < 1
+                            && attachedScroll.Bar.IndicatorMode == Microsoft.UI.Xaml.Controls.Primitives.ScrollingIndicatorMode.MouseIndicator,
+                            source + "/" + mode + ": overview scrollbar did not synchronize on scroll after normal navigation.");
                     var title = await Snapshot(source, source + "/" + mode + "/before", expectedOffset);
                     foreach (string destination in new[] { "曲库", "收藏", "首页", "创作", "设置", "搜索" }.Where(key => key != source))
                     {
                         Navigate(destination); await Settle(4);
                         var destinationList = ListFor(destination);
-                        Check(destinationList is null ? OverviewBackdrop.Visibility == Visibility.Collapsed
+                        Check(destinationList is null || (destinationList != LibrarySongs && destinationList != FavoriteSongs && !entityOverviews.ContainsKey(destinationList)) ? OverviewBackdrop.Visibility == Visibility.Collapsed
                             : OverviewBackdrop.Visibility == Visibility.Visible && ReferenceEquals(overviewBackdropList, destinationList),
                             source + " → " + destination + ": shared backdrop kept the departed source.");
                         Navigate(source); await Settle();
@@ -255,7 +282,7 @@ public sealed partial class MainWindow
 
             Navigate("曲库"); await Settle();
             var libraryViewer = FindChild<ScrollViewer>(LibrarySongs)!;
-            libraryViewer.ChangeView(null, Math.Min(libraryViewer.ScrollableHeight, LibraryHeroLayer.Height + 96), null, true);
+            libraryViewer.ChangeView(null, Math.Min(libraryViewer.ScrollableHeight, LibraryHeader.Height + 96), null, true);
             await Settle(4);
             double historyOffset = libraryViewer.VerticalOffset;
             var historyTitle = await Snapshot("曲库", "history/before", historyOffset);
@@ -293,18 +320,46 @@ public sealed partial class MainWindow
                 entityOverviews.Add(entity.SongList, entity);
                 var entityRows = Enumerable.Range(0, 96).Select(index => new EntitySongRow(
                     new LibrarySongItem(new Song($"{key}-{index:D3}", $"Entity navigation song {index:D3}", []))
-                        { MetadataLoaded = true }, isAlbum ? (index + 1).ToString("00") : "")).ToArray();
+                        { MetadataLoaded = true }, isAlbum ? ((index % 48) + 1).ToString("00") : "",
+                    isAlbum ? (index / 48) + 1 : null, isAlbum ? (index % 48) + 1 : null)).ToArray();
                 entity.Apply(isAlbum ? "隔离专辑长标题\n第二行导航恢复\n第三行裁切检查" : "隔离艺人长标题\n第二行导航恢复\n第三行裁切检查",
                     isAlbum ? "测试艺人 · 2026" : "", null, entityRows, []);
                 foreach (bool compact in new[] { true, false })
                 {
                     Navigate(key); await Settle();
-                    var parts = GetOverviewParts(entity.SongList);
+                    var parts = entity;
                     var viewer = FindChild<ScrollViewer>(entity.SongList)
                         ?? throw new InvalidOperationException("The isolated entity fixture has no native ScrollViewer.");
                     Check(entity.SongList.Items.Count == 96 && entity.HeroTitle.Text.Count(character => character == '\n') == 2,
                         key + ": synthetic rows or the three-line title were replaced by a catalog refresh.");
-                    double target = compact ? parts.Hero.Height - 48 + 96 : (parts.Hero.Height - 48) * .45;
+                    if (isAlbum && !compact && entity.SongList.ContainerFromIndex(0) is ListViewItem firstItem
+                        && firstItem.ContentTemplateRoot is Grid itemRoot
+                        && itemRoot.FindName("EntitySongRowHost") is Grid rowHost
+                        && rowHost.FindName("EntitySongHoverPill") is Border hoverPill
+                        && FindChild<SongRowSurface>(rowHost) is { } albumSurface
+                        && albumSurface.FindName("SongDivider") is Border rowDivider)
+                    {
+                        var discBorder = itemRoot.Children.OfType<Border>().First();
+                        Check(discBorder.Visibility == Visibility.Visible
+                            && !ReferenceEquals(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(discBorder), rowHost)
+                            && Grid.GetRow(discBorder) == 0 && Grid.GetRow(rowHost) == 1
+                            && FindChild<Microsoft.UI.Xaml.Controls.Primitives.ListViewItemPresenter>(firstItem) is null
+                            && FindChild<ContentPresenter>(firstItem)?.CornerRadius.TopLeft == 8
+                            && Math.Abs(rowDivider.ActualWidth - rowHost.ActualWidth + 90) <= 1
+                            && Math.Abs(hoverPill.ActualWidth - rowHost.ActualWidth) <= .5
+                            && albumSurface.BorderThickness.Bottom == 0,
+                            key + ": multi-disc heading must sit outside the hover pill and divider must start at the artwork.");
+                        if (rowHost.FindName("EntitySongPressPill") is Border pressPill)
+                        {
+                            hoverPill.Opacity = 1;
+                            pressPill.Opacity = 1;
+                            Navigate("设置"); await Settle(4);
+                            Navigate(key); await Settle();
+                            Check(hoverPill.Opacity == 0 && pressPill.Opacity == 0,
+                                key + ": unloading cached entity rows must clear hover and press highlights.");
+                        }
+                    }
+                    double target = compact ? parts.HeroLayer.Height - 48 + 96 : (parts.HeroLayer.Height - 48) * .45;
                     viewer.ChangeView(null, Math.Min(viewer.ScrollableHeight, target), null, true);
                     await Settle(4);
                     double expectedOffset = viewer.VerticalOffset;
@@ -334,8 +389,8 @@ public sealed partial class MainWindow
                     if (pageOwners.Remove(key, out var owner)) owner.Content = null;
                     pageContent.Remove(key);
                     entityOverviews.Remove(fixture.SongList);
-                    if (overviewMotions.Remove(fixture.SongList, out var motion)) motion.Viewer.ViewChanged -= OnOverviewViewChanged;
-                    if (overviewScrollbars.Remove(fixture.SongList, out var scrollbar)) DetachOverviewScrollbar(scrollbar);
+                    overviewMotions.Remove(fixture.SongList);
+                    DetachOverviewScrollbar(fixture.SongList);
                 }
                 foreach (var history in new[] { ContentFrame.BackStack, ContentFrame.ForwardStack })
                     for (int index = history.Count - 1; index >= 0; index--)

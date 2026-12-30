@@ -135,7 +135,7 @@ public sealed partial class MainWindow
 
         try
         {
-            if (storePath is null || Environment.GetEnvironmentVariable("VESPER_ARTWORK_CHECK_PATH") is not { Length: > 0 })
+            if (storePath is null || !Program.HasEnv("VESPER_ARTWORK_CHECK_PATH"))
                 throw new InvalidOperationException("Artwork checks require their isolated store and report environment.");
             var green = new Uri("https://cdn-images.dzcdn.net/vesper-artwork-check-green.png");
             var blue = new Uri("https://cdn-images.dzcdn.net/vesper-artwork-check-blue.png");
@@ -147,7 +147,7 @@ public sealed partial class MainWindow
             string mediaDirectory = Path.Combine(Path.GetDirectoryName(storePath)!, "media");
             Directory.CreateDirectory(mediaDirectory);
             var state = new LibraryState { Directories = [mediaDirectory] };
-            for (int i = 0; i < 128; i++)
+            for (int i = 0; i < 256; i++)
             {
                 string path = Path.Combine(mediaDirectory, $"cover-probe-{i:D3}.mp4");
                 await File.WriteAllTextAsync(path, "Synthetic cover existence probe " + new string('x', i));
@@ -166,7 +166,7 @@ public sealed partial class MainWindow
             await viewModel.Store.SaveAsync(state);
             await viewModel.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(15));
             foreach (var song in viewModel.Results) song.MetadataLoaded = true;
-            Check(!viewModel.ReadOnly && viewModel.Results.Count == 128 && viewModel.Results.All(song => song.ListCover is null),
+            Check(!viewModel.ReadOnly && viewModel.Results.Count == 256 && viewModel.Results.All(song => song.ListCover is null),
                 "The isolated library begins with complete metadata and disk images, but no decoded covers.");
             var cached = viewModel.FindSong("artwork-runtime-001")!;
             var late = viewModel.FindSong("artwork-runtime-002")!;
@@ -258,10 +258,16 @@ public sealed partial class MainWindow
                     - (SampleGeometry(song).Viewport.Top + SampleGeometry(song).Viewport.Height / 2)))
                 .FirstOrDefault() ?? throw new InvalidOperationException("No fully visible recycled cover exists for the rendered pixel assertion.");
             await CheckPixel(pixelTarget, 34, 180, 80, "Cover on newly visible recycled row");
+            diagnostics.Add(new { Label = "ViewportHydration", SkippedMiddle = unvisited.ListCover is null,
+                HydratedIndices = viewModel.Results.Select((song, index) => song.ListCover is null ? -1 : index).Where(i => i >= 0).ToArray(),
+                CachedThumbnails = sharedThumbnailLru.Count, Realized = artworkRows.Count });
             Check(unvisited.ListCover is null && viewModel.Results.Count(song => song.ListCover is not null) < state.Songs.Count / 2,
                 "Scrolling and cached artwork arrival hydrate visible rows and adjacent prefetch without allocating bitmaps for the whole library.");
 
-            var queueSong = viewModel.FindSong("artwork-runtime-050")!;
+            Check(sharedThumbnailLru.Count == 2 && viewModel.Results.Skip(56).SkipLast(56).All(song => song.ListCover is null),
+                "Only the two decoded thumbnails are cached and neither viewport hydrates beyond its 56-row edge budget.");
+
+            var queueSong = viewModel.FindSong("artwork-runtime-096")!;
             viewModel.Queue.Add(queueSong.Song);
             SetQueueOpen(true);
             await WaitFor(() => queueSong.Thumbnail is BitmapImage,
@@ -372,14 +378,14 @@ public sealed partial class MainWindow
                     for (int step = 1; step <= 24; step++)
                     {
                         double offset = maxScroll * step / 24.0;
-                        ApplyOverviewBarScroll(barState,
+                        barState.ApplyScroll(
                             Microsoft.UI.Xaml.Controls.Primitives.ScrollEventType.ThumbTrack, offset);
                         Root.UpdateLayout();
                         if (overviewScrolling) observedDraggingKeepsScrolling = true;
                         maxActiveLoadsDuringDrag = Math.Max(maxActiveLoadsDuringDrag, listCoverLoads.Count);
                         await Task.Delay(16);
                     }
-                    ApplyOverviewBarScroll(barState,
+                    barState.ApplyScroll(
                         Microsoft.UI.Xaml.Controls.Primitives.ScrollEventType.EndScroll, maxScroll);
                 }
                 else

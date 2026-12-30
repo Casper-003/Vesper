@@ -28,4 +28,5 @@ public sealed record ShellPreferences(bool PaneOpen = true, bool SystemAccent = 
     bool PreferOnlineArtworkOverLocal = false,
     bool AutoCheckUpdates = true,
     string IgnoredUpdateVersion = "",
-    string AppTheme = "System");
+    string AppTheme = "System",
+    Vesper.Core.SongColumnPreferences? SongColumns = null);

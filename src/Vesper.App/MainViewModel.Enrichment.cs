@@ -135,8 +135,9 @@ public sealed partial class MainViewModel
                 {
                     int index = combined.FindIndex(old => old.Role == credit.Role && (
                         (old.ExternalIds ?? []).Intersect(credit.ExternalIds ?? []).Any()
-                        || old.Name == credit.Name && !(old.ExternalIds ?? []).Any(prior => (credit.ExternalIds ?? []).Any(next =>
-                            prior.Provider == next.Provider && prior.Kind == next.Kind && prior.Value != next.Value))));
+                        || string.Equals(old.Name.Trim(), credit.Name.Trim(), StringComparison.OrdinalIgnoreCase)
+                            && !(old.ExternalIds ?? []).Any(prior => (credit.ExternalIds ?? []).Any(next =>
+                                prior.Provider == next.Provider && prior.Kind == next.Kind && prior.Value != next.Value))));
                     if (index < 0) combined.Add(credit);
                     else
                     {
@@ -178,7 +179,7 @@ public sealed partial class MainViewModel
             var cache = scanCache.GetValueOrDefault(path);
             return path.ToUpperInvariant() + "\t" + cache?.Length + "\t" + cache?.ModifiedUtcTicks;
         }));
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("tags-v2\n" + identity)));
     }
 
     public Task<bool> SaveBackgroundLocalMetadataAsync(string id, string expectedSourceKey,
@@ -205,6 +206,7 @@ public sealed partial class MainViewModel
 
     private void QueueBackgroundSearchRefresh()
     {
+        catalogRevision = -1; // Inline links can be activated before the batched search refresh.
         backgroundSearchRefreshRequested = true;
         if (backgroundSearchRefreshing) return;
         backgroundSearchRefreshing = true;

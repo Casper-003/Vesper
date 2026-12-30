@@ -418,8 +418,8 @@ public sealed partial class MainWindow
         browserPresenter = AppWindow.Presenter;
         AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
         AppWindow.TitleBar.SetDragRectangles([]);
-        SyncWin10BridgeBounds();
-        DispatcherQueue.TryEnqueue(SyncWin10BridgeBounds);
+        SyncWindowChromeBridgeBounds();
+        DispatcherQueue.TryEnqueue(SyncWindowChromeBridgeBounds);
         Navigation.IsEnabled = false; BackButton.IsEnabled = ForwardButton.IsEnabled = false;
         singingView.Visibility = Visibility.Visible;
         if (monitoring is not null) singingView.BindMonitoring(monitoring);
@@ -440,8 +440,8 @@ public sealed partial class MainWindow
         singingView.SetActive(false);
         if (browserPresenter is not null) AppWindow.SetPresenter(browserPresenter);
         browserPresenter = null;
-        SyncWin10BridgeBounds();
-        DispatcherQueue.TryEnqueue(SyncWin10BridgeBounds);
+        SyncWindowChromeBridgeBounds();
+        DispatcherQueue.TryEnqueue(SyncWindowChromeBridgeBounds);
         Navigation.IsEnabled = true; BackButton.IsEnabled = ContentFrame.CanGoBack; ForwardButton.IsEnabled = ContentFrame.CanGoForward;
         Root.UpdateLayout();
         Size hostSize = new(Math.Max(1, Root.ActualWidth), Math.Max(1, Root.ActualHeight));

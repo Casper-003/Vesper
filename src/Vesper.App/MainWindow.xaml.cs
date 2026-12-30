@@ -43,19 +43,35 @@ public sealed partial class MainWindow : Window
         ShellPreferences preferences = new();
         try
         {
-            if (IsIsolatedUiCheck() || Environment.GetEnvironmentVariable("VESPER_PAGE_CHECK_PATH") is { Length: > 0 }) canSave = false;
+            if (IsIsolatedUiCheck() || Program.HasEnv("VESPER_PAGE_CHECK_PATH")) canSave = false;
             else if (File.Exists(preferencesPath))
                 preferences = JsonSerializer.Deserialize<ShellPreferences>(File.ReadAllText(preferencesPath)) ?? new();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         { canSave = false; }
         InitializeComponent();
+        EdgeScrollBinding.Bind(AppearancePanel, AppearancePanelDivider);
+        EdgeScrollBinding.Bind(SettingsGeneralPage, SettingsGeneralPageDivider);
+        EdgeScrollBinding.Bind(SettingsLibraryPage, SettingsLibraryPageDivider);
+        EdgeScrollBinding.Bind(SettingsSingingPage, SettingsSingingPageDivider);
+        EdgeScrollBinding.Bind(SettingsAudioAiPage, SettingsAudioAiPageDivider);
+        EdgeScrollBinding.Bind(SettingsStoragePage, SettingsStoragePageDivider);
+        EdgeScrollBinding.Bind(SettingsAboutPage, SettingsAboutPageDivider);
+        EdgeScrollBinding.Bind(CreationEmptyState, CreationDivider);
+        EdgeScrollBinding.Bind(LibraryEmptyState);
+        EdgeScrollBinding.Bind(FavoriteEmptyState);
+        EdgeScrollBinding.Bind(QueueSongs);
+        EdgeScrollBinding.Bind(QueueEmpty);
+        EdgeScrollBinding.Bind(HomeSections.QueueList);
         AppVersionText.Text = $"当前版本：{GetAppDisplayVersion()}";
         ReportBugLink.NavigateUri = BuildBugReportUri();
-        if (Environment.GetEnvironmentVariable("VESPER_PERF_TRACE_PATH") is { Length: > 0 } tracePath)
+        if (Program.GetNonEmptyEnv("VESPER_PERF_TRACE_PATH") is { } tracePath)
             responsivenessTrace = new(DispatcherQueue, tracePath, GetOverviewDiagnostics);
         PageArea.DataContext = viewModel;
+        InitializeColumns(preferences);
         InitializeLibraryPresentation();
+        viewModel.Results.CollectionChanged += OnCatalogCollectionChangedForAmbient;
+        viewModel.FavoriteResults.CollectionChanged += OnCatalogCollectionChangedForAmbient;
         InitializeQueuePresentation(preferences);
         InitializeSearchPresentation();
         viewModel.HideUnavailable = preferences.HideUnavailable;
@@ -76,7 +92,7 @@ public sealed partial class MainWindow : Window
         SetTitleBar(AppTitleBar);
         ApplyWindowImmersiveDarkMode(initialDark);
         ApplyTitleBarButtonColors(initialDark);
-        InitializeWin10WindowChrome();
+        InitializeWindowChromeBridge();
         InitializeBrowserCardTransition();
         ApplyWindowIcons();
         monitoring = new MonitoringPanel(preferences, () => viewModel.Queue.Current is not null || preview?.SongId is not null
@@ -126,7 +142,7 @@ public sealed partial class MainWindow : Window
             SavePreferences();
         });
         systemUi.ColorValuesChanged += OnSystemColorsChanged;
-        Closed += (_, _) => { closed = true; activeThemedBackdrop = null; DisposeWin10WindowChrome(); DisposeTrayIcon(); DisposeWindowIcons(); ResetBrowserCardTransition(); responsivenessTrace?.Dispose(); systemUi.ColorValuesChanged -= OnSystemColorsChanged; CloseSearchPresentation(); CloseQueuePresentation(); CloseOverviewScrollbars(); CloseLibraryPresentation(); };
+        Closed += (_, _) => { closed = true; activeThemedBackdrop = null; viewModel.Results.CollectionChanged -= OnCatalogCollectionChangedForAmbient; viewModel.FavoriteResults.CollectionChanged -= OnCatalogCollectionChangedForAmbient; CloseCatalogAmbientPresentation(); DisposeWindowChromeBridge(); DisposeTrayIcon(); DisposeWindowIcons(); ResetBrowserCardTransition(); responsivenessTrace?.Dispose(); systemUi.ColorValuesChanged -= OnSystemColorsChanged; CloseSearchPresentation(); CloseQueuePresentation(); CloseOverviewScrollbars(); CloseLibraryPresentation(); };
         Activated += (_, args) =>
         {
             if (closed) return;
@@ -139,49 +155,56 @@ public sealed partial class MainWindow : Window
         NavigateShell(new ShellNavigationRequest("首页", this));
     }
 
+    private void OnCatalogCollectionChangedForAmbient(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) =>
+        ScheduleCatalogAmbientRefresh();
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         if (Navigation.SettingsItem is NavigationViewItem settingsItem) settingsItem.Content = "设置";
-        ApplyTheme(); UpdateTitleLayout(); SyncWin10BridgeBounds();
+        var root = Root.XamlRoot;
+        root.Changed += OnShellRootChanged;
+        Closed += (_, _) => root.Changed -= OnShellRootChanged;
+        RefreshShellSeam(root);
+        ApplyTheme(); UpdateTitleLayout(); SyncWindowChromeBridgeBounds();
         if (IsIsolatedUiCheck()) PageLoading.Visibility = Visibility.Collapsed;
-        else if (!canSave && Environment.GetEnvironmentVariable("VESPER_PAGE_CHECK_PATH") is not { Length: > 0 }) PreferenceNotice.IsOpen = true;
-        if (Environment.GetEnvironmentVariable("VESPER_CHROME_CHECK_PATH") is { Length: > 0 } chromeCheckPath)
+        else if (!canSave && !Program.HasEnv("VESPER_PAGE_CHECK_PATH")) PreferenceNotice.IsOpen = true;
+        if (Program.GetNonEmptyEnv("VESPER_CHROME_CHECK_PATH") is { } chromeCheckPath)
         {
             if (!libraryInitialized) { libraryInitialized = true; await RunWindowChromeChecksAsync(chromeCheckPath); }
             return;
         }
-        if (Environment.GetEnvironmentVariable("VESPER_COLOR_CHECK_PATH") is { Length: > 0 } colorCheckPath)
+        if (Program.GetNonEmptyEnv("VESPER_COLOR_CHECK_PATH") is { } colorCheckPath)
         {
             if (!libraryInitialized) { libraryInitialized = true; await RunColorChecksAsync(colorCheckPath); }
             return;
         }
-        if (Environment.GetEnvironmentVariable("VESPER_PAGE_CHECK_PATH") is { Length: > 0 } pageCheckPath)
+        if (Program.GetNonEmptyEnv("VESPER_PAGE_CHECK_PATH") is { } pageCheckPath)
         {
             PageLoading.Visibility = Visibility.Collapsed;
             if (!libraryInitialized) { libraryInitialized = true; await RunPagePreparationChecksAsync(pageCheckPath); }
             return;
         }
-        if (Environment.GetEnvironmentVariable("VESPER_ARTWORK_CHECK_PATH") is { Length: > 0 } artworkCheckPath)
+        if (Program.GetNonEmptyEnv("VESPER_ARTWORK_CHECK_PATH") is { } artworkCheckPath)
         {
             if (!libraryInitialized) { libraryInitialized = true; await RunArtworkChecksAsync(artworkCheckPath); }
             return;
         }
-        if (Environment.GetEnvironmentVariable("VESPER_NAVIGATION_CHECK_PATH") is { Length: > 0 } navigationCheckPath)
+        if (Program.GetNonEmptyEnv("VESPER_NAVIGATION_CHECK_PATH") is { } navigationCheckPath)
         {
             if (!libraryInitialized) { libraryInitialized = true; await RunOverviewNavigationChecksAsync(navigationCheckPath); }
             return;
         }
-        if (Environment.GetEnvironmentVariable("VESPER_SEARCH_CHECK_PATH") is { Length: > 0 } searchCheckPath)
+        if (Program.GetNonEmptyEnv("VESPER_SEARCH_CHECK_PATH") is { } searchCheckPath)
         {
             if (!libraryInitialized) { libraryInitialized = true; await RunSearchRuntimeChecksAsync(searchCheckPath); }
             return;
         }
-        if (Environment.GetEnvironmentVariable("VESPER_QUEUE_CHECK_PATH") is { Length: > 0 } queueCheckPath)
+        if (Program.GetNonEmptyEnv("VESPER_QUEUE_CHECK_PATH") is { } queueCheckPath)
         {
             if (!libraryInitialized) { libraryInitialized = true; await RunQueueRuntimeChecksAsync(queueCheckPath); }
             return;
         }
-        if (Environment.GetEnvironmentVariable("VESPER_RUNTIME_CHECK_PATH") is { Length: > 0 })
+        if (Program.HasEnv("VESPER_RUNTIME_CHECK_PATH"))
         {
             if (!libraryInitialized) { libraryInitialized = true; await RunOverviewRuntimeChecksAsync(); }
             return;
@@ -205,11 +228,11 @@ public sealed partial class MainWindow : Window
                 StartStartupArtworkWarmup();
                 StartUpdateChecksAfterLoad();
             }
-            if (!closed && Environment.GetEnvironmentVariable("VESPER_PREVIEW_PAGE") is "曲库" or "收藏" &&
+            if (!closed && Program.GetNonEmptyEnv("VESPER_PREVIEW_PAGE") is ("曲库" or "收藏") and var previewPage &&
                 Navigation.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(item =>
-                    (string)item.Tag == Environment.GetEnvironmentVariable("VESPER_PREVIEW_PAGE")) is { } previewItem)
+                    (string)item.Tag == previewPage) is { } previewItem)
                 Navigation.SelectedItem = previewItem;
-            if (!closed && Environment.GetEnvironmentVariable("VESPER_PREVIEW_QUEUE") == "1") SetQueueOpen(true);
+            if (!closed && Program.GetNonEmptyEnv("VESPER_PREVIEW_QUEUE") == "1") SetQueueOpen(true);
         }
     }
 
@@ -467,7 +490,7 @@ public sealed partial class MainWindow : Window
                 PreferOnlineArtworkOverLocal: preferOnlineArtworkOverLocal,
                 AutoCheckUpdates: autoCheckUpdates,
                 IgnoredUpdateVersion: ignoredUpdateVersion,
-                AppTheme: CurrentAppThemeMode)));
+                AppTheme: CurrentAppThemeMode, SongColumns: ColumnPreferences)));
             File.Move(temporary, preferencesPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -534,7 +557,7 @@ public sealed partial class MainWindow : Window
             content = songId is not null ? new SongDetailsView(this, songId)
                 : entityId is not null ? CreateEntityDetails(key, entityId, isAlbum)
                 : ResolveSettingsSubpageContent(key)
-                ?? (key switch { "首页" => HomePage, "曲库" => LibraryPage, "收藏" => FavoritesPage, "创作" => CreationPage, "设置" => AppearancePanel, "搜索" => SearchResults, ModelManagerPageKey => GetOrCreateModelManagerView(), _ => new Grid() });
+                ?? (key switch { "首页" => HomePage, "曲库" => LibraryPage, "收藏" => FavoritesPage, "创作" => CreationPage, "设置" => AppearancePanelHost, "搜索" => SearchResults, ModelManagerPageKey => GetOrCreateModelManagerView(), _ => new Grid() });
             PageStorage.Children.Remove(content);
             pageContent[key] = content;
         }
@@ -542,7 +565,7 @@ public sealed partial class MainWindow : Window
         if (content is EntityDetailsView entity && entityId is not null) RefreshEntityDetails(entity, entityId, isAlbum);
         PrepareOverviewBackground(key, songId);
         content.Visibility = Visibility.Visible;
-        if (content is ScrollViewer settingsScroller && (key == "设置" || IsSettingsSubpageKey(key)))
+        if ((key == "设置" || IsSettingsSubpageKey(key)) && content is Grid host && host.Children.OfType<ScrollViewer>().FirstOrDefault() is { } settingsScroller)
             UpdateSettingsPageWidth(settingsScroller, PageArea.ActualWidth, PageArea.ActualHeight);
         else if (content is ModelManagerView modelManager)
             modelManager.UpdateResponsiveWidth(PageArea.ActualWidth, PageArea.ActualHeight);

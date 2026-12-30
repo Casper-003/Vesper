@@ -12,6 +12,38 @@ public sealed partial class MainWindow
     private Storyboard? queueSidebarAnimation;
     private readonly RectangleGeometry queueSidebarClip = new();
 
+    private double shellSeam;
+
+    private void OnShellRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => RefreshShellSeam(sender);
+
+    private void RefreshShellSeam(XamlRoot root)
+    {
+        double seam = Core.ShellMetrics.Seam(root.RasterizationScale);
+        if (closed || Math.Abs(seam - shellSeam) < .0001) return;
+        shellSeam = seam;
+        ResetQueueRailPeek();
+        singingPanelPeekChrome = queuePanelPeekChrome = null;
+        // NavigationView caches its template resources. Update the realized host too.
+        var bottom = new Thickness(0, 0, 0, seam);
+        Navigation.Resources["NavigationViewContentMargin"] = bottom;
+        for (DependencyObject? node = BrowserCards; node is not null; node = VisualTreeHelper.GetParent(node))
+            if (node is Grid { Name: "ContentGrid" } content)
+            {
+                content.Margin = bottom;
+                break;
+            }
+        SingingShell.Margin = QueueShell.Margin = new Thickness(seam, 0, 0, 0);
+        QueueShellGap.Height = new GridLength(seam);
+        SingingOpenButton.Width = QueueOpenButton.Width = 34 + seam;
+        SingingOpenButton.Margin = QueueOpenButton.Margin = new Thickness(-seam, 0, 0, 0);
+        float toggleShift = (float)(seam * 0.5);
+        SingingToggleContent.Translation = QueueToggleContent.Translation = new System.Numerics.Vector3(toggleShift, 0, 0);
+        if (queueSidebarAnimating) StopQueueSidebarTransition();
+        if (queueLayoutAnimating) StopQueueLayoutTransition();
+        SettleQueueSidebar();
+        if (activityFlyoutOpen) ShowActivityFlyout();
+    }
+
     private Thickness DefaultBrowserHostMargin => queueSidebarVisible ? new Thickness(0) : new Thickness(0, 0, QueueCardGutter, 0);
 
     private void SetQueueSidebarVisible(bool visible)

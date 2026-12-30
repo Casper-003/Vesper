@@ -52,7 +52,11 @@ public sealed partial class MainWindow
             return;
 
         RefreshBackgroundActivity();
-        const double shellSeam = 4.0;
+        ShowActivityFlyout();
+    }
+
+    private void ShowActivityFlyout()
+    {
         var itemOrigin = ActivityNavigationItem.TransformToVisual(Root).TransformPoint(default);
         ActivityFlyout.ShowAt(ActivityNavigationItem, new FlyoutShowOptions
         {

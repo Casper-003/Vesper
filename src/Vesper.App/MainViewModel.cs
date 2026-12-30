@@ -82,10 +82,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public bool HasNoResults => initialized && Results.Count == 0;
     public bool HasNoFavorites => initialized && FavoriteResults.Count == 0;
     public string FavoriteEmptyMessage => ReadOnly ? "无法读取收藏"
-        : HasHiddenFavorites ? "收藏的歌曲暂不可用" : "暂无收藏";
+        : HasHiddenFavorites ? "收藏的歌曲暂不可用" : "暂无星标歌曲";
     public string FavoriteEmptyHint => ReadOnly ? "记录已保留，请查看下方错误提示。"
         : HasHiddenFavorites ? "连接目录后刷新，或在设置中关闭“隐藏不可用歌曲”。"
-        : "在曲库点击心形收藏";
+        : "点击歌曲左侧的星标即可收藏";
     private bool HasHiddenFavorites => HideUnavailable && Library.Songs.Any(song => Library.Favorites.Contains(song.Id));
     public string DirectorySummary => $"{Directories.Count} 个目录";
     public string LibrarySummary => $"{availableCount} 首可用 · {Results.Count} 首显示";

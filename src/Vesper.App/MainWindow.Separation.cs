@@ -143,7 +143,7 @@ public sealed partial class MainWindow
     private void InitializeSeparation(ShellPreferences preferences)
     {
         artworkCacheLimitMb = SeparationCacheLimits.NormalizeArtworkLimitMb(preferences.ArtworkCacheLimitMb);
-        bool isolated = IsIsolatedUiCheck() || Environment.GetEnvironmentVariable("VESPER_PAGE_CHECK_PATH") is { Length: > 0 };
+        bool isolated = IsIsolatedUiCheck() || Program.HasEnv("VESPER_PAGE_CHECK_PATH");
 
         string modelsDir;
         string? cacheDir;
@@ -507,7 +507,7 @@ public sealed partial class MainWindow
     internal void MaybeScheduleQueuePreSeparation()
     {
         if (closed || viewModel.ReadOnly || separationCoordinator is null) return;
-        if (IsIsolatedUiCheck() || Environment.GetEnvironmentVariable("VESPER_PAGE_CHECK_PATH") is { Length: > 0 }) return;
+        if (IsIsolatedUiCheck() || Program.HasEnv("VESPER_PAGE_CHECK_PATH")) return;
         if (!separationCoordinator.AutoPreSeparateNextSong || !separationCoordinator.IsModelDownloaded()) return;
 
         foreach (var entry in viewModel.Queue.Pending)

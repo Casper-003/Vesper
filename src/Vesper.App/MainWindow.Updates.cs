@@ -61,7 +61,7 @@ public sealed partial class MainWindow
     {
         if (closed || updateCoordinator is null) return;
         bool skipNetwork = IsIsolatedUiCheck()
-            || Environment.GetEnvironmentVariable("VESPER_PAGE_CHECK_PATH") is { Length: > 0 };
+            || Program.HasEnv("VESPER_PAGE_CHECK_PATH");
         updateCoordinator.InitializeAfterStartup(skipNetworkChecks: skipNetwork);
     }
 

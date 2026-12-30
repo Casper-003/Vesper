@@ -1,5 +1,7 @@
 namespace Vesper.Core;
 
+public readonly record struct CatalogSwatchPair(uint? Primary, uint? Secondary);
+
 public static class CoverPalette
 {
     // Small decoded BGRA sample; ignore transparent pixels and near-white/black margins.
@@ -66,7 +68,100 @@ public static class CoverPalette
     public static FluidStagePalette ExtractFluidPalette(ReadOnlySpan<byte> pixels) =>
         CreateFluidPalette(DominantArgb(pixels));
 
-    private static void ToHsl(byte rByte, byte gByte, byte bByte, out double h, out double s, out double l)
+    /// <summary>
+    /// Aggregates artwork swatches from a library or favorites subset using a smoothed 24-bin
+    /// circular hue histogram so dominant hues emerge without collapsing into muddy gray.
+    /// </summary>
+    public static CatalogSwatchPair SynthesizeCatalogSwatches(IEnumerable<uint> swatches)
+    {
+        const int bins = 24;
+        var smoothed = new double[bins];
+        var rawWeight = new double[bins];
+        var sumCos = new double[bins];
+        var sumSin = new double[bins];
+        var sumS = new double[bins];
+        var sumL = new double[bins];
+        double totalWeight = 0;
+
+        foreach (uint argb in swatches)
+        {
+            if ((argb >> 24) < 128) continue;
+            ToHsl((byte)(argb >> 16), (byte)(argb >> 8), (byte)argb, out double h, out double s, out double l);
+            if (s < 0.12 || l < 0.08 || l > 0.92) continue;
+            double weight = Math.Pow(s, 1.35) * (1.0 - Math.Abs(2.0 * l - 1.0) * 0.65);
+            if (weight <= 0) continue;
+
+            int bin = ((int)Math.Floor(h / 15.0) % bins + bins) % bins;
+            smoothed[(bin + bins - 1) % bins] += weight * 0.25;
+            smoothed[bin] += weight * 0.50;
+            smoothed[(bin + 1) % bins] += weight * 0.25;
+
+            double rad = h * Math.PI / 180.0;
+            rawWeight[bin] += weight;
+            sumCos[bin] += Math.Cos(rad) * weight;
+            sumSin[bin] += Math.Sin(rad) * weight;
+            sumS[bin] += s * weight;
+            sumL[bin] += l * weight;
+            totalWeight += weight;
+        }
+
+        if (totalWeight <= 1e-6) return new(null, null);
+
+        int primaryBin = 0;
+        for (int i = 1; i < bins; i++)
+            if (smoothed[i] > smoothed[primaryBin]) primaryBin = i;
+
+        static (double Hue, double S, double L) WindowAverage(int center, double[] w, double[] c, double[] s, double[] sat, double[] lig)
+        {
+            double wSum = 0, cSum = 0, sSum = 0, satSum = 0, ligSum = 0;
+            for (int offset = -1; offset <= 1; offset++)
+            {
+                int idx = (center + offset + bins) % bins;
+                wSum += w[idx];
+                cSum += c[idx];
+                sSum += s[idx];
+                satSum += sat[idx];
+                ligSum += lig[idx];
+            }
+            if (wSum <= 0) return (center * 15.0 + 7.5, 0.45, 0.50);
+            double hue = ((Math.Atan2(sSum, cSum) * 180.0 / Math.PI) % 360.0 + 360.0) % 360.0;
+            return (hue, Math.Clamp(satSum / wSum, 0.15, 0.95), Math.Clamp(ligSum / wSum, 0.15, 0.85));
+        }
+
+        var (primaryHue, primaryS, primaryL) = WindowAverage(primaryBin, rawWeight, sumCos, sumSin, sumS, sumL);
+        uint primaryArgb = FromHsl(primaryHue, primaryS, primaryL);
+
+        int secondaryBin = -1;
+        double bestSecondaryWeight = smoothed[primaryBin] * 0.25;
+        for (int i = 0; i < bins; i++)
+        {
+            int dist = Math.Abs(i - primaryBin);
+            dist = Math.Min(dist, bins - dist);
+            if (dist < 2) continue;
+            if (smoothed[i] >= bestSecondaryWeight && (secondaryBin < 0 || smoothed[i] > smoothed[secondaryBin]))
+            {
+                secondaryBin = i;
+                bestSecondaryWeight = smoothed[i];
+            }
+        }
+
+        double secondaryHue = (primaryHue + 24.0) % 360.0;
+        if (secondaryBin >= 0)
+        {
+            var (candidateHue, _, _) = WindowAverage(secondaryBin, rawWeight, sumCos, sumSin, sumS, sumL);
+            double diff = ((candidateHue - primaryHue + 540.0) % 360.0) - 180.0;
+            if (Math.Abs(diff) <= 95.0)
+            {
+                double dir = diff >= 0 ? 1.0 : -1.0;
+                secondaryHue = (primaryHue + dir * Math.Clamp(Math.Abs(diff), 20.0, 48.0) + 360.0) % 360.0;
+            }
+        }
+
+        uint secondaryArgb = FromHsl(secondaryHue, Math.Clamp(primaryS * 0.9, 0.15, 0.85), primaryL);
+        return new(primaryArgb, secondaryArgb);
+    }
+
+    internal static void ToHsl(byte rByte, byte gByte, byte bByte, out double h, out double s, out double l)
     {
         double r = rByte / 255d, g = gByte / 255d, b = bByte / 255d;
         double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b));
@@ -79,7 +174,7 @@ public static class CoverPalette
         else h = ((r - g) / d + 4d) * 60d;
     }
 
-    private static uint FromHsl(double h, double s, double l)
+    internal static uint FromHsl(double h, double s, double l)
     {
         h = ((h % 360d) + 360d) % 360d;
         double c = (1d - Math.Abs(2d * l - 1d)) * s;

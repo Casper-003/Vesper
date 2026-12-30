@@ -49,7 +49,7 @@ internal sealed class PlaybackCheckWindow : Window
         }
         try
         {
-            string path = Environment.GetEnvironmentVariable("VESPER_PLAYBACK_CHECK_MEDIA")
+            string path = Program.GetNonEmptyEnv("VESPER_PLAYBACK_CHECK_MEDIA")
                 ?? throw new InvalidOperationException("Set VESPER_PLAYBACK_CHECK_MEDIA to a local test clip.");
             // Frame-server mode proves the native decoder produced a frame, separately
             // from the normal MediaPlayerElement presentation path exercised below.
