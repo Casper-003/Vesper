@@ -10,6 +10,9 @@
   <p>面向 Windows 的本地家庭 KTV 软件 —— 本地找歌 · 智能排播 · 离线 AI 伴奏 · 全屏真好唱</p>
 
   <p>
+    <a href="https://apps.microsoft.com/detail/9NMDTF6BWJFN">
+      <img alt="Microsoft Store" src="https://img.shields.io/badge/Microsoft%20Store-Vesper%20KTV-0078D4?logo=microsoftstore&logoColor=white">
+    </a>
     <a href="https://github.com/Casper-003/Vesper/releases/latest">
       <img alt="Latest Release" src="https://img.shields.io/github/v/release/Casper-003/Vesper?label=Release&color=7c4dff">
     </a>
@@ -30,9 +33,9 @@
   </p>
 </div>
 
-![Vesper 首页主界面：WinUI 3 Mica 无外框壳、调音控台与右侧点歌队列](docs/assets/readme/01-home-stage.png)
+![Vesper KTV 主界面总览：Windows 本地家庭 KTV 与队列预分离进度](docs/store/screenshots/01-hero-overview.png)
 
-> 当前准备发布 **`v0.2.0`**（Microsoft Store 与 GitHub 便携版双渠道，基于 C# / .NET 10 / WinUI 3 / MVVM / Fluent），已打通本地曲库、智能排播、DirectML 离线 AI 伴奏分离、Folia 全屏歌词舞台、原生 `Signalsmith Stretch` 实时升降调、Win11 分层设置、低延迟混音与双模式应用内更新（`StoreContext` / GitHub Releases）；后续局域网手机点歌等演进规划详见 [开发计划](docs/开发计划.md)，隐私说明见 [PRIVACY.md](PRIVACY.md)。
+> 当前正式版本 **`v0.2.0`** 已上线 **[Microsoft Store（Vesper KTV）](https://apps.microsoft.com/detail/9NMDTF6BWJFN)** 并同步发布 **[GitHub Releases 便携版](https://github.com/Casper-003/Vesper/releases/latest)**（基于 C# / .NET 10 / WinUI 3 / MVVM / Fluent），已打通本地曲库、智能排播、DirectML 离线 AI 伴奏分离、Folia 全屏歌词舞台、原生 `Signalsmith Stretch` 实时升降调、Win11 分层设置、低延迟混音与双模式应用内更新（`StoreContext` / GitHub Releases）；后续演进规划详见 [开发计划](docs/开发计划.md)，隐私说明见 [PRIVACY.md](PRIVACY.md)。
 
 ## 功能亮点
 
@@ -44,27 +47,33 @@
 
 ## 界面预览
 
-### 全屏流体歌词舞台
+### 离线 AI 伴奏分离
 
-随专辑封面色彩流动的沉浸式全屏舞台，配合逐字高亮歌词与轻量底部播控条，让客厅电视或桌面显示器瞬间变身 KTV。
+通过独立进程调用 DirectML GPU 在本地完成人声与伴奏分离，音频不上传，开唱中随时切换纯伴奏、弱导唱与原唱。
 
-![Vesper 全屏 Folia 逐字歌词舞台](docs/assets/readme/02-singing-lyrics.webp)
+![Vesper 离线 AI 伴奏分离：DirectML 本地推理与原/伴唱切轨](docs/store/screenshots/02-ai-separation.png)
 
-### 全屏实时调音与控制抽屉
+### 低延迟实时调音
 
-演唱过程中随时唤出右侧抽屉，一站式调整原/伴唱与导唱比例、声道、伴奏升降调、人声/伴奏音量、耳返防啸叫与多档人声混响，亦可直接切换待播队列与歌词效果。
+演唱中随时呼出右侧抽屉，一站调节原/伴唱、原生热升降调、人声/伴奏音量、实时耳返与防啸叫及多档混响。
 
-![Vesper 全屏右侧调音抽屉](docs/assets/readme/03-singing-mixer-drawer.webp)
+![Vesper 低延迟实时调音抽屉](docs/store/screenshots/03-low-latency-mixer.png)
 
-### 本地曲库搜索与快速点歌
+### 全屏歌词舞台
 
-聚合展示匹配的艺人、专辑与曲目，一键收藏或加入右侧点歌队列，让找歌与点歌一气呵成。
+背景随封面动态取色流动，支持逐字/逐行高亮歌词与本地 MV 全屏播放（歌词界面基于开源项目 `folia-major`）。
 
-![Vesper 本地搜索与快速点歌界面](docs/assets/readme/04-search-library.png)
+![Vesper 全屏歌词舞台（基于开源项目 folia-major）](docs/store/screenshots/04-folia-lyrics-stage.png)
+
+### 本地曲库与搜索
+
+导入本地音视频文件夹后自动整理，支持中文拼音与首字母检索、彻底离线模式及商店版沙盒隔离卸载。
+
+![Vesper 本地曲库与拼音搜索界面](docs/store/screenshots/05-local-library-search.png)
 
 ## 下载与快速上手
 
-1. 微软商店上架后推荐通过 **Microsoft Store（搜索 `Vesper KTV`，支持自动增量更新）** 安装；或前往 [GitHub Releases](https://github.com/Casper-003/Vesper/releases/latest) 下载对应架构的便携压缩包（`Vesper-v0.2.0-win-x64.zip` 或 `Vesper-v0.2.0-win-arm64.zip`，已自包含运行时，解压即用，无需单独安装 .NET）。
+1. 推荐直接通过 **[Microsoft Store · Vesper KTV](https://apps.microsoft.com/detail/9NMDTF6BWJFN)** 安装（免费微软签名、支持 64KB 块级自动增量更新与沙盒干净卸载）；无商店系统（LTSC / 精简系统）或偏好免安装用户可前往 [GitHub Releases](https://github.com/Casper-003/Vesper/releases/latest) 下载对应架构的便携压缩包（`Vesper-v0.2.0-win-x64.zip` 或 `Vesper-v0.2.0-win-arm64.zip`，已自包含运行时，解压即用，无需单独安装 .NET）。
 2. 解压后运行 `Vesper.App.exe`，在「曲库」或「设置」中添加你的本地音乐/视频文件夹。
 3. 选歌加入右侧 `List` 队列，需要去人声时可点一键预分离，或直接点击首页右上角入口进入全屏开唱；后续可在设置页直接检查并原地更新便携版。
 
