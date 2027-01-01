@@ -7,7 +7,7 @@
 
   <h1>Vesper</h1>
 
-  <p>面向 Windows 的本地家庭 KTV 软件 —— 本地找歌 · 智能排播 · 离线 AI 伴奏 · 全屏真好唱</p>
+  <p>面向 Windows 的本地家庭 KTV 软件 </p>
 
   <p>
     <a href="https://apps.microsoft.com/detail/9NMDTF6BWJFN">
